@@ -1,7 +1,7 @@
 ---
 name: tk-execute
 description: "Use to run a reviewed and separately approved thunderkit plan under one qualified native execution owner or an explicitly bound portable owner. Preserves selected models, native artifact identity and project-contained worktrees; stops on stale approvals, uncertain ownership or failed verification without automatic delivery."
-compatibility: "Python 3.11+ standard library for the bundled resolver. Optional native handoffs require pinned oh-my-openagent on OpenCode/Codex or oh-my-hermes on Hermes, with proven role bindings and safety controls. Portable execution needs supported selected-model channels. No automatic installation or host reconfiguration."
+compatibility: "OpenCode 2 with the Thunderkit plugin; Python 3.11+ standard library for the bundled resolver. The optional native handoff uses the oh-my-openagent release Thunderkit pins and its bridge loads, with a consented project lock, the OMO tools the target calls, proven role bindings and an enforced no-delivery opt-out. Portable execution needs supported selected-model channels. No automatic installation or host reconfiguration."
 metadata:
   thunderkit-role: "executor"
   thunderkit-tier: "execute"
@@ -48,7 +48,7 @@ models. Preserve `review_families_min`, `frozen_paths`, `max_layers` and any sup
 For `"all"`, consider every catalog model, not just the planner and executors. Retain the requested
 value, reachable expansion and unavailable optional candidates separately. Every explicit choice
 must succeed; required responding reviewer families must independently meet `review_families_min`
-(at least two). Different harnesses serving one model family do not establish cross-family review.
+(at least two). Different providers serving one model family do not establish cross-family review.
 A representable native subset is not preflight or independent-review evidence. Failed or stale
 required preflight remains blocking even if the resolver computes a compatible route.
 
@@ -71,12 +71,12 @@ Complete these checks before handing ownership over, creating worktrees or dispa
 2. **Verify native authority when present.** Retain
    `native_plan: {ecosystem, package_version, skill_name, artifact, sha256, approval_status}` and
    the model-contract snapshot. Read the actual regular, project-contained native artifact under
-   `.omo/plans/` or `.omh/plans/`, without traversal or symlink escape. Hash its unaltered current
-   bytes and match the stored digest, source-qualified planner identity and actual native acceptance
-   evidence. OMH acceptance is its `omh hermes plan-accept <path>` flow; a recorded draft alone is
-   not accepted. Preserve OMO's actual native approval evidence too. A file or status label is not
-   approval. A native engine requires its compatible, accepted native plan, not a foreign peer's
-   plan relabeled to fit. Missing native authority does not trigger OMO's no-plan bootstrap.
+   `.omo/plans/`, without traversal or symlink escape. Hash its unaltered current bytes and match
+   the stored digest, source-qualified planner identity and actual native acceptance evidence:
+   the user's explicit okay that `ulw-plan` recorded before it wrote that plan. A draft under
+   `.omo/drafts/` is not an accepted plan, and a file or status label is not approval. OMO's
+   execution engine requires its own accepted native plan, not another planner's output relabeled
+   to fit. Missing native authority does not trigger OMO's no-plan bootstrap.
 3. **Check independent current-identity plan review.** Require `.thunderkit/PLAN-REVIEW.md` and
    its supporting selected-reviewer evidence against the current native path/hash when present,
    normalized lane/output digests, source/input identity and model-contract snapshot. Require
@@ -99,45 +99,84 @@ execution approval, not a fabricated native record. Do not erase an invalid nati
 
 ## Delegation
 
-Use only the manifest's `tk-execute` / `execute` targets, each in **handoff** mode:
+Use only the manifest's `tk-execute` / `execute` target, in **handoff** mode:
 
-| Native identity | Loaded source and required files | Native role slots → selected classes |
+| Native identity | Loaded provenance | Native role slots → selected classes |
 |---|---|---|
-| `omo:ulw-execute`, `oh-my-openagent@5.0.0-beta.81`, OpenCode/Codex | Matching package-root `package.json` and `dist/skills/ulw-execute/SKILL.md` | `root`, `worker`, `explore`, `librarian` → executors; `gate-reviewer` → reviewers |
-| `omh:ultrawork/ulw-work`, `oh-my-hermes@2.0.3`, Hermes | Bundle-root `manifest.json` and `skills/`; `skills/ultrawork/ulw-work/SKILL.md`, canonical name `ultrawork`; its `references/campaign-orchestrator.md`, `references/dependency-topology.md`, `references/tdd-red-green.md`, and `skills/guide/omh-routing/references/skill-common-rail.md` | `root`, `lane`, `verification` → executors; `code-review-gate` → reviewers |
+| `omo:ulw-execute`: the `oh-my-openagent` release Thunderkit pins, on OpenCode 2 | Identity package `node_modules/oh-my-opencode` under the peer root, whose `package.json` names `oh-my-opencode` at the locked version; entry `packages/shared-skills/skills/ulw-execute/SKILL.md` plus any other file of that skill directory the registry lists | `root`, `worker`, `explore`, `librarian` → executors; `gate-reviewer` → reviewers |
 
-Addresses identify registry targets, not invented slash commands. Invoke only the verified
-selector via the actual host skill tool: `ulw-execute` or `ultrawork/ulw-work`. Compare current
-package/version/source, root identity, loaded entrypoint and real bytes of every required file
-against the local pinned provenance map. OMH's bundle home is neither its `skills_root` nor the
-task's `HERMES_HOME`. Same-name files, quarantined companions, self-reported hashes, a package on
-disk or a `ready` claim cannot establish loaded provenance. Consume the pins; do not requalify
-another release, install/update dependencies, copy native bodies or run doctor to manufacture readiness.
+The address identifies a registry target, not an invented slash command. Invoke `ulw-execute`
+only through the host's `skill` tool, which Thunderkit's bridge serves from OMO. Compare current
+package, version and source, the identity package, the loaded entrypoint and the real bytes of
+every listed file with the project lock. Same-name files, quarantined companions, self-reported
+hashes, a package on disk or a `ready` claim cannot establish loaded provenance. Consume the pins;
+do not requalify another release, install/update dependencies, copy native bodies or run doctor
+to manufacture readiness.
+
+The target's `requires` also names the OMO tools `ulw-execute` calls (`tool:task`,
+`tool:background_output`). OpenCode 2 lists OMO's tools only after Thunderkit's bridge has
+registered them. When a required tool is absent from the snapshot's `tools`, the route is
+`fallback` / `capability_missing` and the portable procedure may apply; this tool gate runs before
+the delivery and binding gates.
 
 Prove **every declared slot**, even one that might not run, with actual host descriptors and
-effective session/agent/category mappings. Both targets require executors and reviewers; unused
-planner selection is retained, not recast as an execution binding. Each slot uses only its class;
-preserve every explicit plural member's exact association and order. A run need not exercise every
-member, but the host must represent the selection rather than collapse it onto one global model.
-Keep any native reviewer subset for `"all"` distinct from the independent catalog-wide family gate.
+effective agent or category mappings. Slot names are contract vocabulary: the snapshot names the
+OMO agent or category, as the bridge exposes it in OpenCode, that fills each slot. The target
+requires executors and reviewers; the unused planner selection is retained, not recast as an
+execution binding. Each slot uses only its class; preserve every explicit plural member's exact
+association and order. A run need not exercise every member, but the host must represent the
+selection rather than collapse it onto one global model. Keep any native reviewer subset for
+`"all"` distinct from the independent catalog-wide family gate.
 
-Gather current capabilities without credentials or host reconfiguration. Set `SKILL_ROOT`,
-`PROJECT_ROOT` and `RUN_ID` to the actual installed skill, repository and controller run, then use
-explicit project-contained config and capability paths:
+Gather current capabilities without credentials or host reconfiguration: host `opencode`, the
+tool IDs OpenCode lists for this session (`thunderkit_status` reports the ones the bridge
+registered), OMO's loaded package evidence, the effective role bindings and the
+`delivery:disabled` consent. Set `SKILL_ROOT`, `PROJECT_ROOT` and `RUN_ID` to the actual installed
+skill, repository and controller run, check the project lock as **Project lock** describes, then
+use explicit project-contained config, capability and lock paths:
 
 ```sh
 python3 "$SKILL_ROOT/scripts/tk-resolve.py" --skill tk-execute --operation execute \
   --project-root "$PROJECT_ROOT" --config "$PROJECT_ROOT/.thunderkit/config.json" \
-  --capabilities "$PROJECT_ROOT/.thunderkit/runs/$RUN_ID/capabilities.json" --json
+  --capabilities "$PROJECT_ROOT/.thunderkit/runs/$RUN_ID/capabilities.json" \
+  --lock "$PROJECT_ROOT/.thunderkit/peers.lock.json" --json
 ```
 
-For delegation off or no enabled peers, omit capabilities and do no native discovery. Keep the
-complete normalized resolver record immutable: `schema_version`, `skill`, `operation`, `decision`,
-`reason_code`, `detail`, `target`, `bindings`, `runtime_home`, `evidence_paths`. Exit 0 means routing
-was computed, not executed work; blocked is exit 1 and malformed input is exit 2. An unknown
-operation is rejected, not inferred from a selector. Only `delegate` / `compatible` admits a
-native candidate, and the plan/approval/ownership checks still apply. `blocked` stops all dispatch.
-Keep subsequent invocation failures separate; never rewrite `compatible` into a new routing reason.
+For delegation off or no enabled peers, omit the capabilities and the lock and do no native
+discovery. Keep the complete normalized resolver record immutable: `schema_version`, `skill`,
+`operation`, `decision`, `reason_code`, `detail`, `target`, `bindings`, `runtime_home`,
+`evidence_paths`. Exit 0 means routing was computed, not executed work; blocked is exit 1 and
+malformed input is exit 2. An unknown operation is rejected, not inferred from a selector. Only
+`delegate` / `compatible` admits a native candidate, and the plan/approval/ownership checks still
+apply. `blocked` stops all dispatch. Keep subsequent invocation failures separate; never rewrite
+`compatible` into a new routing reason.
+
+## Project lock
+
+Delegation trusts OMO's skill files only through the project lock,
+`.thunderkit/peers.lock.json`: the `oh-my-openagent` version the bridge loaded, that release's
+`git_head` and the SHA-256 of every file of OMO's wrapped skills, in the schema 2 format of
+`references/delegation.md`. The resolver compares the loaded skill with it. The lock is neither
+a capability snapshot nor a self-reported hash, and recording it trusts the OMO files installed
+at that moment.
+
+- **Missing lock.** When delegation is on and this operation has an OMO target, check the file
+  before resolving. If it is absent, ask the user as `references/asking.md` describes whether to
+  record the lock for the OMO that OpenCode loaded. On consent, call the `thunderkit_lock` tool
+  with `{"consent": true}`; it writes the file from the loaded package. Without consent nothing
+  is written: resolve without `--lock`, and the route is `fallback` / `peer_unlocked`.
+- **Stale lock.** `fallback` / `version_mismatch` (the loaded OMO is not the locked version, for
+  example after Thunderkit moved its pin) or `fallback` / `peer_unlocked` with a lock present (it
+  misses a file this target now requires, or names a host or peer the registry no longer pairs)
+  means the lock is stale. Ask again; on consent call `thunderkit_lock` and resolve once more.
+- **Changed bytes are not staleness.** `source_mismatch` means installed bytes, identity or source
+  contradict the lock at the same version. Never re-lock to make it pass; report it and use the
+  fallback.
+
+Pass `--lock` only when the file exists: the resolver rejects a missing `--lock` path as
+`blocked` / `invalid_config`. A lock written without consent, copied from another project or
+edited by hand proves nothing. If this session has no `thunderkit_lock` tool, say so and use the
+fallback. The lock admits a route; it never replaces the plan, approval and ownership gates.
 
 ## Native handoff
 
@@ -147,34 +186,26 @@ and records references; it does not maintain a mirrored native state machine, sc
 engines per lane, or run the portable procedure concurrently. Preserve native artifact locations
 and bytes; only the controller normalizes references after a known return.
 
-- **OMO:** `task()` has no model parameter and `load_skills` supplies instructions, not model
-  binding. Inspect effective mappings for all slots and the actual running root. Delegated-task
-  config may be re-read per call; a config edit does not prove the root switched. Report approved
-  native configuration/restart guidance when needed and wait for fresh proof, never edit global
-  configuration. Explicitly override completion defaults: **no push, no PR, no publish, no merge
-  to master; stop with verified local commits on the named feature integration branch.** Do not
-  pass `--make-pr` or `--ship`. Merely omitting flags is insufficient: the owner and completion
-  hooks must honor the restriction. Local lane integration into that agreed feature branch is
-  separate from delivery. If this opt-out cannot be enforced, the native route is unavailable.
-- **OMH:** before mutating routing, the actual parent and child dispatcher must **already** share
-  the identical observed string path for an existing task-owned, nonsymlink, local-disk
-  `<repo>/.thunderkit/runs/<run-id>/hermes-home` beneath the real project. Prove the matching OMH
-  plugin is active there, dispatch consent and exclusive ownership. Different strings, a boolean,
-  path substring, network filesystem or tool argument pointing at another home are not proof.
-  `omh_delegate_route` changes the active home's `delegation.*`: one owner performs native
-  **set → dispatch → clear**, using explicit provider, wire-model and supported effort with no
-  unapproved fallback chain. Serialize these routing mutations; no second dispatcher may race
-  that sequence. Clear only the owned override after its dispatch is known to have returned;
-  retain an interrupted sequence for inspection rather than dispatching through uncertain state.
-  Never automatically create the home, mutate shared `~/.hermes/config.yaml`, copy auth, change
-  providers or pretend a routing argument switches the parent/dispatcher. Missing safe hosting
-  makes this route unavailable; a blocked result requires explicit recovery, not automatic fallback.
+- **Bindings:** OMO's `task` tool has no model parameter and `load_skills` supplies instructions,
+  not model binding. Inspect effective agent and category models for all slots and the actual
+  running root. Delegated-task config may be re-read per call; a config edit does not prove the
+  root switched. Report approved native configuration/restart guidance when needed and wait for
+  fresh proof, never edit global configuration.
+- **No delivery:** name the exact approved plan under `.omo/plans/` and explicitly override
+  completion defaults: **no push, no PR, no publish, no merge to master; stop with verified local
+  commits on the named feature integration branch.** Do not pass `--make-pr` or `--ship`. Merely
+  omitting flags is insufficient: the owner and completion hooks must honor the restriction. Local
+  lane integration into that agreed feature branch is separate from delivery. If this opt-out
+  cannot be enforced, the native route is unavailable.
+- **Native state:** `ulw-execute` keeps its own state under `.omo/` (its Boulder state and
+  evidence ledger) and runs its phases in task-owned worktrees it creates. Record their actual
+  paths and leave them in place; Thunderkit does not move, reset or remove them.
 
-Conditional external-owner/`ulw-maestro`, `durable_checkpoint`/`ulw-loop` and OMO no-plan bootstrap
-remain unavailable at this pin. Companion presence or user acceptance alone cannot qualify them.
-If the selected native path would use one, stop before invocation and report `capability_missing`
-as a separate unmet capability, without altering the resolver record. No excluded ecosystem
-profile, alternate scheduler, new trust entry or component-child route substitutes for this handoff.
+OMO's no-plan bootstrap is outside the qualified `execute` operation: with no selectable plan,
+`ulw-execute` would start `ulw-plan` itself. If the selected native path would use it, stop
+before invocation and report `capability_missing` as a separate unmet capability, without
+altering the resolver record. User acceptance alone cannot qualify it. No alternate scheduler,
+new trust entry or component-child route substitutes for this handoff.
 
 An unknown, timed-out or still-in-flight owner retains ownership. Preserve its actual session,
 artifact and worktree identities and inspect that captured session before proceeding. History
@@ -189,6 +220,8 @@ verified workflow result.
 
 An `owned` / `disabled` or `owned_policy` route, or a computed `fallback`, can use the bounded
 portable procedure only after the same plan, approval, model, path and ownership gates pass.
+A `fallback` includes `capability_missing` when the bridge has not registered an OMO tool the
+target calls, and `peer_unlocked` when the user declined the project lock.
 Keep the specific resolver reason and any separate invocation failure. No native owner may remain
 active or uncertain; never turn `blocked` into a fallback attempt. Delegation off invokes no native
 peer, routing helper, discovery probe, doctor or installer.
@@ -211,11 +244,11 @@ native owner instead of executing a second workflow alongside it.
    for example beneath `<repo>/.thunderkit/runs/<run-id>/worktrees/<lane-id>`. Treat IDs as safe
    single path segments, not paths or shell fragments. Never overwrite or reset an occupied lane;
    reuse requires verified same-task ownership, base, state and explicit resume approval.
-2. **Set the subprocess `cwd` to that resolved worktree.** This is mandatory for every harness
-   and every verification command. Claude `--add-dir` grants access; it is **not cwd**. A documented
-   working-directory option may agree with `cwd` but cannot replace this boundary. Keep prompts
-   and bounded outputs at explicit contained paths; never run from the integration checkout by
-   accident or create a worktree as a sibling outside the actual project.
+2. **Set the subprocess `cwd` to that resolved worktree.** This is mandatory for every lane run
+   and every verification command. A documented working-directory option may agree with `cwd`
+   but cannot replace this boundary. Keep prompts and bounded outputs at explicit contained paths;
+   never run from the integration checkout by accident or create a worktree as a sibling outside
+   the actual project.
 3. **Build a bounded, self-contained lane request.** Include goal, reviewed artifact identities,
    this lane's concrete file scope, frozen paths, predecessor commits, acceptance and exact runnable
    verification. State selected model/effort, deadline, output/turn bounds and permitted edits,
@@ -223,27 +256,30 @@ native owner instead of executing a second workflow alongside it.
    shell code: validate verification commands with their known executable/argv/cwd and prerequisites;
    do not `eval` artifact text or invent execution flags.
 4. **Use catalog-supported selectors.** The following are argv shapes, not shell templates or
-   current-host availability claims; `PROMPT`, `MODEL_ID` and `PROVIDER` are separate validated
-   arguments from the lane and catalog. Inspect current documented host support before dispatch.
+   current-host availability claims; `PROMPT`, `PROVIDER`, `MODEL_ID` and `SESSION_ID` are
+   separate validated arguments from the lane and the catalog's OpenCode mapping. Inspect the
+   installed OpenCode's documented support before dispatch.
 
-   | Harness | Model-bound one-shot argv | Genuine resume evidence |
-   |---|---|---|
-   | Claude | `claude -p PROMPT --model MODEL_ID --output-format json` | Returned `session_id`; `claude -p --resume ID` |
-   | Codex | `codex exec --json -m MODEL_ID PROMPT` | Returned `thread_id`; `codex exec resume ID` |
-   | Hermes | `hermes chat -q PROMPT --oneshot --format stream-json --provider PROVIDER -m MODEL_ID` | Native streamed session identity; `hermes chat --resume ID` |
-   | OpenCode | `opencode run --format json -m PROVIDER/MODEL_ID PROMPT` | Native session evidence; `opencode run -s ID` |
+   | Step | Argv |
+   |---|---|
+   | Lane run | `opencode run --standalone --format json -m PROVIDER/MODEL_ID PROMPT` |
+   | Model identity | `opencode session export --sanitize --standalone SESSION_ID` |
+   | Resume | `opencode run -s SESSION_ID`, from the same worktree |
 
-   Do not borrow unsupported mappings across harnesses. Verify effective provider and effort as
+   `--standalone` keeps OpenCode's server inside the lane's process group; without it OpenCode 2
+   starts a background service that outlives the run. Verify effective provider and effort as
    well as the model argument, including on resume. Add only documented, supported effort, limit
    and permission/sandbox options that the user approved for this scope; no universal max-runtime
    flag is assumed. Bound wall time and captured stdout/stderr with the existing host/process
    controls too. If adequate bounds or grants are unavailable, stop rather than launching unbounded
    work. Do not disable repository checks, bypass approvals or automatically accept unrestricted edits.
 5. **Record the real result.** Capture exit/signal/timeout, readable redacted errors, output paths,
-   actual resume ID and selected/effective/observed model evidence. A CLI may omit final model
-   identity; keep it null/unverified, not copied from argv, config or a harness label. Missing
-   required proof prevents acceptance. Resume only the confirmed captured session with the same
-   cwd, scope and bindings after ownership inspection; never reinterpret a lane ID as a session ID.
+   actual session ID and selected/effective/observed model evidence. The run's JSON events name no
+   model: take the observed provider and model from the session export's assistant message for
+   that run. A missing, failed or ambiguous export leaves the identity null/unverified, never copied
+   from argv, config or a label. Missing required proof prevents acceptance. Resume only the
+   confirmed captured session with the same cwd, scope and bindings after ownership inspection;
+   never reinterpret a lane ID as a session ID.
 
 ## Layer gating and recovery
 
