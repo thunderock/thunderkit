@@ -6,6 +6,12 @@ import { createSessionControl, v1Session } from "./subagents.js";
 /** Where oh-my-openagent's own HTTP clients go when no loopback responder can listen: nothing listens there. */
 export const SERVER_URL = "http://127.0.0.1:1";
 const LISTS = new Set(["agents", "list", "messages", "skills"]);
+/**
+ * Namespaces OpenCode 1.19.6's plugin client did not have. oh-my-openagent checks for them before it calls them, so the
+ * client answers `undefined`, as 1.19.6's did, and oh-my-openagent takes the path it took there; they are never reported
+ * as unmapped calls.
+ */
+export const ABSENT_ON_V1 = new Set(["model"]);
 const NOT_FOUND = JSON.stringify({ name: "NotFoundError" });
 
 /**
@@ -316,18 +322,6 @@ export function v1Client(ctx, transcript, log, { todos, sessions = createSession
         return { data: await v1Providers(ctx) };
       },
     },
-    model: {
-      // OpenCode 1.19.6's plugin client had no `model.list`; oh-my-openagent's readers of it guard on it and read each
-      // row's `provider` and `id`. Each row is the model as OpenCode 1.x's provider list gave it (`v1Model`: no
-      // credential, no OpenCode 2 field) with `provider` beside it. A model whose provider OpenCode does not list is left
-      // out, as from the provider list.
-      list: async () => {
-        domainRead("model.list");
-        const models = /** @type {any[]} */ (dataOf(await ctx.model.list()) ?? []);
-        const providers = new Map((/** @type {any[]} */ (dataOf(await ctx.provider.list()) ?? [])).map((provider) => [provider.id, provider]));
-        return { data: models.filter((model) => providers.has(model.providerID)).map((model) => ({ ...v1Model(model, providers.get(model.providerID)), provider: model.providerID })) };
-      },
-    },
     ...(toasts === undefined ? {} : {
       tui: {
         // While oh-my-openagent's `config` hook runs again (`followHostConfig`), the notices it sends repeat the ones its
@@ -343,7 +337,7 @@ export function v1Client(ctx, transcript, log, { todos, sessions = createSession
   const fallback = unmappedClient(log);
   return new Proxy(/** @type {Record<string, any>} */ (methods), {
     get: (target, namespace) => {
-      if (typeof namespace === "symbol") return undefined;
+      if (typeof namespace === "symbol" || ABSENT_ON_V1.has(namespace)) return undefined;
       const domain = target[namespace];
       if (domain === undefined) return fallback[namespace];
       return new Proxy(domain, { get: (inner, name) => (typeof name === "symbol" ? undefined : inner[name] ?? fallback[namespace][name]) });

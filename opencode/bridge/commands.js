@@ -92,8 +92,10 @@ function modelRef(name) {
 
 /**
  * Register oh-my-openagent's commands: every entry its `config` hook returned becomes an OpenCode 2 command with the
- * entry's description, replacing an OpenCode command of the same name (the log names each one). Running one expands
- * its template with the arguments typed after it; then
+ * entry's description, replacing an OpenCode command of the same name (the log names each one). Running one first waits,
+ * with `hold`, until oh-my-openagent's `config` hook has run again with OpenCode's default model and providers, since it
+ * reads its agent's model before it prompts (OpenCode calls a command's `execute` without the `prompt` hooks). Then it
+ * expands its template with the arguments typed after it; then
  * `command.execute.before` gets `{ command, sessionID, arguments }` and the 1.x parts (the template as one text part);
  * then the session switches to the command's agent and model, as OpenCode 2 runs a configured command that names them,
  * and is prompted with the text the hooks leave and the files, agents and skills given with the command. A command
@@ -104,10 +106,10 @@ function modelRef(name) {
  * @param {((input: { command: string, sessionID: string, arguments: string }, output: { parts: any[] }) => Promise<void>) | undefined} hook
  *   oh-my-openagent's `command.execute.before`
  * @param {(message: string) => void} log
- * @param {{ run?: (command: string) => Promise<string> }} [options] how a template's shell command runs (default: `shellOutput`
- *   in the plugin's directory)
+ * @param {{ run?: (command: string) => Promise<string>, hold?: import("./agents.js").Hold }} [options] how a template's
+ *   shell command runs (default: `shellOutput` in the plugin's directory), and the gate a command waits at (`createHold`)
  */
-export async function registerCommands(ctx, commands, hook, log, { run = (command) => shellOutput(command, ctx.location.directory) } = {}) {
+export async function registerCommands(ctx, commands, hook, log, { run = (command) => shellOutput(command, ctx.location.directory), hold } = {}) {
   /** @type {Set<string>} */
   const notes = new Set();
   /** @param {string} note */
@@ -118,6 +120,7 @@ export async function registerCommands(ctx, commands, hook, log, { run = (comman
   };
   /** @param {string} name @param {CommandEntry} entry @param {Invocation} invocation */
   const execute = async (name, entry, { sessionID, prompt, delivery }) => {
+    await hold?.wait(`the command ${name} of session ${sessionID}`);
     const args = typeof prompt?.text === "string" ? prompt.text : "";
     const text = await expandTemplate(String((await entry.template) ?? ""), args, run);
     const agentID = typeof entry.agent === "string" ? entry.agent : undefined;

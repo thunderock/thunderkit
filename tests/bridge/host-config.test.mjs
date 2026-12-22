@@ -5,7 +5,7 @@
 // lists the providers of the user's configuration.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { followHostConfig, holdPrompts } from "../../opencode/bridge/agents.js";
+import { createHold, followHostConfig, holdPrompts } from "../../opencode/bridge/agents.js";
 import { createTranscript } from "../../opencode/bridge/transcript.js";
 import { hostConfig, v1Client, v1Providers } from "../../opencode/bridge/v1-input.js";
 
@@ -97,24 +97,22 @@ test("the provider list oh-my-openagent receives carries OpenCode 1.19.6's field
   }
 });
 
-test("the model list oh-my-openagent receives carries, per model, the fields of OpenCode 1.19.6's model rows and the provider its readers use, and no credential", async () => {
-  // OpenCode 1.19.6's plugin client had no `model.list` (measured: its client has no `model`); its only model rows are
-  // the provider list's, whose fields these rows carry, with `provider`, which oh-my-openagent's readers of this call use.
-  const state = rows();
-  // A model whose provider OpenCode does not list is left out, as from the provider list.
-  state.models.push({ ...state.models[1], id: "stray", modelID: "stray", providerID: "unlisted" });
-  const client = v1Client(domains(state), createTranscript(), () => {});
-  const listed = (await client.model.list()).data;
-  const providers = (await client.provider.list()).data;
-  assert.deepEqual(listed.map((/** @type {any} */ row) => `${row.provider}/${row.id}`), ["deepseek/deepseek-flash", "scripted/m1"]);
-  for (const row of listed) {
-    const fields = Object.keys(row).sort();
-    assert.deepEqual(fields, [...V1_MODEL.filter((field) => field !== "family" || fields.includes("family")), "provider"].sort(), `model ${row.id}`);
-    const { provider, ...v1 } = row;
-    assert.equal(provider, row.providerID);
-    assert.deepEqual(v1, providers.all.find((/** @type {any} */ entry) => entry.id === provider).models[row.id], `${row.id} is the provider list's row`);
-    assert.ok(!JSON.stringify(row).includes(KEY), `${row.id} carries no credential`);
-  }
+test("the client oh-my-openagent gets has no model namespace, as OpenCode 1.19.6's plugin client had none, and its checks for one report nothing unmapped", async () => {
+  // OpenCode 1.19.6's plugin client (measured): `_client, global, project, pty, config, tool, instance, path, vcs,
+  // session, command, provider, find, file, app, mcp, lsp, formatter, tui, auth, event`; oh-my-openagent checks
+  // `client?.model?.list` before each of its three calls, and on 1.19.6 took the path without it.
+  /** @type {string[]} */
+  const logged = [];
+  const client = /** @type {any} */ (v1Client(domains(rows()), createTranscript(), (line) => logged.push(line)));
+  assert.equal(client.model, undefined);
+  assert.equal(client?.model?.list, undefined);
+  assert.equal("model" in client, false);
+  assert.ok(!Object.keys(client).includes("model"));
+  assert.ok((await client.provider.list()).data.all.length > 0, "the provider list is still served");
+  assert.deepEqual(logged.filter((line) => line.startsWith("unmapped") && line.includes("model")), [], "nothing about a model namespace is logged as unmapped");
+  // A namespace 1.19.6 did have and the bridge does not serve is still reported as unmapped when called.
+  await client.find.files({});
+  assert.ok(logged.includes("unmapped oh-my-openagent client call: find.files"));
 });
 
 test("the host configuration names the configured default model and each connected provider with its models' names and limits", async () => {
@@ -309,7 +307,7 @@ test("a prompt that arrives before the config hook has run again waits until it 
   let settle = () => {};
   const ready = new Promise((resolve) => { settle = () => resolve(undefined); });
   /** @type {string[]} */ const logged = [];
-  await holdPrompts(ctx, /** @type {Promise<void>} */ (ready), (line) => logged.push(line), { waitMs: 5000 });
+  await holdPrompts(ctx, createHold(/** @type {Promise<void>} */ (ready), (line) => logged.push(line), { waitMs: 5000 }));
   assert.equal(hooks.length, 1, "one prompt hook");
   let passed = false;
   const held = hooks[0]({ sessionID: "ses_early" }).then(() => { passed = true; });
@@ -325,17 +323,20 @@ test("a prompt that arrives before the config hook has run again waits until it 
   assert.equal(logged.length, 1, "and is not logged");
 });
 
-test("prompts that wait longer than the bound go ahead, the bridge logs it, and later prompts do not wait", async () => {
+test("prompts and commands that wait longer than the shared bound go ahead together, the bridge logs it, and later ones do not wait", async () => {
   const { ctx, hooks } = promptHooks();
   /** @type {string[]} */ const logged = [];
-  await holdPrompts(ctx, new Promise(() => {}), (line) => logged.push(line), { waitMs: 100 });
+  const hold = createHold(new Promise(() => {}), (line) => logged.push(line), { waitMs: 100 });
+  await holdPrompts(ctx, hold);
   const started = Date.now();
-  await Promise.all([hooks[0]({ sessionID: "ses_a" }), hooks[0]({ sessionID: "ses_b" })]);
+  await Promise.all([hooks[0]({ sessionID: "ses_a" }), hooks[0]({ sessionID: "ses_b" }), hold.wait("the command ulw-execute of session ses_c")]);
   const waited = Date.now() - started;
-  assert.ok(waited >= 90 && waited < 1000, `both prompts went ahead at the bound, together (${waited} ms)`);
-  assert.deepEqual(logged.map((line) => line.replace(/\d+ ms/, "N ms")).sort(), ["ses_a", "ses_b"].map((id) => `the prompt of session ${id} went ahead after N ms: oh-my-openagent's configuration hook has not run again with OpenCode's default model and providers, so it runs with the agents of the hook's first run; later prompts do not wait`));
+  assert.ok(waited >= 90 && waited < 1000, `all went ahead at the bound, together (${waited} ms)`);
+  const rest = ": oh-my-openagent's configuration hook has not run again with OpenCode's default model and providers, so it runs with the agents of the hook's first run; later prompts and commands do not wait";
+  assert.deepEqual(logged.map((line) => line.replace(/\d+ ms/, "N ms")).sort(), ["the command ulw-execute of session ses_c", "the prompt of session ses_a", "the prompt of session ses_b"].map((subject) => `${subject} went ahead after N ms${rest}`));
   const later = Date.now();
-  await hooks[0]({ sessionID: "ses_c" });
-  assert.ok(Date.now() - later < 50, "a later prompt does not wait");
-  assert.equal(logged.length, 2);
+  await hooks[0]({ sessionID: "ses_d" });
+  await hold.wait("the command ulw-execute of session ses_e");
+  assert.ok(Date.now() - later < 50, "a later prompt or command does not wait");
+  assert.equal(logged.length, 3);
 });

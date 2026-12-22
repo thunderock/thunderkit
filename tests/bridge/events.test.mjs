@@ -261,7 +261,7 @@ test("the client serves agents, models, providers and the default model from Ope
   assert.deepEqual(providers.connected, ["scripted"]);
   assert.deepEqual(providers.default, { scripted: "m1" });
   assert.ok(Object.hasOwn(providers.all[0].models.m1.variants, "high"), "variants are keyed by id, as OpenCode 1.x listed them");
-  assert.deepEqual((await client.model.list()).data.map((/** @type {any} */ row) => [row.provider, row.id]), [["scripted", "m1"]]);
+  assert.equal(/** @type {any} */ (client).model, undefined, "no model list: OpenCode 1.19.6's plugin client had none");
   assert.deepEqual((await client.app.agents()).data, [
     { name: "Sisyphus - ultraworker", description: "orchestrates", mode: "primary", model: { providerID: "scripted", modelID: "m1" }, variant: "high" },
     { name: "explore", mode: "subagent", hidden: true },

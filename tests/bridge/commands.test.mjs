@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createHold } from "../../opencode/bridge/agents.js";
 import { expandTemplate, registerCommands, shellOutput } from "../../opencode/bridge/commands.js";
 
 /** @param {string} command */
@@ -133,6 +134,44 @@ test("a command's agent and model become the session's, as OpenCode 2 runs a con
     ["switchModel", { sessionID: "ses_1", model: { providerID: "scripted", id: "m3" } }],
     ["prompt", { text: "Pinned.", sessionID: "ses_1" }],
   ], "the session already runs build, so only its model changes for the second command");
+});
+
+test("a command run before oh-my-openagent's config hook has run again waits for it before it reads its agent, then takes that run's model; later commands do not wait", async () => {
+  const { ctx, calls, registered, logged, log } = commandContext();
+  /** @type {string[]} */
+  const reads = [];
+  const agentGet = ctx.agent.get;
+  let secondRun = false;
+  // After the hook's second run OpenCode lists Atlas with the model that run gave it.
+  ctx.agent.get = async (/** @type {any} */ input) => {
+    reads.push(input.agentID);
+    const response = /** @type {any} */ (await agentGet(input));
+    return secondRun ? { ...response, data: { ...response.data, model: { providerID: "scripted", id: "m9" } } } : response;
+  };
+  /** @type {() => void} */
+  let settle = () => {};
+  const ready = new Promise((resolve) => { settle = () => resolve(undefined); });
+  let hooked = 0;
+  const hold = createHold(/** @type {Promise<void>} */ (ready), log, { waitMs: 5000 });
+  await registerCommands(ctx, { "ulw-execute": { template: "Execute.", agent: "Atlas - Plan Executor" } }, async () => { hooked += 1; }, log, { run: noShell, hold });
+  const running = registered.get("ulw-execute").execute({ sessionID: "ses_1", prompt: { text: "" } });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.deepEqual({ reads, hooked, calls }, { reads: [], hooked: 0, calls: [] }, "no agent read, hook, switch or prompt before the hook's second run");
+  secondRun = true;
+  settle();
+  await running;
+  assert.deepEqual(reads, ["Atlas - Plan Executor"]);
+  assert.equal(hooked, 1);
+  assert.deepEqual(calls, [
+    ["switchAgent", { sessionID: "ses_1", agent: "Atlas - Plan Executor" }],
+    ["switchModel", { sessionID: "ses_1", model: { providerID: "scripted", id: "m9" } }],
+    ["prompt", { text: "Execute.", sessionID: "ses_1" }],
+  ]);
+  assert.ok(logged.some((line) => /^the command ulw-execute of session ses_1 waited \d+ ms until oh-my-openagent's configuration hook had run again with OpenCode's default model and providers$/.test(line)), logged.join("\n"));
+  const started = Date.now();
+  await registered.get("ulw-execute").execute({ sessionID: "ses_2", prompt: { text: "" } });
+  assert.ok(Date.now() - started < 50, "a later command does not wait");
+  assert.equal(logged.filter((line) => line.includes(" waited ")).length, 1, "and is not logged");
 });
 
 test("a command OpenCode 1.x ran as a subtask is refused before any hook or prompt, and the reason is logged once", async () => {

@@ -23,7 +23,14 @@
     "agent": "Sisyphus - ultraworker",
     "model": "m1",
     "prompt": "Say hello as soon as you can.",
-    "oneShot": "Say hello from a one-shot run."
+    "oneShot": "Say hello from a one-shot run.",
+    "command": {
+      "about": "A user command oh-my-openagent loads from ~/.claude/commands, naming its Sisyphus: sent in another session as soon as the server answers, it must run Sisyphus on the model of the hook's second run.",
+      "name": "greet",
+      "file": "greet.md",
+      "content": "---\ndescription: Greet the user.\nagent: sisyphus\n---\nSay hello to the user once.\n",
+      "text": "Say hello to the user once."
+    }
   },
   "compaction": {
     "about": "The default model's context limit is set small; oh-my-openagent's preemptive compaction is on. Its threshold is 78% of the context limit (the same code on OpenCode 1.x): 49920 of 64000. Each step of one session reports 49919 prompt tokens, each step of another 49920.",

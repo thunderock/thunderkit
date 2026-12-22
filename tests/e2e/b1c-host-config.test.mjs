@@ -5,7 +5,8 @@
 //   bridge runs the hook again with the default model and providers, and every agent's model and variant equals what
 //   oh-my-openagent gives it on OpenCode 1.x for the same configuration (the scenario's reference);
 // - the first prompt: at a third start a prompt sent as soon as the server answers, and then an `opencode run`
-//   one-shot, run Sisyphus on the model it gets on OpenCode 1.x, with the agents of the hook's second run;
+//   one-shot, run Sisyphus on the model it gets on OpenCode 1.x, with the agents of the hook's second run; a user
+//   command naming Sisyphus, sent with that prompt in another session, runs Sisyphus on that model too;
 // - preemptive compaction: a second sandbox gives the default model a small context limit and turns oh-my-openagent's
 //   preemptive compaction on. A session whose steps report 78% of that limit (oh-my-openagent's threshold, the same
 //   code on OpenCode 1.x) is compacted through oh-my-openagent's `summarize`; one just below it is not;
@@ -16,7 +17,7 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -118,11 +119,12 @@ const framed = (text) => text.replace(FRAME, (_frame, first) => `<omo-model-core
 const [systemHead, systemTail] = JSON.parse(readFileSync(join(repo, "tests/e2e/scenarios/b1-default-agent.golden.json"), "utf8")).systemStart.split("{prompt}");
 
 /**
- * Start a sandbox's server and, as soon as it answers, prompt a new session without an agent; wait until the session
- * is idle, then read the agents the server lists.
- * @param {any} sandbox @param {string} text
+ * Start a sandbox's server and, as soon as it answers, prompt one new session without an agent and send one of
+ * oh-my-openagent's commands to another, both at once; wait until both sessions are idle, then read the agents the
+ * server lists.
+ * @param {any} sandbox @param {string} text @param {string} command
  */
-async function promptAtStart(sandbox, text) {
+async function promptAtStart(sandbox, text, command) {
   const logPath = join(sandbox.root, "server.log");
   const offset = existsSync(logPath) ? readFileSync(logPath, "utf8").length : 0;
   run.server = await startServer(sandbox, { port: base + 2 });
@@ -132,16 +134,20 @@ async function promptAtStart(sandbox, text) {
   try {
     await stream.waitFor((/** @type {any} */ event) => event.type === "server.connected");
     const session = (await client.createSession({})).data;
+    const commandSession = (await client.createSession({})).data;
     const from = run.provider.chats().length;
     const sent = Date.now();
-    // OpenCode answers the prompt request once it has admitted the prompt: after the plugins have loaded and the
-    // prompt hooks have run.
-    await client.prompt(session.id, text);
-    const admittedMs = Date.now() - sent;
+    // OpenCode answers the prompt request once it has admitted the prompt (after the plugins have loaded and the prompt
+    // hooks have run), and the command request once the command's `execute` has returned.
+    const [admittedMs, commandMs] = await Promise.all([
+      client.prompt(session.id, text).then(() => Date.now() - sent),
+      client.request("POST", `/api/session/${encodeURIComponent(commandSession.id)}/command`, { name: command, text: "" }).then(() => Date.now() - sent),
+    ]);
     const ended = await client.waitIdle(session.id, stream, 600_000);
+    const commandEnded = await client.waitIdle(commandSession.id, stream, 600_000);
     await pause(scenario.quietMs);
     const agents = /** @type {any[]} */ ((await client.request("GET", "/api/agent")).data);
-    return { session, admittedMs, ended: ended.type, chats: run.provider.chats().slice(from), log: run.server.log().slice(offset), agents };
+    return { session, admittedMs, ended: ended.type, commandSession, commandMs, commandEnded: commandEnded.type, chats: run.provider.chats().slice(from), log: run.server.log().slice(offset), agents };
   } finally {
     await stream.close();
   }
@@ -211,12 +217,15 @@ before(async () => {
   run.agents = /** @type {any[]} */ ((await warm.client.request("GET", "/api/agent")).data);
   run.agentsLog = run.server.log();
   await stop();
-  // A third start: a prompt as soon as the server answers, then a one-shot. OpenCode's own opencode provider answers
-  // through the scripted provider here, so a request on the model of the hook's first run stays on the machine.
+  // A third start: a prompt and a command as soon as the server answers, then a one-shot. OpenCode's own opencode
+  // provider answers through the scripted provider here, so a request on the model of the hook's first run stays on the
+  // machine. The command is the user's, from ~/.claude/commands, where oh-my-openagent finds it.
   configure(run.agentsSandbox, (config) => {
     config.providers.opencode = { settings: { baseURL: run.provider.url } };
   });
-  run.early = await promptAtStart(run.agentsSandbox, scenario.early.prompt);
+  mkdirSync(join(run.agentsSandbox.home, ".claude", "commands"), { recursive: true });
+  writeFileSync(join(run.agentsSandbox.home, ".claude", "commands", scenario.early.command.file), scenario.early.command.content);
+  run.early = await promptAtStart(run.agentsSandbox, scenario.early.prompt, scenario.early.command.name);
   await stop();
   run.oneShot = await oneShot(run.agentsSandbox, scenario.early.oneShot);
 
@@ -302,10 +311,29 @@ test("a prompt sent as soon as the server answers runs Sisyphus on the model it 
   if (waited) assert.ok(early.log.indexOf(`the prompt of session ${id} waited`) > early.log.search(RERUN), "a hold ends after the hook has run again");
   assert.doesNotMatch(early.log, /the prompt of session \S+ went ahead after/, "no prompt went ahead without the hook's second run");
   assert.ok(defaultAgent()?.system, `${scenario.early.agent} is listed with its prompt`);
-  const [chat] = early.chats;
+  const chat = early.chats.find((/** @type {any} */ request) => textsOf(request, "user").some((text) => text.includes(scenario.early.prompt)));
   assert.ok(chat, "the prompt reached the model");
   assert.equal(chat.body.model, scenario.early.model, "on the model OpenCode 1.x gives the default agent");
   assert.ok(framed(textsOf(chat, "system").join("\n")).startsWith(expectedStart()), "with the default agent's prompt, then OpenCode's section naming scripted/m1");
+});
+
+test("a command of oh-my-openagent's sent as soon as the server answers runs the agent it names on the model that agent gets on OpenCode 1.x, after the config hook has run again", (t) => {
+  const { early } = run;
+  const { name, text } = scenario.early.command;
+  const id = early.commandSession.id;
+  // The bridge holds the command before it reads its agent's model (OpenCode calls a command's `execute` without the
+  // prompt hooks); whether it still has to wait depends on how long the hook's second run takes.
+  const waited = early.log.match(new RegExp(`\\[thunderkit\\] the command ${name} of session ${id} waited (\\d+) ms until oh-my-openagent's configuration hook had run again`));
+  const chat = early.chats.find((/** @type {any} */ request) => textsOf(request, "user").some((content) => content.includes(text)));
+  t.diagnostic(`command answered ${early.commandMs} ms after it was sent; ${waited ? `the bridge held it ${waited[1]} ms` : "it reached the bridge after the hook had run again"}; request model: ${chat?.body.model}`);
+  assert.match(early.log, new RegExp(`\\[thunderkit\\] registered \\d+ oh-my-openagent commands \\([^)]*\\): [^\\n]*\\b${name}\\b`), `oh-my-openagent's ${name}, from ~/.claude/commands, is registered`);
+  assert.equal(early.commandEnded, "session.execution.succeeded");
+  assert.match(early.log, new RegExp(`\\[thunderkit\\] oh-my-openagent's command ${name} sent its template to session ${id}`));
+  if (waited) assert.ok(early.log.indexOf(`the command ${name} of session ${id} waited`) > early.log.search(RERUN), "a hold ends after the hook has run again");
+  assert.doesNotMatch(early.log, /the command \S+ of session \S+ went ahead after/, "no command went ahead without the hook's second run");
+  assert.ok(chat, "the command's template reached the model");
+  assert.equal(chat.body.model, scenario.early.model, "on the model OpenCode 1.x gives the agent the command names");
+  assert.ok(framed(textsOf(chat, "system").join("\n")).startsWith(expectedStart()), "with that agent's prompt, then OpenCode's section naming scripted/m1");
 });
 
 test("an `opencode run` one-shot, whose prompt comes as soon as its own server answers, runs Sisyphus on the model it gets on OpenCode 1.x", (t) => {

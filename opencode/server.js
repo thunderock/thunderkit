@@ -11,8 +11,8 @@
 // compaction requests, its `summarize` compacts a session, and a compaction it asked for automatically continues the
 // session unless its autocontinue hook says no. Its provider cache, which its update checker wrote under OpenCode 1.x,
 // comes from OpenCode's providers and models. Its `config` hook runs again with OpenCode's default model and providers
-// once OpenCode lists them, and a prompt that arrives before that waits for it.
-import { followHostConfig, holdPrompts, registerAgents } from "./bridge/agents.js";
+// once OpenCode lists them, and a prompt or one of its commands that arrives before that waits for it.
+import { createHold, followHostConfig, holdPrompts, registerAgents } from "./bridge/agents.js";
 import { registerCommands } from "./bridge/commands.js";
 import { createCompaction } from "./bridge/compaction.js";
 import { registerEvents } from "./bridge/events.js";
@@ -73,18 +73,22 @@ export default {
       stopProviderCache = registerProviderCache(ctx, log);
       const agents = await registerAgents(ctx, config, log);
       // OpenCode lists its default model and the providers of the user's configuration once this setup has returned;
-      // oh-my-openagent's `config` hook then runs again with them, and its agents are applied again. A prompt that
-      // arrives before that waits for it (bounded), ahead of the bridge's prompt hooks below, which read its agent.
+      // oh-my-openagent's `config` hook then runs again with them, and its agents are applied again. A prompt or one of
+      // its commands that arrives before that waits for it (bounded); the prompt hold comes ahead of the bridge's prompt
+      // hooks below, which read the session's agent.
+      /** @type {import("./bridge/agents.js").Hold | undefined} */
+      let hold;
       if (omo.hooks.config !== undefined) {
         const host = followHostConfig(ctx, omo.hooks.config, agents, log, { quiet });
         stopHostConfig = host.stop;
-        await holdPrompts(ctx, host.ready, log);
+        hold = createHold(host.ready, log);
+        await holdPrompts(ctx, hold);
       }
       // A prompt's system prompt joins its session's requests before oh-my-openagent's request hooks see them.
       await registerPromptSystems(ctx, sessions);
       await registerSessionHooks(ctx, agents.settings, omo.hooks, log);
       await compaction.use(omo.hooks);
-      await registerCommands(ctx, config.command, omo.hooks["command.execute.before"], log);
+      await registerCommands(ctx, config.command, omo.hooks["command.execute.before"], log, hold === undefined ? {} : { hold });
       await registerMcpServers(ctx, config.mcp, log);
       const tools = omo.hooks.tool ?? {};
       await registerOmoSkills(ctx, config, log, tools.skill === undefined ? {} : { served: skillServed(tools.skill, location) });
