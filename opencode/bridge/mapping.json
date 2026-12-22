@@ -15,8 +15,8 @@
       "experimental.session.compacting": "unmapped",
       "tool": "bridged",
       "tool.definition": "bridged",
-      "tool.execute.after": "unmapped",
-      "tool.execute.before": "unmapped"
+      "tool.execute.after": "bridged",
+      "tool.execute.before": "bridged"
     },
     "client": {
       "app.agents": "unmapped",
