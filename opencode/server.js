@@ -10,8 +10,9 @@
 // go out as RPC events, which Thunderkit's terminal-UI plugin (`tui.js`) shows. Its compaction context joins OpenCode's
 // compaction requests, its `summarize` compacts a session, and a compaction it asked for automatically continues the
 // session unless its autocontinue hook says no. Its provider cache, which its update checker wrote under OpenCode 1.x,
-// comes from OpenCode's providers and models.
-import { followHostConfig, registerAgents } from "./bridge/agents.js";
+// comes from OpenCode's providers and models. Its `config` hook runs again with OpenCode's default model and providers
+// once OpenCode lists them, and a prompt that arrives before that waits for it.
+import { followHostConfig, holdPrompts, registerAgents } from "./bridge/agents.js";
 import { registerCommands } from "./bridge/commands.js";
 import { createCompaction } from "./bridge/compaction.js";
 import { registerEvents } from "./bridge/events.js";
@@ -37,7 +38,7 @@ const BRIDGED_CONFIG = new Set(["agent", "command", "default_agent", "mcp", "per
 
 export default {
   id: "thunderkit",
-  /** @param {Parameters<typeof v1Input>[0] & Parameters<typeof registerSkills>[0] & Parameters<typeof registerPromptSystems>[0] & Parameters<typeof registerAgents>[0] & Parameters<typeof followHostConfig>[0] & Parameters<typeof registerSessionHooks>[0] & Parameters<typeof registerCommands>[0] & Parameters<typeof registerMcpServers>[0] & Parameters<typeof registerOmoSkills>[0] & Parameters<typeof registerTools>[0] & Parameters<typeof registerToolHooks>[0] & Parameters<typeof registerEvents>[0] & Parameters<typeof registerTodoTools>[0] & Parameters<typeof registerToasts>[0] & Parameters<typeof registerProviderCache>[0] & { storage: Parameters<typeof createTodoStore>[0] }} ctx */
+  /** @param {Parameters<typeof v1Input>[0] & Parameters<typeof registerSkills>[0] & Parameters<typeof registerPromptSystems>[0] & Parameters<typeof registerAgents>[0] & Parameters<typeof followHostConfig>[0] & Parameters<typeof holdPrompts>[0] & Parameters<typeof registerSessionHooks>[0] & Parameters<typeof registerCommands>[0] & Parameters<typeof registerMcpServers>[0] & Parameters<typeof registerOmoSkills>[0] & Parameters<typeof registerTools>[0] & Parameters<typeof registerToolHooks>[0] & Parameters<typeof registerEvents>[0] & Parameters<typeof registerTodoTools>[0] & Parameters<typeof registerToasts>[0] & Parameters<typeof registerProviderCache>[0] & { storage: Parameters<typeof createTodoStore>[0] }} ctx */
   async setup(ctx) {
     await registerSkills(ctx, log);
     const transcript = createTranscript();
@@ -72,8 +73,13 @@ export default {
       stopProviderCache = registerProviderCache(ctx, log);
       const agents = await registerAgents(ctx, config, log);
       // OpenCode lists its default model and the providers of the user's configuration once this setup has returned;
-      // oh-my-openagent's `config` hook then runs again with them, and its agents are applied again.
-      if (omo.hooks.config !== undefined) stopHostConfig = followHostConfig(ctx, omo.hooks.config, agents, log, { quiet });
+      // oh-my-openagent's `config` hook then runs again with them, and its agents are applied again. A prompt that
+      // arrives before that waits for it (bounded), ahead of the bridge's prompt hooks below, which read its agent.
+      if (omo.hooks.config !== undefined) {
+        const host = followHostConfig(ctx, omo.hooks.config, agents, log, { quiet });
+        stopHostConfig = host.stop;
+        await holdPrompts(ctx, host.ready, log);
+      }
       // A prompt's system prompt joins its session's requests before oh-my-openagent's request hooks see them.
       await registerPromptSystems(ctx, sessions);
       await registerSessionHooks(ctx, agents.settings, omo.hooks, log);

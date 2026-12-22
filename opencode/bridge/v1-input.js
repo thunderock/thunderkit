@@ -317,10 +317,15 @@ export function v1Client(ctx, transcript, log, { todos, sessions = createSession
       },
     },
     model: {
+      // OpenCode 1.19.6's plugin client had no `model.list`; oh-my-openagent's readers of it guard on it and read each
+      // row's `provider` and `id`. Each row is the model as OpenCode 1.x's provider list gave it (`v1Model`: no
+      // credential, no OpenCode 2 field) with `provider` beside it. A model whose provider OpenCode does not list is left
+      // out, as from the provider list.
       list: async () => {
         domainRead("model.list");
         const models = /** @type {any[]} */ (dataOf(await ctx.model.list()) ?? []);
-        return { data: models.map((model) => ({ ...model, provider: model.providerID })) };
+        const providers = new Map((/** @type {any[]} */ (dataOf(await ctx.provider.list()) ?? [])).map((provider) => [provider.id, provider]));
+        return { data: models.filter((model) => providers.has(model.providerID)).map((model) => ({ ...v1Model(model, providers.get(model.providerID)), provider: model.providerID })) };
       },
     },
     ...(toasts === undefined ? {} : {

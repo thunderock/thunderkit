@@ -18,6 +18,13 @@
     },
     "absent": ["Hephaestus - Deep Agent"]
   },
+  "early": {
+    "about": "A third start of the agents sandbox. A prompt sent without an agent as soon as the server answers, and then an `opencode run` one-shot (its own server, its prompt sent as soon as that server answers), each run oh-my-openagent's default agent on the model OpenCode 1.x gives it. For these runs OpenCode's own opencode provider answers through the scripted provider too, so a request on the model of the hook's first run stays on the machine.",
+    "agent": "Sisyphus - ultraworker",
+    "model": "m1",
+    "prompt": "Say hello as soon as you can.",
+    "oneShot": "Say hello from a one-shot run."
+  },
   "compaction": {
     "about": "The default model's context limit is set small; oh-my-openagent's preemptive compaction is on. Its threshold is 78% of the context limit (the same code on OpenCode 1.x): 49920 of 64000. Each step of one session reports 49919 prompt tokens, each step of another 49920.",
     "limit": { "context": 64000, "output": 4000 },

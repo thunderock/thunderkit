@@ -221,13 +221,16 @@ const RESUBSCRIBE_MS = 1000;
  * that reads the default model and one that gives every `subagent` rule, the user's among them, to oh-my-openagent's
  * `task` (`mirrorSubagentRules`). Each run gets a fresh configuration; OpenCode then builds its agents again from it
  * (`registerAgents`). A run with the default model and providers of the last one is skipped; a failed run is logged.
+ * `ready` settles once the hook has run again and OpenCode has built its agents from that run, or that run failed, or
+ * following stops; an evaluation that finds nothing new does not settle it (OpenCode can say its providers changed
+ * before it lists any model). `holdPrompts` holds the prompts that arrive before it.
  * @param {Parameters<typeof v1Providers>[0] & { model: { transform: (edit: (editor: { default: { get: () => { providerID: string, modelID: string } | undefined } }) => void) => Promise<unknown> }, agent: { transform: (edit: (editor: AgentEditor) => void) => Promise<unknown> }, event: { subscribe: (options?: { types?: readonly string[], signal?: AbortSignal }) => AsyncIterable<any> } }} ctx
  * @param {(config: Record<string, any>) => Promise<void>} configure oh-my-openagent's `config` hook
  * @param {{ replace: (config: Config) => Promise<void> }} agents what `registerAgents` returned
  * @param {(message: string) => void} log
  * @param {{ initial?: Record<string, unknown>, quiet?: { active: boolean } }} [options] the host configuration the hook saw
  *   during setup, and the switch that keeps the toasts a run repeats from being shown (`v1Client`)
- * @returns {() => Promise<void>} what stops following OpenCode's changes
+ * @returns {{ ready: Promise<void>, stop: () => Promise<void> }} `stop` stops following OpenCode's changes
  */
 export function followHostConfig(ctx, configure, agents, log, { initial = { provider: {} }, quiet = { active: false } } = {}) {
   /** @type {string | undefined} the default model as OpenCode's configuration names it, "provider/model" */
@@ -265,15 +268,23 @@ export function followHostConfig(ctx, configure, agents, log, { initial = { prov
     await agents.replace(next);
     last = key;
     log(`oh-my-openagent's configuration hook ran again with OpenCode's default model ${host.model ?? "(none)"} and providers ${Object.keys(host.provider).join(", ") || "(none)"}; its agents were applied again`);
+    settle();
   };
   const controller = new AbortController();
+  /** @type {() => void} */
+  let settle = () => {};
+  /** @type {Promise<void>} */
+  const ready = new Promise((resolve) => { settle = () => resolve(); });
   let running = Promise.resolve();
   const following = (async () => {
     while (!controller.signal.aborted) {
       try {
         for await (const event of ctx.event.subscribe({ types: HOST_CHANGES, signal: controller.signal })) {
           if (!HOST_CHANGES.includes(event?.type)) continue;
-          running = running.then(evaluate).catch((error) => log(`oh-my-openagent's configuration hook did not run again: ${error instanceof Error ? error.message : String(error)}`));
+          running = running.then(evaluate).catch((error) => {
+            log(`oh-my-openagent's configuration hook did not run again: ${error instanceof Error ? error.message : String(error)}`);
+            settle();
+          });
         }
         return;
       } catch (error) {
@@ -283,9 +294,54 @@ export function followHostConfig(ctx, configure, agents, log, { initial = { prov
       }
     }
   })();
-  return async () => {
-    controller.abort();
-    await following;
-    await running;
+  return {
+    ready,
+    stop: async () => {
+      controller.abort();
+      settle();
+      await following;
+      await running;
+    },
   };
+}
+
+/** The longest the prompts that arrive before oh-my-openagent's configuration hook has run again wait for it, in ms. */
+export const PROMPT_WAIT_MS = 10_000;
+
+/**
+ * Hold each prompt that arrives before oh-my-openagent's `config` hook has run again with OpenCode's default model and
+ * providers (`ready` of `followHostConfig`) until it has. OpenCode picks a session's agent and model only when the
+ * session runs the prompt, which it admits after its `prompt` hooks, so a held prompt runs with the agents of that run,
+ * as OpenCode 1.x ran a first prompt with the agents its `config` hook returned. The wait is bounded: `waitMs` after the
+ * first prompt that waits, the prompts go ahead and the bridge logs that they did; nothing waits after that, nor once
+ * `ready` has settled. Register this before the bridge's other `prompt` hooks: OpenCode runs a hook's callbacks in the
+ * order they were registered, and those read the session's agent and model.
+ * @param {{ session: { hook: (name: "prompt", callback: (prompt: { sessionID: string }) => Promise<void>) => Promise<unknown> } }} ctx
+ * @param {Promise<void>} ready
+ * @param {(message: string) => void} log
+ * @param {{ waitMs?: number }} [options]
+ */
+export async function holdPrompts(ctx, ready, log, { waitMs = PROMPT_WAIT_MS } = {}) {
+  let open = false;
+  void ready.then(() => { open = true; });
+  /** @type {Promise<boolean> | undefined} true once `ready` settled, false once the wait ran out */
+  let waiting;
+  await ctx.session.hook("prompt", async (prompt) => {
+    if (open) return;
+    const started = Date.now();
+    if (waiting === undefined) {
+      /** @type {ReturnType<typeof setTimeout> | undefined} */
+      let timer;
+      const expired = new Promise((resolve) => { timer = setTimeout(() => resolve(false), waitMs); });
+      waiting = Promise.race([ready.then(() => true), expired]).finally(() => clearTimeout(timer));
+    }
+    const done = await waiting;
+    const waited = Date.now() - started;
+    if (done) {
+      log(`the prompt of session ${prompt.sessionID} waited ${waited} ms until oh-my-openagent's configuration hook had run again with OpenCode's default model and providers`);
+      return;
+    }
+    open = true;
+    log(`the prompt of session ${prompt.sessionID} went ahead after ${waited} ms: oh-my-openagent's configuration hook has not run again with OpenCode's default model and providers, so it runs with the agents of the hook's first run; later prompts do not wait`);
+  });
 }

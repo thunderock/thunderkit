@@ -5,7 +5,7 @@
 // lists the providers of the user's configuration.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { followHostConfig } from "../../opencode/bridge/agents.js";
+import { followHostConfig, holdPrompts } from "../../opencode/bridge/agents.js";
 import { createTranscript } from "../../opencode/bridge/transcript.js";
 import { hostConfig, v1Client, v1Providers } from "../../opencode/bridge/v1-input.js";
 
@@ -97,6 +97,26 @@ test("the provider list oh-my-openagent receives carries OpenCode 1.19.6's field
   }
 });
 
+test("the model list oh-my-openagent receives carries, per model, the fields of OpenCode 1.19.6's model rows and the provider its readers use, and no credential", async () => {
+  // OpenCode 1.19.6's plugin client had no `model.list` (measured: its client has no `model`); its only model rows are
+  // the provider list's, whose fields these rows carry, with `provider`, which oh-my-openagent's readers of this call use.
+  const state = rows();
+  // A model whose provider OpenCode does not list is left out, as from the provider list.
+  state.models.push({ ...state.models[1], id: "stray", modelID: "stray", providerID: "unlisted" });
+  const client = v1Client(domains(state), createTranscript(), () => {});
+  const listed = (await client.model.list()).data;
+  const providers = (await client.provider.list()).data;
+  assert.deepEqual(listed.map((/** @type {any} */ row) => `${row.provider}/${row.id}`), ["deepseek/deepseek-flash", "scripted/m1"]);
+  for (const row of listed) {
+    const fields = Object.keys(row).sort();
+    assert.deepEqual(fields, [...V1_MODEL.filter((field) => field !== "family" || fields.includes("family")), "provider"].sort(), `model ${row.id}`);
+    const { provider, ...v1 } = row;
+    assert.equal(provider, row.providerID);
+    assert.deepEqual(v1, providers.all.find((/** @type {any} */ entry) => entry.id === provider).models[row.id], `${row.id} is the provider list's row`);
+    assert.ok(!JSON.stringify(row).includes(KEY), `${row.id} carries no credential`);
+  }
+});
+
 test("the host configuration names the configured default model and each connected provider with its models' names and limits", async () => {
   const list = await v1Providers(domains(rows()));
   assert.deepEqual(hostConfig("scripted/m1", list), {
@@ -185,7 +205,7 @@ test("once OpenCode lists its providers, the config hook runs again with the con
     quietDuringRun.push(quiet.active);
     config.agent.oracle = { model: config.model };
   };
-  const stop = followHostConfig(ctx, configure, { replace: async (config) => { applied.push(config); } }, (line) => logged.push(line), { quiet });
+  const stop = followHostConfig(ctx, configure, { replace: async (config) => { applied.push(config); } }, (line) => logged.push(line), { quiet }).stop;
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.equal(modelTransforms.length + agentTransforms.length, 0, "nothing is registered before OpenCode reports a change, so the model transform runs after OpenCode's own configuration");
   push({ type: "model.updated", data: {} });
@@ -222,9 +242,12 @@ test("a default model and providers that change run the hook again; a failed run
     seen.push(structuredClone(config));
     if (fail) throw new Error("hook failed");
   };
-  const stop = followHostConfig(ctx, configure, { replace: async () => {} }, (line) => logged.push(line));
+  const { ready, stop } = followHostConfig(ctx, configure, { replace: async () => {} }, (line) => logged.push(line));
+  let settled = false;
+  void ready.then(() => { settled = true; });
   push({ type: "provider.updated", data: {} });
   await until(() => logged.length === 1, "the failure is logged");
+  await until(() => settled, "a failed first run settles ready: prompts do not wait for a run that will not come");
   assert.equal(seen[0].model, undefined, "no default model when the configuration names none");
   assert.deepEqual(logged, ["oh-my-openagent's configuration hook did not run again: hook failed"]);
   fail = false;
@@ -233,4 +256,86 @@ test("a default model and providers that change run the hook again; a failed run
   await until(() => logged.length === 2, "the second run is logged");
   assert.deepEqual(seen[1].provider.scripted.models.m1.limit, { context: 20000, output: 8000 });
   await stop();
+});
+
+test("ready settles only once the hook has run again and the agents are applied; an evaluation that finds nothing new does not settle it, and stopping does", async () => {
+  const { ctx, push } = host(rows(), { providerID: "scripted", modelID: "m1" });
+  /** @type {() => void} */
+  let finishReplace = () => {};
+  const replace = () => new Promise((resolve) => { finishReplace = () => resolve(undefined); });
+  const first = followHostConfig(ctx, async () => {}, { replace }, () => {});
+  let settled = false;
+  void first.ready.then(() => { settled = true; });
+  push({ type: "model.updated", data: {} });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(settled, false, "not while OpenCode is still building its agents again");
+  finishReplace();
+  await until(() => settled, "ready settles once the agents are applied again");
+  await first.stop();
+  // OpenCode can say its providers changed before it lists any model: that evaluation finds what the hook saw at setup
+  // and runs nothing, and the prompts keep waiting for the run that follows once OpenCode lists its models.
+  const state = { providers: rows().providers, models: /** @type {any[]} */ ([]) };
+  const early = host(state, undefined);
+  /** @type {any[]} */ const runs = [];
+  const second = followHostConfig(early.ctx, async (config) => { runs.push(config); }, { replace: async () => {} }, () => {});
+  let secondSettled = false;
+  void second.ready.then(() => { secondSettled = true; });
+  early.push({ type: "provider.updated", data: {} });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.deepEqual(runs, [], "nothing to run without models");
+  assert.equal(secondSettled, false, "an evaluation that finds nothing new does not settle ready");
+  state.models = rows().models;
+  early.push({ type: "model.updated", data: {} });
+  await until(() => secondSettled, "the run after OpenCode lists its models settles ready");
+  assert.equal(runs.length, 1);
+  await second.stop();
+  // Stopping settles a ready that no run settled.
+  const idle = followHostConfig(host(rows(), undefined).ctx, async () => {}, { replace: async () => {} }, () => {});
+  await idle.stop();
+  await idle.ready;
+});
+
+/** A session domain whose `prompt` hooks a test runs. */
+function promptHooks() {
+  /** @type {((prompt: { sessionID: string }) => Promise<void>)[]} */
+  const hooks = [];
+  const ctx = { session: { hook: async (/** @type {string} */ name, /** @type {any} */ callback) => { if (name === "prompt") hooks.push(callback); } } };
+  return { ctx, hooks };
+}
+
+test("a prompt that arrives before the config hook has run again waits until it has; once it has, no prompt waits", async () => {
+  const { ctx, hooks } = promptHooks();
+  /** @type {() => void} */
+  let settle = () => {};
+  const ready = new Promise((resolve) => { settle = () => resolve(undefined); });
+  /** @type {string[]} */ const logged = [];
+  await holdPrompts(ctx, /** @type {Promise<void>} */ (ready), (line) => logged.push(line), { waitMs: 5000 });
+  assert.equal(hooks.length, 1, "one prompt hook");
+  let passed = false;
+  const held = hooks[0]({ sessionID: "ses_early" }).then(() => { passed = true; });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(passed, false, "the prompt is held");
+  settle();
+  await held;
+  assert.equal(logged.length, 1);
+  assert.match(logged[0], /^the prompt of session ses_early waited \d+ ms until oh-my-openagent's configuration hook had run again with OpenCode's default model and providers$/);
+  const started = Date.now();
+  await hooks[0]({ sessionID: "ses_later" });
+  assert.ok(Date.now() - started < 50, "a later prompt goes straight on");
+  assert.equal(logged.length, 1, "and is not logged");
+});
+
+test("prompts that wait longer than the bound go ahead, the bridge logs it, and later prompts do not wait", async () => {
+  const { ctx, hooks } = promptHooks();
+  /** @type {string[]} */ const logged = [];
+  await holdPrompts(ctx, new Promise(() => {}), (line) => logged.push(line), { waitMs: 100 });
+  const started = Date.now();
+  await Promise.all([hooks[0]({ sessionID: "ses_a" }), hooks[0]({ sessionID: "ses_b" })]);
+  const waited = Date.now() - started;
+  assert.ok(waited >= 90 && waited < 1000, `both prompts went ahead at the bound, together (${waited} ms)`);
+  assert.deepEqual(logged.map((line) => line.replace(/\d+ ms/, "N ms")).sort(), ["ses_a", "ses_b"].map((id) => `the prompt of session ${id} went ahead after N ms: oh-my-openagent's configuration hook has not run again with OpenCode's default model and providers, so it runs with the agents of the hook's first run; later prompts do not wait`));
+  const later = Date.now();
+  await hooks[0]({ sessionID: "ses_c" });
+  assert.ok(Date.now() - later < 50, "a later prompt does not wait");
+  assert.equal(logged.length, 2);
 });
