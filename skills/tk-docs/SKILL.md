@@ -1,7 +1,7 @@
 ---
 name: tk-docs
 description: "Use to generate or refresh project documentation when behavior, setup, commands, examples or public APIs change: assign disjoint files to selected executors and independently verify every factual claim against live sources with selected reviewers of a different family."
-compatibility: "Python 3.11+ for bundled read-only routing; live project sources, approved documentation write access and supported channels bound to selected executors and independent cross-family reviewers. No native docs peer is required; tk-research is optional for missing public API facts."
+compatibility: "Python 3.11+ for bundled read-only routing; live project sources, approved documentation write access, and OpenCode 2 access to the models bound to selected executors and independent cross-family reviewers. No oh-my-openagent skill is required; tk-research is optional for missing public API facts."
 metadata:
   thunderkit-role: "docs"
   thunderkit-tier: "deliver"
@@ -24,10 +24,10 @@ The `docs` operation is the only operation and the default in this skill's
 [dependencies.json](references/dependencies.json); its target list is empty. Follow
 [delegation.md](references/delegation.md), without borrowing another operation's target.
 
-Explicitly reject `omh-docs` / `product-docs` as an alias. That skill answers questions about
-OMH itself; it does not write and independently verify this project's documentation. Its
-presence, a product-docs catalog label or a successful answer cannot qualify it here. An
-attempted substitution is unsupported; stop that step rather than call it verified docs.
+No oh-my-openagent skill writes and independently verifies a project's documentation, so none
+is an alias for this one. A skill's presence, a docs-like name or description, or a successful
+answer cannot qualify it here. An attempted substitution is unsupported; stop that step rather
+than call it verified docs.
 
 Resolve `SKILL_ROOT` to the directory containing the actually loaded `tk-docs/SKILL.md` and
 `PROJECT_ROOT` to the actual project/worktree being documented, not the installation directory.
@@ -41,8 +41,8 @@ python3 "$SKILL_ROOT/scripts/tk-resolve.py" \
   --config "$PROJECT_ROOT/.thunderkit/config.json" --json
 ```
 
-No native capability snapshot is needed: `owned` / `owned_policy` is returned even when peers
-are present. `delegation: off` returns `owned` / `disabled`; neither route invokes a peer,
+No native capability snapshot is needed: `owned` / `owned_policy` is returned even when OMO
+is installed. `delegation: off` returns `owned` / `disabled`; neither route invokes an OMO skill,
 native discovery, installer, doctor or routing helper. Every docs operation is model-bearing:
 valid model selections are required even with delegation off. Missing config or an unknown
 operation yields `blocked` / `invalid_config`, exit 2, and starts no work.
@@ -70,10 +70,11 @@ is only an in-memory preview with a warning, never an automatic rewrite or a new
   CLI dispatch; a prompt label, config value or skill load is not a binding. OMO `task()` has
   no model argument: verify effective agent/category mappings, including the root when it does
   model-bearing work. Do not assume a running root changes after a config edit.
-- Use only catalog-supported harness mappings. The catalog provides no Sol mapping for
-  OpenCode or Hermes; use its already-available, authorized Codex channel when Sol is selected,
-  not a made-up native mapping. Missing channels, authorization or required model access block
-  work. Do not change global settings, credentials, effort or fallback chains to force readiness.
+- Use only the catalog's OpenCode mappings: every catalog model, Sol included, names the
+  provider and model OpenCode routes it to in [models.json](references/models.json). Dispatch
+  with that exact pair, never a made-up mapping. Missing provider access, authorization or
+  required model access block work. Do not change global settings, credentials, effort or
+  fallback chains to force readiness.
 - Preserve the router's preflight gate before first model-bearing dispatch. If current
   readiness evidence is missing, check `tk-test` is actually available before handing off;
   an absent sibling blocks that prerequisite, without an implicit install or guessed path.
@@ -150,9 +151,9 @@ dependent docs; independent files can run in parallel within the caller's existi
 - Missing source evidence, bindings, required reviewers or independent families leaves the
   affected document and overall completion blocked/unverified. Retain useful drafts and name
   the exact missing evidence or operator action. Never substitute a model or lower the gate.
-- An attempted `omh-docs` / `product-docs` substitution remains unsupported, even with peers
-  installed. Return to the owned procedure only after its own prerequisites pass; do not
-  reinterpret product-help output as project verification or invent a docs adapter.
+- Substituting another skill, an OMO skill included, for this procedure remains unsupported
+  even with OMO installed. Return to the owned procedure only after its own prerequisites pass;
+  do not reinterpret another skill's output as project verification or invent a docs adapter.
 - On a timeout or uncertain in-flight writer/reviewer, retain real session IDs and partial
   artifacts as unknown/unverified. Inspect that same session and reconcile file ownership
   before any retry or replacement; do not start duplicate writers or independent workflows.
