@@ -18,7 +18,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createSandbox, startServer, waitForLog } from "./harness/opencode-sandbox.mjs";
 import { startRegistry } from "./harness/registry.mjs";
-import { SCRIPTED_MODELS, startScriptedProvider } from "./harness/scripted-provider.mjs";
+import { startScriptedProvider } from "./harness/scripted-provider.mjs";
 import { connect } from "./harness/session.mjs";
 
 const repo = fileURLToPath(new URL("../../", import.meta.url));
@@ -75,11 +75,6 @@ before(async () => {
   const packed = JSON.parse(execFileSync("npm", ["pack", "--json", "--ignore-scripts", "--pack-destination", run.scratch], { cwd: repo, encoding: "utf8" }));
   run.registry = await startRegistry({ port: base + 1, packages: [{ manifest, tarball: join(run.scratch, packed[0].filename) }] });
   run.sandbox = createSandbox({ plugins: [`thunderkit@${manifest.version}`], providerUrl: run.provider.url, registry: run.registry.url, omo: userConfig });
-  // The scripted model declares a `high` variant.
-  const configPath = join(run.sandbox.config, "opencode", "opencode.json");
-  const config = JSON.parse(readFileSync(configPath, "utf8"));
-  config.providers.scripted.models = SCRIPTED_MODELS;
-  writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`);
   for (const [path, text] of Object.entries(scenario.files)) writeFileSync(join(run.sandbox.work, path), text);
   run.server = await startServer(run.sandbox, { port: base + 2 });
   await waitForLog(run.server.log, LOADED, 600_000);

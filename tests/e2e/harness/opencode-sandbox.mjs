@@ -7,6 +7,7 @@ import { mkdirSync, mkdtempSync, openSync, readFileSync, closeSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { SCRIPTED_MODELS } from "./scripted-provider.mjs";
 
 /** @typedef {ReturnType<typeof createSandbox>} Sandbox */
 
@@ -33,9 +34,10 @@ export function sandboxBase() {
 }
 
 /**
- * @param {{ plugins: readonly string[], providerUrl: string, registry?: string, omo?: Record<string, unknown> }} options
+ * The scripted provider's models default to `SCRIPTED_MODELS` (model `m1` with its `high` variant).
+ * @param {{ plugins: readonly string[], providerUrl: string, registry?: string, omo?: Record<string, unknown>, models?: Record<string, unknown> }} options
  */
-export function createSandbox({ plugins, providerUrl, registry, omo }) {
+export function createSandbox({ plugins, providerUrl, registry, omo, models = SCRIPTED_MODELS }) {
   const root = mkdtempSync(join(sandboxBase(), "opencode-sandbox-"));
   const dirs = Object.fromEntries(["home", "config", "data", "cache", "state", "tmp", "work"].map((name) => [name, join(root, name)]));
   for (const dir of Object.values(dirs)) mkdirSync(dir, { recursive: true });
@@ -48,7 +50,7 @@ export function createSandbox({ plugins, providerUrl, registry, omo }) {
       scripted: {
         package: "aisdk:@ai-sdk/openai-compatible",
         settings: { baseURL: providerUrl, apiKey: "scripted" },
-        models: { m1: { name: "m1" } },
+        models,
       },
     },
     model: "scripted/m1",
