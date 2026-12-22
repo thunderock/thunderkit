@@ -264,7 +264,7 @@ native owner instead of executing a second workflow alongside it.
    |---|---|
    | Lane run | `opencode run --standalone --format json -m PROVIDER/MODEL_ID PROMPT` |
    | Model identity | `opencode session export --sanitize --standalone SESSION_ID` |
-   | Resume | `opencode run -s SESSION_ID`, from the same worktree |
+   | Resume | `opencode run -s SESSION_ID`, from the same worktree, after the export above finds that session (`-s` starts a new session for an unknown id) |
 
    `--standalone` keeps OpenCode's server inside the lane's process group; without it OpenCode 2
    starts a background service that outlives the run. Verify effective provider and effort as
