@@ -13,6 +13,12 @@ import { SCRIPTED_MODELS } from "./scripted-provider.mjs";
 
 const repository = fileURLToPath(new URL("../../../", import.meta.url));
 
+/**
+ * oh-my-openagent's MCP servers on the internet. Sandboxes put them in oh-my-openagent's disabled list unless a test's
+ * oh-my-openagent configuration gives its own list, so no test depends on reaching them.
+ */
+export const REMOTE_MCP_SERVERS = ["websearch", "context7", "grep_app"];
+
 /** The OpenCode 2 binary under test; `make e2e` and the bridge-e2e workflow set it. */
 export function opencodeBinary() {
   const bin = process.env.OPENCODE2_BIN ?? "";
@@ -34,7 +40,8 @@ export function sandboxBase() {
 }
 
 /**
- * The scripted provider's models default to `SCRIPTED_MODELS` (model `m1` with its `high` variant).
+ * The scripted provider's models default to `SCRIPTED_MODELS` (model `m1` with its `high` variant). oh-my-openagent's
+ * user configuration is `omo` with `REMOTE_MCP_SERVERS` as its disabled MCP servers unless `omo` lists its own.
  * @param {{ plugins: readonly string[], providerUrl: string, registry?: string, omo?: Record<string, unknown>, models?: Record<string, unknown> }} options
  */
 export function createSandbox({ plugins, providerUrl, registry, omo, models = SCRIPTED_MODELS }) {
@@ -57,10 +64,10 @@ export function createSandbox({ plugins, providerUrl, registry, omo, models = SC
     plugins,
   }, null, 2)}\n`);
   if (registry !== undefined) writeFileSync(join(dirs.home, ".npmrc"), `registry=${registry}\n`);
-  if (omo !== undefined) {
-    mkdirSync(join(dirs.home, ".omo"), { recursive: true });
-    writeFileSync(join(dirs.home, ".omo", "omo.jsonc"), `${JSON.stringify(omo, null, 2)}\n`);
-  }
+  // OpenCode-only settings such as the disabled MCP servers sit under "[opencode]" in oh-my-openagent's configuration.
+  const opencodeOnly = { disabled_mcps: REMOTE_MCP_SERVERS, .../** @type {Record<string, unknown>} */ (omo?.["[opencode]"] ?? {}) };
+  mkdirSync(join(dirs.home, ".omo"), { recursive: true });
+  writeFileSync(join(dirs.home, ".omo", "omo.jsonc"), `${JSON.stringify({ ...omo, "[opencode]": opencodeOnly }, null, 2)}\n`);
   spawnSync("git", ["init", "--quiet", "."], { cwd: dirs.work, stdio: "ignore" });
   return { root, ...dirs };
 }
