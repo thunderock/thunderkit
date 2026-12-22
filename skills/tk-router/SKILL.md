@@ -1,7 +1,7 @@
 ---
 name: tk-router
 description: "Use when starting big-repo multi-model work: sizes the change, has you pick three model classes (one planner, a set of executors, reviewers) from the local catalog, checks which workflow backend and sibling tk-* stages are actually available, and routes through the thunderkit lifecycle with plan review gated before execution. Entry point for the thunderkit pack."
-compatibility: "Python 3.11+ for the local read-only resolver and model helper; file access to the project's .thunderkit/ directory; sibling tk-* skills are optional and reported when absent."
+compatibility: "OpenCode 2 with the Thunderkit plugin, which registers every tk-* stage skill; Python 3.11+ for the local read-only resolver and model helper; file access to the project's .thunderkit/ directory. A stage skill OpenCode does not list is reported, never replaced."
 metadata:
   thunderkit-role: "router"
   thunderkit-tier: "entry"
@@ -20,7 +20,7 @@ It does not implement, plan, or review — it routes, and it owns the policy for
 ## Paths: skill root versus project root
 
 Two roots matter. They are distinct responsibilities, and every command names both explicitly,
-whether or not they happen to be the same directory on a given host:
+whether or not they happen to be the same directory on a given machine:
 
 - **Skill root** is the directory containing this `SKILL.md`. Everything the router needs to
   reason about models and routing lives under it: `references/models.json` (the model catalog),
@@ -28,17 +28,19 @@ whether or not they happen to be the same directory on a given host:
   `references/model-roster.md`, and the helpers `scripts/model_config.py`,
   `scripts/capability_gates.py` and `scripts/tk-resolve.py`. Resolve these relative to the skill
   root only. Do not reach for `../references`, a repository checkout path, or another skill's
-  copy; in a single-skill installation those do not exist.
+  copy; each skill carries its own, kept in step with its scripts.
 - **Project root** is the repository being worked on. Project state lives in its `.thunderkit/`
   directory: `config.json`, the per-stage artifacts named in the lifecycle table below, and
   `runs/`. The resolver treats this root as the boundary for evidence paths: a `--config` that
   resolves outside it is rejected as `invalid_config`, so always pass `--project-root`
   explicitly rather than relying on the current working directory.
 
-Sibling `tk-*` skills are separate installations. Before handing off to one, check whether the
-host has it loaded (its skill listing or skill tool). A sibling that is not loaded is an
-**unavailable stage**: name it, say what it would have produced, and stop that stage. Never
-invent a slash command for it, read its files by guessing a path, or install it.
+Thunderkit's plugin registers every `tk-*` skill with OpenCode, so the siblings normally load
+together. Before handing off to one, check that OpenCode lists it (its skill list or the `skill`
+tool). A sibling that OpenCode does not list or will not load (an incomplete Thunderkit install,
+or a permission rule that denies the skill) is an **unavailable stage**: name it, say what it
+would have produced, and stop that stage. Never invent a slash command for it, read its files by
+guessing a path, or install it.
 
 ## Model classes — chosen by the user, remembered by the project
 
@@ -51,7 +53,7 @@ Every thunderkit run uses three classes of model, and **the user picks them**:
 | **Reviewers** | an explicit set, or the literal `all` | Review is a blind-spot problem; `all` means every reachable catalog model, not just the planner and executors. |
 
 The catalog is `references/models.json` under the skill root. It is the only source of model
-keys, labels, families, provider IDs, and per-harness mappings. Do not carry a second roster in
+keys, labels, families, provider IDs, and OpenCode mappings. Do not carry a second roster in
 this skill or in your head; if a key is not in the catalog, it is not a choice.
 
 ### Bootstrap (no `.thunderkit/config.json`)
@@ -59,13 +61,15 @@ this skill or in your head; if a key is not in the catalog, it is not a choice.
 Bootstrap is model-free and needs no project configuration. Do this before anything that would
 require a config:
 
-1. Read the catalog and list the keys with their labels and families. Annotate which ones the
-   current host can map (a harness entry exists for this host) and which need auth or host
-   configuration. Annotation is information, not a choice made on the user's behalf.
+1. Read the catalog and list the keys with their labels and families. Annotate each with its
+   OpenCode provider and model and the auth it needs (the catalog's `opencode` mapping and `auth`
+   note); whether OpenCode is signed in to that provider is `tk-test`'s question. Annotation is
+   information, not a choice made on the user's behalf.
 2. Ask the three closed questions, `tk-ask` style, with enums built from the catalog:
    planner `[enum: <catalog keys>]`, executors `[multi: <catalog keys>]`, reviewers
    `[multi: <catalog keys> | all]`. Do not proceed until the user picks; offering to pick for them
-   is not picking.
+   is not picking. The executor order is the user's too: when more than one executor is picked,
+   confirm the order with one more question rather than reading it from the picks.
 3. Hand the answers to `tk-memory` to write the canonical `schema_version: 2` file described in
    `references/config.schema.json`. The three classes are required user selections with no
    defaults. Operational keys (`review_families_min`, `max_layers`, `frozen_paths`,
@@ -111,23 +115,33 @@ Keep these two facts on separate lines in every status report:
 
 - **Selected models**: the planner, executor list (in the user's order), and reviewers (explicit
   list or `all`) from the config. These are the user's decision.
-- **Workflow backend**: whichever native workflow host and peer the stage skills can use for
-  this project (per `references/dependencies.json` and the resolver), or Thunderkit's own
-  portable procedure when none qualifies.
+- **Workflow backend**: the oh-my-openagent skill a stage may hand its work to (per
+  `references/dependencies.json` and that stage's resolver decision), or Thunderkit's own
+  procedure when none qualifies.
 
 A backend is chosen to serve the models, never the other way around. Changing or losing a
 backend cannot change the planner key, the executor order, the reviewer set or `all`, the
 `review_families_min` floor, or any family requirement. If a backend cannot honor a selected
-class (no harness mapping on this host, wrong effective identity), that stage reports
-`blocked` / `model_mismatch` or a named `fallback`; the config stays as the user wrote it.
+class (an oh-my-openagent agent bound to another model, or an identity that cannot be proven),
+that stage reports `blocked` / `model_mismatch` or a named `fallback`; the config stays as the
+user wrote it.
+
+oh-my-openagent is the only backend, and Thunderkit's plugin runs it on OpenCode 2 through its
+bridge. A stage hands work to an oh-my-openagent skill only when its own resolver says
+`delegate`: the bridge must have registered every oh-my-openagent tool the target requires
+(otherwise `fallback` / `capability_missing`), and the project's lock,
+`.thunderkit/peers.lock.json`, must match the oh-my-openagent that OpenCode loaded. When the
+lock is missing or stale, that stage asks the user's consent and records it with the
+`thunderkit_lock` tool; nothing is written without consent. A fallback runs the stage's own
+procedure under the same selected classes.
 
 Whether the selected models are actually reachable is a separate question from whether they
-are selected. `tk-test` answers it, and only when it is loaded on this host and the run is at
-a point where a paid probe is appropriate (normally right before the first model-bearing
-stage). When `tk-test` is not loaded, report "preflight unavailable: install tk-test" as the
-prerequisite for dispatch and stop there. Never treat the resolver's exit 0, a config read, or
-a skill listing as readiness. A preflight that reaches only one reviewer family is a failed
-gate for execution, not a warning to note and move past.
+are selected. `tk-test` answers it, and only when OpenCode lists it and the run is at a point
+where a paid probe is appropriate (normally right before the first model-bearing stage). When
+`tk-test` is not listed, report "preflight unavailable: tk-test not loaded" as the prerequisite
+for dispatch and stop there. Never treat the resolver's exit 0, a config read, or a skill
+listing as readiness. A preflight that reaches only one reviewer family is a failed gate for
+execution, not a warning to note and move past.
 
 ## The lifecycle (routing procedure)
 
@@ -166,10 +180,10 @@ For a mid-size change: 0 → 1 → 1.5 → 2 → 4 → **7 → 8 → 9 → 10** 
 
 - **Plan review comes before execution, always.** `tk-execute` refuses a plan without a
   `PLAN-REVIEW.md` that reviews the exact bytes of the stage 7 plan artifacts about to run. A
-  review of an earlier draft is stale the moment the plan changes; when `tk-plan` (or a native
-  planner) rewrites the plan, route back through stage 8 before stage 9. A native planner's own
-  internal critique does not satisfy this gate unless the recorded identities prove the
-  required reviewer families.
+  review of an earlier draft is stale the moment the plan changes; when `tk-plan` (or
+  oh-my-openagent's `ulw-plan` through it) rewrites the plan, route back through stage 8 before
+  stage 9. `ulw-plan`'s own review passes (its `momus` and `oracle` agents) do not satisfy this
+  gate unless the recorded identities prove the required reviewer families.
 - **Diff review is fresh, per diff.** Stage 10 reviews the actual changed bytes after
   execution. A passing `REVIEW.md` for a different diff is not a passing review.
 - **Preparation waits for review.** `tk-ship` refuses without a current passing `REVIEW.md`,
@@ -191,10 +205,11 @@ At the start of any run, **if `HANDOFF.md` exists, offer `tk-handoff restore` fi
 Restore only the state the handoff explicitly scopes: its recorded stage, lane ids, and the
 decisions it lists. Anything it settled — model classes, backend choice, an approved plan
 identity — is settled; report it, do not ask again. Anything it does not mention is unknown
-and is asked normally. The handoff is portable committed markdown that another harness may
-read; runnable sessions still require their original validated harness. Revalidate saved
-decisions against current config and re-establish all identity, model and permission gates
-through `tk-handoff restore` before continuing; historical approval is not current authority.
+and is asked normally. The handoff is committed markdown that any later session may read;
+resuming a recorded OpenCode session still requires that session and its proven model identity.
+Revalidate saved decisions against current config and re-establish all identity, model and
+permission gates through `tk-handoff restore` before continuing; historical approval is not
+current authority.
 
 For reading context without continuation, `tk-restore load` is model-free and keeps backup
 data inert; it does not resume work or bypass `tk-handoff` restore/resume gates. Check that
@@ -210,49 +225,52 @@ approval. Report capture failures and missing cadence coverage without silently 
 
 `tk-router` delegates nothing. Its two operations, `bootstrap` and `route`, are owned by policy
 (`references/dependencies.json` declares no targets for it), because model selection and
-lifecycle policy must stay local and portable across hosts. In particular:
+lifecycle policy must stay local. In particular:
 
-- No host-side meta-router, model-routing advisor, or "pick the right skill" helper replaces
-  this skill's decisions. Such tools may be consulted by a stage skill for their own purpose;
-  they do not choose Thunderkit's classes or its stage order.
-- No native full-lifecycle workflow is handed the whole run. Stage skills may hand a **stage**
-  to a native peer when their own resolver decision says `delegate`; the router still owns the
-  sequence, the gates between stages, and the normalization of results into `.thunderkit/`.
+- No oh-my-openagent agent (OpenCode's default agent is oh-my-openagent's under Thunderkit's
+  plugin), category model choice, model-routing advisor, or "pick the right skill" helper
+  replaces this skill's decisions. Such tools may be consulted by a stage skill for their own
+  purpose; they do not choose Thunderkit's classes or its stage order.
+- No oh-my-openagent workflow is handed the whole run (for example `ulw-plan` straight into
+  `ulw-execute`). Stage skills may hand a **stage** to an oh-my-openagent skill when their own
+  resolver decision says `delegate`; the router still owns the sequence, the gates between
+  stages, and the normalization of results into `.thunderkit/`.
 - The resolver is read-only. It computes a decision; it never dispatches, writes config, or
-  touches host configuration. Any actual invocation happens inside the stage skill, after its
+  touches OpenCode's configuration. Any actual invocation happens inside the stage skill, after its
   own checks.
 
 ## Fallback
 
 When something the router needs is missing, degrade and name it; never fake a stage or a result:
 
-- **Sibling skill not loaded** → the stage is unavailable. Say which stage, which skill to
-  install, and what it would have produced. Do not run the stage inline as a substitute unless
-  this skill documents a bounded owned procedure for it (bootstrap questions and lifecycle
-  sequencing are the only ones).
-- **`tk-test` not loaded** → dispatch prerequisite unmet. Report the selected models, state
+- **Sibling skill not listed** → the stage is unavailable. Say which stage and skill, and what
+  it would have produced; every `tk-*` skill ships in the Thunderkit plugin, so a missing one
+  points at the installed Thunderkit or at an OpenCode permission rule that denies it. Do not
+  run the stage inline as a substitute unless this skill documents a bounded owned procedure for
+  it (bootstrap questions and lifecycle sequencing are the only ones).
+- **`tk-test` not listed** → dispatch prerequisite unmet. Report the selected models, state
   that readiness is unverified, and stop before the first model-bearing stage.
 - **Preflight fails or reaches one family** → do not dispatch. Report which class and which
   lanes are affected, what the user would authenticate or configure to fix it, and route to
   `tk-memory` if they change a choice. Fewer than `review_families_min` reachable reviewer
   families is a hard stop for execution, not a downgrade.
 - **Backend unusable** (resolver `fallback` or `blocked`) → keep the selected classes, report
-  the reason code, and let the stage skill use its documented portable procedure where one is
+  the reason code, and let the stage skill use its documented owned procedure where one is
   allowed. A `blocked` decision starts nothing.
 - **Invalid config** → route to `tk-memory` with the resolver's error. No silent substitution.
 
 Every fallback is named in the status block before the next stage runs. The user is asked only
 where a decision is theirs to make: changing a model choice, or saving a config or preview. A
 failed readiness or family gate is not such a question, and no approval steps past it: the user
-may change a model choice, authenticate, or fix host configuration, after which the gate is run
-again, and the stage stays blocked until that rerun passes. Nothing lowers `review_families_min`
-for a run. Carrying on with a documented portable procedure for an optional backend is not a
-new question. The router never installs, logs in, edits a global host configuration, or
-delivers (push/PR/merge) on its own.
+may change a model choice, authenticate, or fix OpenCode configuration, after which the gate is
+run again, and the stage stays blocked until that rerun passes. Nothing lowers
+`review_families_min` for a run. Carrying on with a documented owned procedure when the backend
+falls back is not a new question. The router never installs, logs in, edits the user's global
+OpenCode configuration, or delivers (push/PR/merge) on its own.
 
 ## Asking the user
 
-When this skill needs a decision from the user, ask through the host's structured choice tool as described in `references/asking.md`: one decision per question, two to four options with the recommended one first, free text always accepted. Use the numbered-list fallback only when the host has no such tool; in a non-interactive run record `unknown` and stop at the gate.
+When this skill needs a decision from the user, ask through OpenCode's `question` tool as described in `references/asking.md`: one decision per question, two to four options with the recommended one first, free text always accepted. Use the numbered-list fallback only when the tool cannot be used; in a non-interactive run record `unknown` and stop at the gate.
 
 ## Output contract
 
@@ -263,7 +281,7 @@ Each router turn ends with a short status block. Its fields, in order:
 2. **Selected models** — planner key, executor keys in order, reviewer keys or `all`; each
    annotated `per project config`, `override this run`, or `restored from handoff`.
 3. **Backend** — the resolver decision and reason code for the next stage (`owned` /
-   `delegate` / `fallback` / `blocked`), plus the target `ecosystem:selector` when one exists.
+   `delegate` / `fallback` / `blocked`), plus the target `omo:<selector>` when one exists.
 4. **Readiness** — `verified` (with the `tk-test` outcome), `unverified` (no probe yet), or
    `unavailable` (no `tk-test` loaded), stated separately from the selected models.
 5. **Gates** — which of plan review, diff review, and surface checks are current for the exact
