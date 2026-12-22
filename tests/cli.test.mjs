@@ -33,10 +33,11 @@ function runCli(args, env = {}) {
   return runNode([bin, ...args], env);
 }
 
-function npxStub() {
-  const directory = mkdtempSync(join(sandbox, "npx-"));
+/** A fake executable on PATH that records its argv; it never reaches a real installer or OpenCode config. @param {string} name */
+function commandStub(name) {
+  const directory = mkdtempSync(join(sandbox, `${name}-`));
   const log = join(directory, "argv.txt");
-  writeFileSync(join(directory, "npx"), `#!/bin/sh
+  writeFileSync(join(directory, name), `#!/bin/sh
 printf '%s\\n' "$@" > "$THUNDERKIT_ARGV_LOG"
 if [ -n "\${THUNDERKIT_CHILD_SIGNAL:-}" ]; then
   kill -"$THUNDERKIT_CHILD_SIGNAL" "$$"
@@ -45,6 +46,8 @@ exit "\${THUNDERKIT_CHILD_EXIT:-0}"
 `, { mode: 0o755 });
   return { log, env: { PATH: directory, THUNDERKIT_ARGV_LOG: log } };
 }
+const npxStub = () => commandStub("npx");
+const opencodeStub = () => commandStub("opencode");
 
 for (const [version, expected] of [
   ["22.20.0", true], ["22.19.9", false], ["18.20.4", false], ["23.0.0", true],
@@ -166,15 +169,43 @@ for (const [name, contents] of [["corrupt", "{broken"], ["invalid", "{}"], ["mis
   });
 }
 
-for (const [command, flag] of [["install", "--all"], ["add", "--all"], ["list", "-l"], ["ls", "-l"]]) {
+/** Run the CLI as if under an older Node release. @param {string} command @param {Record<string, string>} env */
+function runOnOldNode(command, env) {
+  return runNode(["--input-type=module", "--eval", `
+    Object.defineProperty(process.versions, "node", { value: "18.20.4" });
+    process.argv = [process.execPath, ${JSON.stringify(bin)}, ${JSON.stringify(command)}];
+    await import(${JSON.stringify(entry.href)});
+  `], env);
+}
+
+for (const command of ["install", "add"]) {
   for (const exitCode of [0, 7]) {
-    test(`${command} pins installer argv and propagates exit ${exitCode}`, () => {
+    test(`${command} prints and runs opencode plugin add thunderkit@latest and propagates exit ${exitCode}`, () => {
+      const stub = opencodeStub();
+      const result = runCli([command], { ...stub.env, THUNDERKIT_CHILD_EXIT: String(exitCode) });
+      assert.equal(result.status, exitCode, result.stderr);
+      assert.equal(result.stdout, "opencode plugin add thunderkit@latest\n");
+      assert.deepEqual(readFileSync(stub.log, "utf8").trimEnd().split("\n"), ["plugin", "add", "thunderkit@latest"]);
+    });
+  }
+
+  test(`${command} runs on an older Node`, () => {
+    const stub = opencodeStub();
+    const result = runOnOldNode(command, stub.env);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(readFileSync(stub.log, "utf8").trimEnd().split("\n"), ["plugin", "add", "thunderkit@latest"]);
+  });
+}
+
+for (const command of ["list", "ls"]) {
+  for (const exitCode of [0, 7]) {
+    test(`${command} pins the skills CLI argv and propagates exit ${exitCode}`, () => {
       const stub = npxStub();
       const result = runCli([command], { ...stub.env, THUNDERKIT_CHILD_EXIT: String(exitCode) });
       if (cli.nodeSatisfies(process.versions.node, ">=22.20.0")) {
         assert.equal(result.status, exitCode, result.stderr);
         assert.deepEqual(readFileSync(stub.log, "utf8").trimEnd().split("\n"), [
-          "-y", "skills@1.7.0", "add", "thunderock/thunderkit", flag,
+          "-y", "skills@1.7.0", "add", "thunderock/thunderkit", "-l",
         ]);
       } else {
         assert.equal(result.status, 2);
@@ -185,33 +216,36 @@ for (const [command, flag] of [["install", "--all"], ["add", "--all"], ["list", 
 
   test(`${command} rejects an old Node runtime before spawning`, () => {
     const stub = npxStub();
-    const result = runNode(["--input-type=module", "--eval", `
-      Object.defineProperty(process.versions, "node", { value: "18.20.4" });
-      process.argv = [process.execPath, ${JSON.stringify(bin)}, ${JSON.stringify(command)}];
-      await import(${JSON.stringify(entry.href)});
-    `], stub.env);
+    const result = runOnOldNode(command, stub.env);
     assert.equal(result.status, 2);
     assert.equal(result.stdout, "");
     assert.equal(existsSync(stub.log), false);
-    assert.equal(result.stderr, "install/list require Node >=22.20.0 for skills@1.7.0 (current 18.20.4); help/version/deps work on Node >=18\n");
+    assert.equal(result.stderr, "list requires Node >=22.20.0 for skills@1.7.0 (current 18.20.4); the other commands work on Node >=18\n");
   });
 }
 
-test("an absent npx cannot report a successful install", () => {
+test("an absent opencode cannot report a successful install", () => {
   const result = runCli(["install"]);
-  const canInstall = cli.nodeSatisfies(process.versions.node, ">=22.20.0");
-  assert.equal(result.status, canInstall ? 1 : 2);
-  assert.equal(result.stdout, "");
-  assert.match(result.stderr, canInstall ? /npx.*ENOENT/ : /require Node >=22\.20\.0/);
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, "opencode plugin add thunderkit@latest\n");
+  assert.match(result.stderr, /could not run opencode.*ENOENT/);
   assert.doesNotMatch(result.stderr, /^\s+at\s|node:internal/m);
 });
 
-test("an installer terminated by a signal cannot report success", () => {
-  const stub = npxStub();
+test("an absent npx cannot report a successful list", () => {
+  const result = runCli(["list"]);
+  const canList = cli.nodeSatisfies(process.versions.node, ">=22.20.0");
+  assert.equal(result.status, canList ? 1 : 2);
+  assert.equal(result.stdout, "");
+  assert.match(result.stderr, canList ? /npx.*ENOENT/ : /requires Node >=22\.20\.0/);
+  assert.doesNotMatch(result.stderr, /^\s+at\s|node:internal/m);
+});
+
+test("an install terminated by a signal cannot report success", () => {
+  const stub = opencodeStub();
   const result = runCli(["install"], { ...stub.env, THUNDERKIT_CHILD_SIGNAL: "TERM" });
-  const canInstall = cli.nodeSatisfies(process.versions.node, ">=22.20.0");
-  assert.equal(result.status, canInstall ? 1 : 2);
-  assert.match(result.stderr, canInstall ? /SIGTERM/ : /require Node >=22\.20\.0/);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /opencode terminated by SIGTERM/);
 });
 
 
@@ -285,4 +319,39 @@ test("peers fails closed on malformed registry facts", () => {
   const result = runCli(["peers", "--host", "claude"], { THUNDERKIT_PEER_REGISTRY: bad });
   assert.equal(result.status, 1);
   assert.equal(result.stdout, "");
+});
+
+/** A fake npm on PATH that records its argv and prints one `npm view` result. @param {unknown} output */
+function npmStub(output) {
+  const directory = mkdtempSync(join(sandbox, "npm-"));
+  const log = join(directory, "argv.txt");
+  writeFileSync(join(directory, "npm"), `#!/bin/sh
+printf '%s\\n' "$@" > '${log}'
+printf '%s\\n' '${JSON.stringify(output)}'
+`, { mode: 0o755 });
+  return { log, env: { PATH: directory } };
+}
+
+const latestManifest = join(sandbox, "latest-manifest.json");
+writeFileSync(latestManifest, JSON.stringify({ schema_version: 2, hosts: { opencode: "omo" }, ecosystems: { omo: {
+  package: "oh-my-openagent", channel: "dist-tag:latest", license: "SUL-1.0", hosts: ["opencode"],
+  install_hint: "opencode plugin add thunderkit@latest" } } }));
+const latestFacts = { versions: ["5.1.163", "5.1.164", "5.1.179"], "dist-tags": { latest: "5.1.164", beta: "5.1.179" } };
+
+for (const [shape, output] of [["npm 11 object", latestFacts], ["npm 12 one-element array", [latestFacts]]]) {
+  test(`peers reads the ${shape} that npm view prints`, () => {
+    const stub = npmStub(output);
+    const result = runCli(["peers", "--host", "opencode", "--json"], { ...stub.env, THUNDERKIT_DEPS_MANIFEST: latestManifest });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(readFileSync(stub.log, "utf8").trimEnd().split("\n"), ["view", "oh-my-openagent", "versions", "dist-tags", "--json"]);
+    assert.deepEqual(JSON.parse(result.stdout), { host: "opencode", peer: "omo", package: "oh-my-openagent", channel: "dist-tag:latest",
+      version: "5.1.164", command: "opencode plugin add thunderkit@latest" });
+  });
+}
+
+test("peers fails closed when npm view prints more than one result", () => {
+  const result = runCli(["peers", "--host", "opencode"], { ...npmStub([latestFacts, latestFacts]).env, THUNDERKIT_DEPS_MANIFEST: latestManifest });
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, "");
+  assert.match(result.stderr, /malformed registry facts/);
 });
