@@ -256,7 +256,7 @@ class PackageContentsTests(PayloadFixture):
         path = self.source / "skills/tk-plan/SKILL.md"
         original = path.read_text(encoding="utf-8")
         for old, new in (('thunderkit-role: "planner"', 'thunderkit-role: "executor"'),
-                         ('thunderkit-delegates: "omo:ulw-plan omh:ultrawork/ulw-plan"', 'thunderkit-delegates: "none"'),
+                         ('thunderkit-delegates: "omo:ulw-plan"', 'thunderkit-delegates: "none"'),
                          ('thunderkit-contract: "1"', 'thunderkit-contract: "2"'),
                          ('name: tk-plan', 'name: tk-plan\nname: tk-plan')):
             # Given invalid machine-consumed metadata in otherwise complete source.
