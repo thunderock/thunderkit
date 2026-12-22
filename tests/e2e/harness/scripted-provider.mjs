@@ -1,8 +1,8 @@
 // @ts-check
 // A scripted OpenAI-compatible chat endpoint for OpenCode 2 end-to-end tests: it records every request and answers
-// each chat request with a scripted reply, streamed as text or as one tool call, or leaves it stalled: no answer until
-// the client goes away or the provider closes. OpenCode names each new session through a separate title request,
-// which gets its own reply.
+// each chat request with a scripted reply, streamed as text or as one tool call, or with an error response, or leaves it
+// stalled: no answer until the client goes away or the provider closes. OpenCode names each new session through a
+// separate title request, which gets its own reply.
 import { createServer } from "node:http";
 
 const TITLE_PROMPT = "You name conversations";
@@ -18,7 +18,11 @@ export const SCRIPTED_MODELS = { m1: { name: "m1", variants: [{ id: "high", body
  * A recorded request; a stalled one is marked `stalled`, and `aborted` once its client went away before an answer.
  * @typedef {{ method: string, path: string, body: any, kind: "chat" | "title" | "other", stalled?: boolean, aborted?: boolean }} Recorded
  */
-/** A reply: text, one call of a tool with its input, or a stall. @typedef {{ text?: string, tool?: string, input?: unknown, stall?: boolean }} Reply */
+/**
+ * A reply: text, one call of a tool with its input, a stall, or an error response (the HTTP status and the message an
+ * OpenAI-compatible endpoint sends).
+ * @typedef {{ text?: string, tool?: string, input?: unknown, stall?: boolean, error?: { status: number, message: string } }} Reply
+ */
 
 /** @param {any} body */
 function isTitle(body) {
@@ -94,6 +98,12 @@ export async function startScriptedProvider({ port, replies, reply = replies ? s
         // Stalled: nothing is sent, so the request stays open until the client goes away.
         recorded.stalled = true;
         res.once("close", () => { if (!res.writableEnded) recorded.aborted = true; });
+        return;
+      }
+      if (answer.error !== undefined) {
+        const payload = JSON.stringify({ error: { message: answer.error.message, type: "invalid_request_error", code: null } });
+        res.writeHead(answer.error.status, { "content-type": "application/json", "content-length": Buffer.byteLength(payload) });
+        res.end(payload);
         return;
       }
       if (body?.stream !== true) {
