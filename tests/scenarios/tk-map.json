@@ -29,23 +29,19 @@
         }
       },
       {
-        "name": "Codex host falls back from the OpenCode-only OMO ulw-research target",
+        "name": "resolver call carries --lock .thunderkit/peers.lock.json and admits OMO ulw-research",
         "operation": "map",
-        "config": "sol",
-        "capabilities": "codex_omo_full",
+        "config": "opencode",
+        "capabilities": "opencode_omo_full",
         "expect": {
-          "decision": "fallback",
-          "reason_code": "unsupported_host",
-          "target_ecosystem": null,
-          "target_selector": null,
-          "exit": 0,
-          "requested_bindings": {
-            "planner": "sol",
-            "executors": ["sol"],
-            "reviewers": ["sol"]
-          }
+          "decision": "delegate",
+          "reason_code": "compatible",
+          "target_ecosystem": "omo",
+          "target_selector": "ulw-research",
+          "target_mode": "component",
+          "exit": 0
         },
-        "sections": ["Delegation", "Fallback", "Output contract"]
+        "sections": ["Delegation", "Project lock", "Fallback"]
       },
       {
         "name": "empty ecosystem selection computes owned route without native evidence",
@@ -179,18 +175,19 @@
         }
       },
       {
-        "name": "executor provider mapping from another host is not a binding",
+        "name": "OMO tools the bridge has not registered leave mapping to the owned procedure",
         "operation": "map",
         "config": "opencode",
-        "capabilities": "wrong_host_bindings",
+        "capabilities": "omo_tools_absent",
         "expect": {
           "decision": "fallback",
-          "reason_code": "model_mismatch",
+          "reason_code": "capability_missing",
           "target_ecosystem": "omo",
           "target_selector": "ulw-research",
           "target_mode": "component",
           "exit": 0
-        }
+        },
+        "sections": ["Delegation", "Fallback"]
       },
       {
         "name": "research component requires its executor binding slot",
