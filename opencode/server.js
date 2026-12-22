@@ -1,14 +1,17 @@
 // @ts-check
 // Thunderkit's OpenCode 2 server plugin: registers Thunderkit's skills and runs oh-my-openagent's OpenCode 1.x
-// runtime behind a bridge, which registers oh-my-openagent's agents with their settings and permissions, its prompt
-// and request hooks (on every session, OpenCode's own agents included), its skills, its tools and its tool hooks (on
-// every tool call, OpenCode's own included), and Thunderkit's status tool.
+// runtime behind a bridge, which gives it OpenCode's events as OpenCode 1.x events and answers its session reads from
+// a transcript built from them, registers its agents with their settings and permissions, its prompt and request
+// hooks (on every session, OpenCode's own agents included), its skills, its tools and its tool hooks (on every tool
+// call, OpenCode's own included), and Thunderkit's status tool.
 import { registerAgents } from "./bridge/agents.js";
+import { registerEvents } from "./bridge/events.js";
 import { loadOmo } from "./bridge/load-omo.js";
 import { registerOmoSkills } from "./bridge/omo-skills.js";
 import { registerSessionHooks } from "./bridge/session-hooks.js";
 import { registerToolHooks } from "./bridge/tool-hooks.js";
 import { registerStatusTool, registerToolDefinitions, registerTools, skillServed } from "./bridge/tools.js";
+import { createTranscript } from "./bridge/transcript.js";
 import { v1Input } from "./bridge/v1-input.js";
 import { registerSkills } from "./skills.js";
 
@@ -20,10 +23,15 @@ const BRIDGED_CONFIG = new Set(["agent", "default_agent", "permission", "skills"
 
 export default {
   id: "thunderkit",
-  /** @param {Parameters<typeof v1Input>[0] & Parameters<typeof registerSkills>[0] & Parameters<typeof registerAgents>[0] & Parameters<typeof registerSessionHooks>[0] & Parameters<typeof registerOmoSkills>[0] & Parameters<typeof registerTools>[0] & Parameters<typeof registerToolHooks>[0]} ctx */
+  /** @param {Parameters<typeof v1Input>[0] & Parameters<typeof registerSkills>[0] & Parameters<typeof registerAgents>[0] & Parameters<typeof registerSessionHooks>[0] & Parameters<typeof registerOmoSkills>[0] & Parameters<typeof registerTools>[0] & Parameters<typeof registerToolHooks>[0] & Parameters<typeof registerEvents>[0]} ctx */
   async setup(ctx) {
     await registerSkills(ctx, log);
-    const omo = await loadOmo(v1Input(ctx, log), log);
+    const transcript = createTranscript();
+    const input = v1Input(ctx, log, { transcript });
+    log(`oh-my-openagent's own HTTP clients get ${input.serverUrl.origin}, where nothing listens`);
+    const omo = await loadOmo(input, log);
+    const location = { directory: ctx.location.directory, worktree: ctx.location.project?.directory ?? ctx.location.directory };
+    const stopEvents = registerEvents(ctx, omo.hooks.event, transcript, location, log);
     // OpenCode 1.x handed each plugin's `config` hook its configuration to extend; oh-my-openagent's writes into an
     // empty one, and the bridge carries the result over.
     /** @type {Record<string, any>} */
@@ -32,7 +40,6 @@ export default {
     const settings = await registerAgents(ctx, config, log);
     await registerSessionHooks(ctx, settings, omo.hooks, log);
     const tools = omo.hooks.tool ?? {};
-    const location = { directory: ctx.location.directory, worktree: ctx.location.project?.directory ?? ctx.location.directory };
     await registerOmoSkills(ctx, config, log, tools.skill === undefined ? {} : { served: skillServed(tools.skill, location) });
     await registerTools(ctx, tools, log);
     await registerToolHooks(ctx, omo.hooks, log);
@@ -40,6 +47,9 @@ export default {
     if (omo.hooks["tool.definition"] !== undefined) await registerToolDefinitions(ctx, omo.hooks["tool.definition"], log);
     const pending = Object.keys(config).filter((key) => !BRIDGED_CONFIG.has(key) && config[key] !== undefined && Object.keys(config[key]).length > 0);
     if (pending.length > 0) log(`oh-my-openagent configuration not bridged: ${pending.join(", ")}`);
-    return () => omo.dispose();
+    return async () => {
+      await stopEvents();
+      await omo.dispose();
+    };
   },
 };

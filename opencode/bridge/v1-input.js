@@ -6,8 +6,8 @@ export const SERVER_URL = "http://127.0.0.1:1";
 const LISTS = new Set(["agents", "list", "messages", "skills"]);
 
 /**
- * A 1.x SDK client stand-in: no call reaches OpenCode yet. Each method answers with empty data and is reported
- * once, so an unbridged call is never dropped silently.
+ * A 1.x SDK client stand-in for the calls the bridge does not serve: each method answers with empty data and is
+ * reported once, so an unbridged call is never dropped silently.
  * @param {(message: string) => void} log @param {Set<string>} [seen] @param {string[]} [path] @returns {any}
  */
 export function unmappedClient(log, seen = new Set(), path = []) {
@@ -21,6 +21,171 @@ export function unmappedClient(log, seen = new Set(), path = []) {
   };
   return new Proxy(call, {
     get: (_target, key) => (typeof key === "symbol" ? undefined : unmappedClient(log, seen, [...path, key])),
+  });
+}
+
+/** @param {unknown} response a client response, or its data */
+const dataOf = (response) => /** @type {any} */ (response !== null && typeof response === "object" && "data" in response ? /** @type {any} */ (response).data : response);
+
+/**
+ * An OpenCode 2 session as OpenCode 1.x listed it.
+ * @param {any} session
+ */
+export function v1Session(session) {
+  return {
+    id: session.id,
+    ...(typeof session.slug === "string" ? { slug: session.slug } : {}),
+    projectID: session.projectID,
+    directory: session.location?.directory ?? session.directory,
+    ...(typeof session.parentID === "string" ? { parentID: session.parentID } : {}),
+    title: session.title ?? "",
+    version: session.version,
+    time: { created: session.time?.created ?? 0, updated: session.time?.updated ?? session.time?.created ?? 0 },
+  };
+}
+
+/**
+ * An OpenCode 2 model as OpenCode 1.x's provider list named it: variants keyed by id.
+ * @param {any} model
+ */
+const v1Model = (model) => ({ ...model, variants: Object.fromEntries((model.variants ?? []).map((/** @type {any} */ variant) => [variant.id, variant])) });
+
+/**
+ * One page of a session's messages, as OpenCode 1.x's message list answered: the newest `limit` messages before the
+ * `before` message, oldest first, and the cursor of the next older page in the `x-next-cursor` header.
+ * @param {readonly { info: { id: string } }[]} messages @param {{ limit?: number, before?: string }} [query]
+ */
+export function messagePage(messages, query = {}) {
+  const end = query.before === undefined ? messages.length : Math.max(0, messages.findIndex((message) => message.info.id === query.before));
+  const start = typeof query.limit === "number" && query.limit > 0 ? Math.max(0, end - query.limit) : 0;
+  const page = messages.slice(start, end);
+  const headers = new Headers(start > 0 && page.length > 0 ? { "x-next-cursor": page[0].info.id } : {});
+  return { data: page, response: new Response(null, { headers }) };
+}
+
+/**
+ * The 1.x SDK client oh-my-openagent calls, answered in-process: session reads from the transcript built from
+ * OpenCode's events, agents, models and providers from OpenCode 2's domains, never from files OpenCode 1.x kept
+ * (`auth.json`, its storage). Calls it does not serve go to `unmappedClient`.
+ * @param {any} ctx the OpenCode 2 plugin context
+ * @param {import("./transcript.js").Transcript} transcript
+ * @param {(message: string) => void} log
+ */
+export function v1Client(ctx, transcript, log) {
+  /** @type {Map<string, string>} the last transcript served per session, so each one is logged once */
+  const served = new Map();
+  /** @param {string} sessionID @param {readonly { info: Record<string, any> }[]} messages */
+  const report = (sessionID, messages) => {
+    const summary = messages.map((message) => `${message.info.role} ${message.info.id}`).join(", ");
+    if (served.get(sessionID) === summary) return;
+    served.set(sessionID, summary);
+    log(`session ${sessionID}: ${messages.length} messages served from the event-built transcript (${summary})`);
+  };
+  /** @type {Set<string>} */
+  const reads = new Set();
+  /** @param {string} name */
+  const domainRead = (name) => {
+    if (reads.has(name)) return;
+    reads.add(name);
+    log(`oh-my-openagent's ${name} served from OpenCode's agent, model and provider domains`);
+  };
+  /** @param {string} sessionID */
+  const notFound = (sessionID) => ({ data: undefined, error: { name: "NotFoundError", data: { message: `Session not found: ${sessionID}` } } });
+  /** @param {string} sessionID */
+  const sessionInfo = async (sessionID) => {
+    const known = transcript.session(sessionID);
+    if (known !== undefined) return known;
+    try {
+      const session = dataOf(await ctx.session.get({ sessionID }));
+      return session?.id === undefined ? undefined : v1Session(session);
+    } catch {
+      return undefined;
+    }
+  };
+  const providers = async () => {
+    const models = /** @type {any[]} */ (dataOf(await ctx.model.list()) ?? []);
+    const listed = /** @type {any[]} */ (dataOf(await ctx.provider.list()) ?? []);
+    const fallback = dataOf(await ctx.model.default());
+    const all = listed.map((provider) => ({ ...provider, models: Object.fromEntries(models.filter((model) => model.providerID === provider.id).map((model) => [model.id, v1Model(model)])) }));
+    return { all, default: fallback === undefined ? {} : { [fallback.providerID]: fallback.id }, connected: [...new Set(models.map((model) => model.providerID))] };
+  };
+
+  const methods = {
+    session: {
+      list: async () => {
+        const listed = /** @type {any[]} */ (dataOf(await ctx.session.list()) ?? []).map(v1Session);
+        const known = transcript.sessions();
+        const ids = new Set(known.map((session) => session.id));
+        return { data: [...known, ...listed.filter((session) => !ids.has(session.id))] };
+      },
+      get: async (/** @type {any} */ input) => {
+        const info = await sessionInfo(input?.path?.id);
+        return info === undefined ? notFound(input?.path?.id) : { data: info };
+      },
+      messages: async (/** @type {any} */ input) => {
+        const sessionID = input?.path?.id;
+        const page = messagePage(transcript.messages(sessionID), input?.query);
+        report(sessionID, page.data);
+        return page;
+      },
+      message: async (/** @type {any} */ input) => {
+        const found = transcript.message(input?.path?.id, input?.path?.messageID);
+        return found === undefined ? { data: undefined, error: { name: "NotFoundError", data: { message: `Message not found: ${input?.path?.messageID}` } } } : { data: found };
+      },
+      status: async () => ({ data: transcript.statuses() }),
+      update: async (/** @type {any} */ input) => {
+        const sessionID = input?.path?.id;
+        const title = input?.body?.title;
+        if (typeof title === "string") await ctx.session.update({ sessionID, title });
+        const info = await sessionInfo(sessionID);
+        return info === undefined ? notFound(sessionID) : { data: typeof title === "string" ? { ...info, title } : info };
+      },
+    },
+    app: {
+      agents: async () => {
+        domainRead("app.agents");
+        const agents = /** @type {any[]} */ (dataOf(await ctx.agent.list()) ?? []);
+        return {
+          data: agents.map((agent) => ({
+            name: agent.id,
+            ...(typeof agent.description === "string" ? { description: agent.description } : {}),
+            mode: agent.mode,
+            ...(agent.hidden === true ? { hidden: true } : {}),
+            ...(agent.model === undefined ? {} : { model: { providerID: agent.model.providerID, modelID: agent.model.id } }),
+            ...(agent.model?.variant === undefined ? {} : { variant: agent.model.variant }),
+          })),
+        };
+      },
+    },
+    config: {
+      get: async () => {
+        domainRead("config.get");
+        const fallback = dataOf(await ctx.model.default());
+        return { data: fallback === undefined ? {} : { model: `${fallback.providerID}/${fallback.id}` } };
+      },
+    },
+    provider: {
+      list: async () => {
+        domainRead("provider.list");
+        return { data: await providers() };
+      },
+    },
+    model: {
+      list: async () => {
+        domainRead("model.list");
+        const models = /** @type {any[]} */ (dataOf(await ctx.model.list()) ?? []);
+        return { data: models.map((model) => ({ ...model, provider: model.providerID })) };
+      },
+    },
+  };
+  const fallback = unmappedClient(log);
+  return new Proxy(/** @type {Record<string, any>} */ (methods), {
+    get: (target, namespace) => {
+      if (typeof namespace === "symbol") return undefined;
+      const domain = target[namespace];
+      if (domain === undefined) return fallback[namespace];
+      return new Proxy(domain, { get: (inner, name) => (typeof name === "symbol" ? undefined : inner[name] ?? fallback[namespace][name]) });
+    },
   });
 }
 
@@ -45,12 +210,14 @@ export function hostSkills(ctx) {
 /**
  * @param {{ location: { directory: string, project?: { id: string, directory: string } }, skill: { list: () => Promise<{ data: readonly SkillInfo[] }> } }} ctx
  * @param {(message: string) => void} log
+ * @param {{ transcript?: import("./transcript.js").Transcript }} [options] with a transcript, the client serves
+ *   session reads from it and agent, model and provider reads from OpenCode's domains
  */
-export function v1Input(ctx, log) {
+export function v1Input(ctx, log, { transcript } = {}) {
   const directory = ctx.location.directory;
   const worktree = ctx.location.project?.directory ?? directory;
   return {
-    client: unmappedClient(log),
+    client: transcript === undefined ? unmappedClient(log) : v1Client(ctx, transcript, log),
     project: { id: ctx.location.project?.id ?? "global", worktree, time: { created: Date.now() } },
     directory,
     worktree,
