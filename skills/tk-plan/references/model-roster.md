@@ -10,8 +10,10 @@ tokens, or org-internal routing.
 
 [`models.json`](models.json) is the machine-readable source of truth for model keys, provider
 ids, portable harness mappings, families, and class cardinalities. [`config.schema.json`](config.schema.json)
-defines the canonical project configuration and its recognized legacy mapping. The four provider
+defines the canonical project configuration and its recognized legacy mapping. The provider
 ids below must match `models.json` byte-for-byte; keep the catalog and this human roster synchronized.
+Every model runs through OpenCode: its `opencode` mapping is the provider/model pair that
+`opencode models` lists.
 
 Menus list catalog entries and annotate observed local availability, using `unknown` when not
 probed. Listing choices requires no paid call and selects nothing. Use only documented harness
@@ -21,12 +23,13 @@ mappings; the catalog implies no undocumented effort choices.
 
 | Short name | Config key | Provider id | Harness(es) | Auth | Character |
 |---|---|---|---|---|---|
-| **Fable 5.1** | `fable51` | `us.anthropic.claude-fable-5-1` (Bedrock) | hermes, opencode | Bedrock bearer token (login-free) | Fast, cheap, wide. Breadth, retrieval, cleanup, exploration. |
-| **Opus 4.8** | `opus48` | `claude-opus-4-8` (Anthropic) | claude, hermes | Anthropic login | Strongest coder on the critical path. |
-| **Opus 5** | `opus5` | `us.anthropic.claude-opus-5` (Bedrock) | hermes, opencode | Bedrock bearer token (login-free) | Strong, login-free. Critical-path fallback + a strong second reviewer. |
-| **Sol** | `sol` | `gpt-5.6-sol` (OpenAI/Codex) | codex | Codex/ChatGPT login | Different family. The cross-family reviewer. Best-effort (credit-capped). |
+| **Fable 5.1** | `fable51` | `us.anthropic.claude-fable-5-1` (OpenCode `amazon-bedrock`) | opencode | Bedrock bearer token (login-free) | Fast, cheap, wide. Breadth, retrieval, cleanup, exploration. |
+| **Opus 5** | `opus5` | `us.anthropic.claude-opus-5` (OpenCode `amazon-bedrock`) | opencode | Bedrock bearer token (login-free) | Strongest coder on the critical path, login-free. Also a strong second reviewer. |
+| **Sol** | `sol` | `gpt-5.6-sol` (OpenCode `openai`) | opencode | OpenAI login (ChatGPT or API key) | Different family. The cross-family reviewer. Best-effort (credit-capped). |
 
 `Config key` is what `.thunderkit/config.json` stores; it is stable across provider renames.
+`opus48` (Opus 4.8) left the catalog: it had no OpenCode mapping. A configuration that still
+names it fails, and the error names `opus5`, its replacement.
 
 > An unavailable explicitly selected model blocks dispatch. Report the failure and ask the user
 > to choose another model; naming an automatic replacement does not make it an approved choice.
@@ -38,8 +41,8 @@ Every run picks three classes. `tk-router` asks once per project and stores them
 
 | Class | Cardinality | Role | Example choice (requires confirmation) |
 |---|---|---|---|
-| **Planner** | exactly one catalog key | spec, discuss, plan, debug-reasoning | `opus48` |
-| **Executors** | nonempty unique array of catalog keys | map, research, implement, docs-write | `["opus48", "opus5", "fable51"]` |
+| **Planner** | exactly one catalog key | spec, discuss, plan, debug-reasoning | `opus5` |
+| **Executors** | nonempty unique array of catalog keys | map, research, implement, docs-write | `["opus5", "fable51"]` |
 | **Reviewers + verifiers** | `"all"` or a nonempty unique array of catalog keys | plan-check, review, verify, UAT, audit, docs-verify | `"all"` |
 
 The planner is one best brain (planning is a single point of failure); executors are many hands
@@ -52,7 +55,7 @@ cannot pass by inheriting the examples above. `reviewers: "all"` considers **eve
 model**, including models not selected as planner or executor. Preflight reports unavailable
 optional candidates and forms the reviewer set from successful responses. Explicit selections
 must all succeed, and the reachable reviewer set must independently meet `review_families_min`.
-`opus48`, `opus5`, and `fable51` are one `anthropic` family; `sol` is `openai`.
+`opus5` and `fable51` are one `anthropic` family; `sol` is `openai`.
 
 ## Configuration readers and legacy previews
 
@@ -66,7 +69,7 @@ defaults **in memory**, without changing the file or replacing an explicit value
 | `review_families_min` | `2` | Integer ≥2; booleans and floats are invalid |
 | `max_layers` | `3` | Integer ≥1; booleans and floats are invalid |
 | `frozen_paths` | `[]` | Literal repository-relative POSIX paths |
-| `ecosystems` | `["omo", "omh", "gsd"]` | Unique list of `omo`, `omh` and/or `gsd`; `[]` disables all |
+| `ecosystems` | `["omo"]` | Unique list containing `omo`; `[]` disables delegation. Readers drop any other entry with one warning, without changing the file |
 | `delegation` | `"auto"` | `"auto"` or `"off"` |
 
 `decided_at` is optional for readers. Preserve a supplied string, including an empty string;
@@ -100,10 +103,10 @@ Invalid input must produce an actionable error before any subprocess starts.
 
 | Work type | Class | Preferred within class | Why |
 |---|---|---|---|
-| **Route / classify** (tk-router) | planner | Opus 4.8 | Routing is reasoning; get it right once. |
-| **Spec / discuss / plan** (tk-spec, tk-discuss, tk-plan) | planner | Opus 4.8 → Opus 5 | Load-bearing; one best brain. |
+| **Route / classify** (tk-router) | planner | Opus 5 | Routing is reasoning; get it right once. |
+| **Spec / discuss / plan** (tk-spec, tk-discuss, tk-plan) | planner | Opus 5 | Load-bearing; one best brain. |
 | **Repo recon / research** (tk-map, tk-research) | executors | Fable 5.1 | Wide, mechanical, cost-sensitive — fan out. |
-| **Critical-path implementation** (tk-execute) | executors | Opus 4.8 → Opus 5 | The hardest lane wants the strongest coder. |
+| **Critical-path implementation** (tk-execute) | executors | Opus 5 | The hardest lane wants the strongest coder. |
 | **Breadth / cleanup / docs write** (tk-execute, tk-docs) | executors | Fable 5.1 | Parallel-wide, cost-sensitive. |
 | **Plan-check / review / verify / UAT / audit** (tk-review, tk-verify-work, tk-audit) | reviewers | Sol + Opus 5 | ≥2 families; at least one ≠ author. |
 | **Verification commands** (tk-review evidence half) | reviewers | Fable 5.1 | Running commands is cheap. |
@@ -112,25 +115,24 @@ Invalid input must produce an actionable error before any subprocess starts.
 type within its selected class and reports the pick. The preferences above never override a
 user's selections or authorize substitution when a selected model is unavailable.
 
-## Portable dispatch reference
+## OpenCode dispatch reference
 
-thunderkit runs lanes via portable CLI dispatch (no private orchestrator). Each dispatch must
+thunderkit runs lanes through OpenCode's CLI (no private orchestrator). Each dispatch must
 capture a **resumable id** so a stalled lane can be steered or resumed:
 
 | Harness | One-shot dispatch (JSON) | Resumable id | Resume |
 |---|---|---|---|
-| **Claude Code** | `claude -p "<prompt>" --output-format json --permission-mode acceptEdits` | `.session_id` from the JSON result | `claude -p --resume <session_id>` |
-| **Codex** | `codex exec --json "<prompt>" --skip-git-repo-check` | `.thread_id` from the JSON stream | `codex exec resume <thread_id> --skip-git-repo-check` |
-| **hermes** | `hermes chat -q "<prompt>" --oneshot -m <model> --provider <provider>` | session id from `--pass-session-id` | `hermes chat --resume <id>` |
-| **opencode** | `opencode run "<prompt>" -m <provider>/<model>` | (per opencode session) | (per opencode) |
+| **OpenCode** | `opencode run --format json -m <provider>/<model> "<prompt>"` | `sessionID` from the JSON events | `opencode run -s <session_id>` |
 
-Grant the executor every permission the lane needs **on the dispatch command** (Claude:
-`--permission-mode acceptEdits` or explicit `--allowedTools`; Codex: sandbox/approval flags) —
-a permission denial in a non-interactive run repeats identically on retry. Prove the grant with
-a scratch-edit probe before the real dispatch on a fresh machine.
+Grant the executor every permission the lane needs before the dispatch (the project's OpenCode
+permission configuration, or `--auto`, which approves what is not explicitly denied): a permission
+denial in a non-interactive run repeats identically on retry. Prove the grant with a scratch-edit
+probe before the real dispatch on a fresh machine.
 
 ## Updating this file
 
 When a provider renames a model, update its ID and documented harness mappings in `models.json`,
 then synchronize **The fleet** table. Keep its config key stable so existing user choices are
-preserved. Add a row to the project decision log (`.thunderkit/DECISIONS.md`) noting the swap.
+preserved. When a model leaves the catalog, list its key under `retired` in `models.json` with the
+key that replaces it, so a configuration that names it fails with that replacement. Add a row to
+the project decision log (`.thunderkit/DECISIONS.md`) noting the swap.

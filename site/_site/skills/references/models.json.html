@@ -38,11 +38,6 @@ footer{margin-top:3rem;padding-top:1rem;border-top:1px solid var(--brd);color:va
       &quot;family&quot;: &quot;anthropic&quot;,
       &quot;harnesses&quot;: [
         {
-          &quot;harness&quot;: &quot;hermes&quot;,
-          &quot;provider&quot;: &quot;bedrock&quot;,
-          &quot;model_id&quot;: &quot;us.anthropic.claude-fable-5-1&quot;
-        },
-        {
           &quot;harness&quot;: &quot;opencode&quot;,
           &quot;provider&quot;: &quot;amazon-bedrock&quot;,
           &quot;model_id&quot;: &quot;us.anthropic.claude-fable-5-1&quot;
@@ -52,36 +47,11 @@ footer{margin-top:3rem;padding-top:1rem;border-top:1px solid var(--brd);color:va
       &quot;model_id&quot;: &quot;us.anthropic.claude-fable-5-1&quot;,
       &quot;provider&quot;: &quot;bedrock&quot;
     },
-    &quot;opus48&quot;: {
-      &quot;auth&quot;: &quot;Anthropic login&quot;,
-      &quot;character&quot;: &quot;Strongest coder on the critical path.&quot;,
-      &quot;family&quot;: &quot;anthropic&quot;,
-      &quot;harnesses&quot;: [
-        {
-          &quot;harness&quot;: &quot;claude&quot;,
-          &quot;provider&quot;: &quot;anthropic&quot;,
-          &quot;model_id&quot;: &quot;claude-opus-4-8&quot;
-        },
-        {
-          &quot;harness&quot;: &quot;hermes&quot;,
-          &quot;provider&quot;: &quot;anthropic&quot;,
-          &quot;model_id&quot;: &quot;claude-opus-4-8&quot;
-        }
-      ],
-      &quot;label&quot;: &quot;Opus 4.8&quot;,
-      &quot;model_id&quot;: &quot;claude-opus-4-8&quot;,
-      &quot;provider&quot;: &quot;anthropic&quot;
-    },
     &quot;opus5&quot;: {
       &quot;auth&quot;: &quot;Bedrock bearer token (login-free)&quot;,
-      &quot;character&quot;: &quot;Strong, login-free. Critical-path fallback + a strong second reviewer.&quot;,
+      &quot;character&quot;: &quot;Strongest coder on the critical path, login-free. Also a strong second reviewer.&quot;,
       &quot;family&quot;: &quot;anthropic&quot;,
       &quot;harnesses&quot;: [
-        {
-          &quot;harness&quot;: &quot;hermes&quot;,
-          &quot;provider&quot;: &quot;bedrock&quot;,
-          &quot;model_id&quot;: &quot;us.anthropic.claude-opus-5&quot;
-        },
         {
           &quot;harness&quot;: &quot;opencode&quot;,
           &quot;provider&quot;: &quot;amazon-bedrock&quot;,
@@ -93,20 +63,23 @@ footer{margin-top:3rem;padding-top:1rem;border-top:1px solid var(--brd);color:va
       &quot;provider&quot;: &quot;bedrock&quot;
     },
     &quot;sol&quot;: {
-      &quot;auth&quot;: &quot;Codex/ChatGPT login&quot;,
+      &quot;auth&quot;: &quot;OpenAI login (ChatGPT or API key)&quot;,
       &quot;character&quot;: &quot;Different family. The cross-family reviewer. Best-effort (credit-capped).&quot;,
       &quot;family&quot;: &quot;openai&quot;,
       &quot;harnesses&quot;: [
         {
-          &quot;harness&quot;: &quot;codex&quot;,
-          &quot;provider&quot;: &quot;openai-codex&quot;,
+          &quot;harness&quot;: &quot;opencode&quot;,
+          &quot;provider&quot;: &quot;openai&quot;,
           &quot;model_id&quot;: &quot;gpt-5.6-sol&quot;
         }
       ],
       &quot;label&quot;: &quot;Sol&quot;,
       &quot;model_id&quot;: &quot;gpt-5.6-sol&quot;,
-      &quot;provider&quot;: &quot;openai-codex&quot;
+      &quot;provider&quot;: &quot;openai&quot;
     }
+  },
+  &quot;retired&quot;: {
+    &quot;opus48&quot;: &quot;opus5&quot;
   },
   &quot;classes&quot;: {
     &quot;planner&quot;: {

@@ -295,9 +295,9 @@ remain available for later stages. It is a record shape, not a report of local r
     "mode": "handoff"
   },
   "bindings": {
-    "requested": {"planner": "opus48", "executors": ["fable51", "opus5"], "reviewers": ["sol", "opus5"]},
+    "requested": {"planner": "opus5", "executors": ["fable51", "opus5"], "reviewers": ["sol", "opus5"]},
     "effective": {
-      "planner": {"class": "planner", "catalog_key": "opus48", "provider": "anthropic", "model_id": "claude-opus-4-8"}
+      "planner": {"class": "planner", "catalog_key": "opus5", "provider": "amazon-bedrock", "model_id": "us.anthropic.claude-opus-5"}
     },
     "observed": null
   },
