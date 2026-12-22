@@ -101,9 +101,9 @@
           "target_mode": null,
           "exit": 0,
           "requested_bindings": {
-            "planner": "opus48",
-            "executors": ["opus48", "opus5", "fable51"],
-            "reviewers": ["opus48", "opus5", "fable51", "sol"]
+            "planner": "opus5",
+            "executors": ["opus5", "fable51"],
+            "reviewers": ["opus5", "fable51", "sol"]
           }
         },
         "sections": ["Fallback", "Portable dispatch", "Layer gating and recovery"]
@@ -120,7 +120,7 @@
           "target_selector": null,
           "target_mode": null,
           "exit": 0,
-          "requested_bindings": {"planner": "opus48", "executors": ["opus48"], "reviewers": ["sol", "opus5"]}
+          "requested_bindings": {"planner": "opus5", "executors": ["opus5"], "reviewers": ["sol", "opus5"]}
         },
         "sections": ["Fallback", "Portable dispatch", "Output"]
       }
@@ -310,9 +310,9 @@
           "target_selector": null,
           "exit": 2,
           "requested_bindings": {
-            "planner": "opus48",
+            "planner": "opus5",
             "executors": ["fable51", "opus5"],
-            "reviewers": ["opus48", "opus5"]
+            "reviewers": ["opus5"]
           }
         }
       },

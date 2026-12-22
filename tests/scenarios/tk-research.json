@@ -34,7 +34,7 @@
           "decision": "owned", "reason_code": "disabled",
           "target_ecosystem": null, "target_selector": null,
           "target_mode": null, "exit": 0,
-          "requested_bindings": {"planner": "opus48", "executors": ["opus48", "opus5", "fable51"], "reviewers": ["opus48", "opus5", "fable51", "sol"]}
+          "requested_bindings": {"planner": "opus5", "executors": ["opus5", "fable51"], "reviewers": ["opus5", "fable51", "sol"]}
         },
         "sections": ["Fallback", "Source limits", "Output contract"]
       },
@@ -45,7 +45,7 @@
           "decision": "owned", "reason_code": "owned_policy",
           "target_ecosystem": null, "target_selector": null,
           "target_mode": null, "exit": 0,
-          "requested_bindings": {"planner": "opus48", "executors": ["opus48"], "reviewers": ["sol", "opus5"]}
+          "requested_bindings": {"planner": "opus5", "executors": ["opus5"], "reviewers": ["sol", "opus5"]}
         },
         "sections": ["Fallback", "Output contract"]
       },

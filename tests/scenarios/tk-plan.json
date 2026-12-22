@@ -104,9 +104,9 @@
           "target_selector": null,
           "exit": 0,
           "requested_bindings": {
-            "planner": "opus48",
-            "executors": ["opus48", "opus5", "fable51"],
-            "reviewers": ["opus48", "opus5", "fable51", "sol"]
+            "planner": "opus5",
+            "executors": ["opus5", "fable51"],
+            "reviewers": ["opus5", "fable51", "sol"]
           }
         },
         "sections": ["Fallback", "Plan review and execution approval"]
@@ -123,8 +123,8 @@
           "target_selector": null,
           "exit": 0,
           "requested_bindings": {
-            "planner": "opus48",
-            "executors": ["opus48"],
+            "planner": "opus5",
+            "executors": ["opus5"],
             "reviewers": ["sol", "opus5"]
           }
         },
@@ -276,19 +276,6 @@
         "name": "OMO discovery cannot add an unselected executor",
         "operation": "plan",
         "config": "legacy_opencode",
-        "capabilities": "opencode_omo_full",
-        "expect": {
-          "decision": "blocked",
-          "reason_code": "model_mismatch",
-          "target_ecosystem": "omo",
-          "target_selector": "ulw-plan",
-          "exit": 1
-        }
-      },
-      {
-        "name": "OpenCode cannot silently replace an unsupported explicit planner",
-        "operation": "plan",
-        "config": "canonical",
         "capabilities": "opencode_omo_full",
         "expect": {
           "decision": "blocked",

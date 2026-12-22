@@ -85,9 +85,9 @@
           "target_mode": null,
           "exit": 0,
           "requested_bindings": {
-            "planner": "opus48",
-            "executors": ["opus48", "opus5", "fable51"],
-            "reviewers": ["opus48", "opus5", "fable51", "sol"]
+            "planner": "opus5",
+            "executors": ["opus5", "fable51"],
+            "reviewers": ["opus5", "fable51", "sol"]
           }
         },
         "sections": ["Model binding", "Fallback"]
@@ -105,9 +105,9 @@
           "target_mode": null,
           "exit": 0,
           "requested_bindings": {
-            "planner": "opus48",
-            "executors": ["opus48", "opus5", "fable51"],
-            "reviewers": ["opus48", "opus5", "fable51", "sol"]
+            "planner": "opus5",
+            "executors": ["opus5", "fable51"],
+            "reviewers": ["opus5", "fable51", "sol"]
           }
         }
       },
@@ -123,7 +123,7 @@
           "target_selector": null,
           "target_mode": null,
           "exit": 0,
-          "requested_bindings": {"planner": "opus48", "executors": ["opus48"], "reviewers": ["sol", "opus5"]}
+          "requested_bindings": {"planner": "opus5", "executors": ["opus5"], "reviewers": ["sol", "opus5"]}
         }
       },
       {
@@ -139,9 +139,9 @@
           "target_mode": null,
           "exit": 0,
           "requested_bindings": {
-            "planner": "opus48",
-            "executors": ["opus48", "opus5", "fable51"],
-            "reviewers": ["opus48", "opus5", "fable51", "sol"]
+            "planner": "opus5",
+            "executors": ["opus5", "fable51"],
+            "reviewers": ["opus5", "fable51", "sol"]
           }
         }
       }
