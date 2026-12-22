@@ -97,15 +97,14 @@ def validate_candidate(candidate: JsonObject, pin: JsonObject) -&gt; None:
     for field in (&quot;package&quot;, &quot;channel&quot;, &quot;source&quot;):
         if not expect_text(pin.get(field), f&quot;pin.{field}&quot;):
             raise model_config.ConfigError(f&quot;pin.{field} must not be empty&quot;)
-    if &quot;source_commit&quot; in pin:
-        expect_text(pin[&quot;source_commit&quot;], &quot;pin.source_commit&quot;)
     expect_strings(pin.get(&quot;hosts&quot;), &quot;pin.hosts&quot;)
     if candidate.get(&quot;mode&quot;) not in (&quot;handoff&quot;, &quot;component&quot;):
         raise model_config.ConfigError(&quot;target.mode must be handoff or component&quot;)
     identity = expect_object(pin.get(&quot;provenance_root&quot;), &quot;provenance_root&quot;)
     _relative(identity.get(&quot;identity_file&quot;), &quot;identity_file&quot;)
+    identity_root = _relative(identity.get(&quot;identity_root&quot;), &quot;identity_root&quot;)
     identity_fields = expect_object(identity.get(&quot;identity_fields&quot;), &quot;identity_fields&quot;)
-    if (not identity_fields and identity.get(&quot;root_kind&quot;) != &quot;gsd&quot;) or any(type(value) not in (str, int) for value in identity_fields.values()):
+    if not identity_fields or any(type(value) not in (str, int) for value in identity_fields.values()):
         raise model_config.ConfigError(&quot;identity_fields must contain string or integer values, not booleans&quot;)
     provenance = expect_object(candidate.get(&quot;provenance&quot;), &quot;provenance&quot;)
     if set(provenance) != {&quot;root_kind&quot;, &quot;entrypoint&quot;, &quot;files&quot;} or provenance.get(&quot;root_kind&quot;) != identity.get(&quot;root_kind&quot;):
@@ -120,26 +119,16 @@ def validate_candidate(candidate: JsonObject, pin: JsonObject) -&gt; None:
     name = _relative(candidate.get(&quot;skill_name&quot;), &quot;skill_name&quot;)
     if &quot;/&quot; in name:
         raise model_config.ConfigError(&quot;skill_name must be a single path segment&quot;)
-    match provenance.get(&quot;root_kind&quot;):
-        case &quot;package&quot;:
-            expected: JsonObject = {&quot;name&quot;: pin[&quot;package&quot;]}
-            if selector != name or entrypoint != f&quot;dist/skills/{name}/SKILL.md&quot; or &quot;canonical_name&quot; in candidate:
-                raise model_config.ConfigError(&quot;Package selector must identify its exact skill entrypoint&quot;)
-        case &quot;omh&quot;:
-            expected = {&quot;schema_version&quot;: 1, &quot;package&quot;: pin[&quot;package&quot;]}
-            if (selector.count(&quot;/&quot;) != 1 or entrypoint != f&quot;skills/{selector}/SKILL.md&quot;
-                    or not expect_text(candidate.get(&quot;canonical_name&quot;), &quot;canonical_name&quot;)
-                    or identity.get(&quot;manifest_record_fields&quot;) != [&quot;name&quot;, &quot;path&quot;, &quot;sha256&quot;, &quot;source&quot;]
-                    or not expect_strings(identity.get(&quot;manifest_source_values&quot;), &quot;manifest_source_values&quot;)):
-                raise model_config.ConfigError(&quot;OMH selector and installer identity must be fully qualified&quot;)
-        case &quot;gsd&quot;:
-            expected = {}
-            if selector != name or not name.startswith(&quot;gsd-&quot;) or entrypoint != f&quot;skills/{name}/SKILL.md&quot; or &quot;canonical_name&quot; in candidate:
-                raise model_config.ConfigError(&quot;GSD selector must identify its installed gsd-&lt;name&gt; skill&quot;)
-        case _:
-            raise model_config.ConfigError(&quot;root_kind must be package or omh&quot;)
-    if identity_fields != expected:
+    if provenance.get(&quot;root_kind&quot;) != &quot;package&quot;:
+        raise model_config.ConfigError(&quot;root_kind must be package&quot;)
+    # The identity package sits at node_modules/&lt;name&gt; under the peer root, so its package.json names &lt;name&gt;.
+    directory, _, package = identity_root.partition(&quot;/&quot;)
+    if directory != &quot;node_modules&quot; or &quot;/&quot; in package or identity_fields != {&quot;name&quot;: package}:
         raise model_config.ConfigError(&quot;Root identity fields must match exact package metadata&quot;)
+    pattern = expect_text(identity.get(&quot;entrypoint_pattern&quot;), &quot;entrypoint_pattern&quot;)
+    if (selector != name or pattern.count(&quot;&lt;skill_name&gt;&quot;) != 1 or entrypoint != pattern.replace(&quot;&lt;skill_name&gt;&quot;, name)
+            or &quot;canonical_name&quot; in candidate):
+        raise model_config.ConfigError(&quot;Package selector must identify its exact skill entrypoint&quot;)
     required: set[str] = set()
     for requirement in expect_strings(candidate.get(&quot;requires&quot;), &quot;target.requires&quot;):
         match requirement.partition(&quot;:&quot;):
@@ -259,12 +248,15 @@ def resolve(argv: Sequence[str]) -&gt; JsonObject:
         compatible = [target for target in candidates if host in expect_strings(target.get(&quot;hosts&quot;), &quot;hosts&quot;)]
         if not compatible:
             return finish(&quot;fallback&quot;, &quot;unsupported_host&quot;, f&quot;No enabled target supports host {host!r}&quot;)
-        lock = peer_lock.validate_lock(consume(args.lock, &quot;lock&quot;)) if args.lock is not None else None
+        raw_lock = consume(args.lock, &quot;lock&quot;) if args.lock is not None else None
+        removed = peer_lock.removed_peer(raw_lock, expect_object(manifest.get(&quot;hosts&quot;), &quot;manifest.hosts&quot;))
+        lock = peer_lock.validate_lock(raw_lock) if raw_lock is not None and removed is None else None
         for candidate in compatible:
             if lock is not None and lock.get(&quot;peer&quot;) == candidate.get(&quot;ecosystem&quot;) and lock.get(&quot;host&quot;) == host:
                 candidate[&quot;lock&quot;] = lock
                 candidate[&quot;version&quot;] = expect_text(lock.get(&quot;version&quot;), &quot;lock.version&quot;)
         request = Request(host, project, selected, catalog)
+        note = f&quot;; {removed}&quot; if removed is not None else &quot;&quot;
         failures: list[JsonObject] = []
         for candidate in compatible:
             record[&quot;target&quot;] = {field: candidate[field] for field in TARGET_FIELDS}
@@ -272,8 +264,8 @@ def resolve(argv: Sequence[str]) -&gt; JsonObject:
             if verdict.decision == &quot;delegate&quot;:
                 bindings[&quot;effective&quot;] = verdict.effective
                 record[&quot;runtime_home&quot;] = verdict.runtime_home
-                return finish(verdict.decision, verdict.reason, verdict.detail)
-            failures.append(finish(verdict.decision, verdict.reason, verdict.detail))
+                return finish(verdict.decision, verdict.reason, verdict.detail + note)
+            failures.append(finish(verdict.decision, verdict.reason, verdict.detail + note))
         return failures[0]
     except (model_config.ConfigError, ValueError, OSError) as exc:
         return finish(&quot;blocked&quot;, &quot;invalid_config&quot;, str(exc))
