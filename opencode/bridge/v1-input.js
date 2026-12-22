@@ -245,14 +245,19 @@ export function v1Client(ctx, transcript, log, { todos, sessions = createSession
 
 /** @typedef {{ id: string, name: string, description?: string, path: string, content: string }} SkillInfo */
 
+/** OpenCode 2 gives a skill with no file on disk (its own built-in skills, skills a plugin adds with their contents) a path under this scheme. */
+const VIRTUAL_SKILL = "skill://";
+
 /**
  * OpenCode's skills as oh-my-openagent reads the host's skills (under OpenCode 1.x its `app.skills` call): its
  * runtime takes them from the input's `skills` before it builds a client of its own. Each skill goes by its
- * OpenCode 2 id; the list is read when oh-my-openagent asks, so it holds what OpenCode lists at that time.
+ * OpenCode 2 id; the list is read when oh-my-openagent asks, so it holds what OpenCode lists at that time. Skills
+ * without a file (`skill://` paths) are left out: oh-my-openagent loads a host skill from its file, which every host
+ * skill had under OpenCode 1.x, and drops one it cannot open with a "Skill load error" toast.
  * @param {{ skill: { list: () => Promise<{ data: readonly SkillInfo[] }> } }} ctx
  */
 export function hostSkills(ctx) {
-  const all = async () => (await ctx.skill.list()).data.map((skill) => ({ name: skill.id, description: skill.description ?? "", location: skill.path, content: skill.content }));
+  const all = async () => (await ctx.skill.list()).data.filter((skill) => !skill.path.startsWith(VIRTUAL_SKILL)).map((skill) => ({ name: skill.id, description: skill.description ?? "", location: skill.path, content: skill.content }));
   return {
     all,
     /** @param {string} name */
