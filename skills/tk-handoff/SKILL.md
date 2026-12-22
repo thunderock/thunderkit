@@ -1,7 +1,7 @@
 ---
 name: tk-handoff
 description: "Use when pausing work, nearing the context limit, or restoring a saved checkpoint: preserve portable stage, artifact, model and session identities; validate them before resume. Locate a specific missing session only when the user explicitly requests and consents to lookup."
-compatibility: "Python 3.11+ for the bundled read-only resolver; project file and Git access for owned save/restore. Resume needs the original supported harness and current identity evidence. Optional pinned OMO on OpenCode/Codex is read-only lookup only."
+compatibility: "Python 3.11+ for the bundled read-only resolver; project file and Git access for owned save/restore. Resume needs OpenCode 2 and current identity evidence. Optional session lookup is read-only and uses oh-my-openagent's coding-agent-sessions skill, qualified by the project's OMO lock."
 metadata:
   thunderkit-role: "continuity"
   thunderkit-tier: "context"
@@ -12,13 +12,14 @@ metadata:
 # tk-handoff — save and restore a session, portably
 
 A big-repo run outlives one context window. `tk-handoff` makes a session **survive a context
-reset, a pause, or a switch to a different harness** by writing the state to a fixed file any
-thunderkit-aware agent can read — not a harness-private session blob, but the same committed format
-the rest of the pack uses.
+reset, a pause, or a move to another machine or OpenCode session** by writing the state to a
+fixed file any thunderkit-aware agent can read — not a host-private session blob, but the same
+committed format the rest of the pack uses.
 
 Operations: **save** (default, checkpoint now), **restore** (validate the saved context before
 any resume), and optional **lookup** (locate one specifically requested missing session).
-Context is portable; a harness-private session ID is not transferable to another harness.
+Context is portable; an OpenCode session ID is not: it resumes only where OpenCode holds that
+session.
 
 For context reading alone, `tk-restore load` is model-free and treats backup data as inert;
 it does not resume work. `tk-handoff restore` remains the separately gated continuation path
@@ -53,12 +54,13 @@ python3 "$SKILL_ROOT/scripts/tk-resolve.py" --skill tk-handoff --operation resto
 ```
 
 Lookup also requires valid config. Only after the explicit request and consent below, use
-`CAPABILITIES_PATH` for current host evidence in a regular project-contained file:
+`CAPABILITIES_PATH` for current host evidence in a regular project-contained file, and pass the
+project's [OMO lock](#omo-lock):
 
 ```sh
 python3 "$SKILL_ROOT/scripts/tk-resolve.py" --skill tk-handoff --operation lookup \
   --project-root "$PROJECT_ROOT" --config "$PROJECT_ROOT/.thunderkit/config.json" \
-  --capabilities "$CAPABILITIES_PATH" --json
+  --capabilities "$CAPABILITIES_PATH" --lock "$PROJECT_ROOT/.thunderkit/peers.lock.json" --json
 ```
 
 Resolve config and capability paths inside the actual project boundary, including symlink
@@ -67,18 +69,50 @@ classes are required, operational defaults are in memory, and legacy conversion 
 preview requiring normal write approval to save. Missing config on restore or lookup is
 `blocked/invalid_config`, exit 2. Never default models or fabricate a decision date.
 
-Only `lookup` has a target: `omo:coding-agent-sessions`, mode `component`, requiring
-`tool:skill` and `user-request:explicit`. This address is an identity, not a slash command.
-The loaded selector, exact package/version/source, entrypoint bytes and every required
-companion must match the registry's pinned provenance. Invoke the verified selector only
-through the compatible host's real skill tool, with the bounded read-only request below.
-No other peer or full workflow owns continuity.
+Only `lookup` has a target: oh-my-openagent's `coding-agent-sessions`
+(`omo:coding-agent-sessions`), mode `component`, requiring `tool:skill` and
+`user-request:explicit`. This address is an identity, not a slash command. `tool:skill` holds
+only when the capability snapshot lists the `skill` tool; on OpenCode 2 that is OMO's own
+`skill` tool, which Thunderkit's bridge registers. Without it the route is `fallback` /
+`capability_missing`: report lookup unavailable, while save and restore stay owned. The loaded
+selector, exact package/version/source, entrypoint bytes and every required companion must
+match the project's OMO lock and the registry's pinned provenance. Invoke the verified selector
+only through that `skill` tool, with the bounded read-only request below. No other skill or
+full workflow owns continuity.
 
 With `delegation: off`, omit capabilities and perform no native discovery, loading, lookup,
 doctor or routing calls; restore/lookup still validate config and return `owned/disabled`.
 Save remains `owned/owned_policy`. Exit 0 means routing was computed, not that lookup ran,
 the selected models answered, or a session can resume. Keep the resolver record immutable;
 later invocation failures and restore refusals are separate outcomes, not rewritten reasons.
+
+## OMO lock
+
+Lookup checks OMO's skill against the project's lock, `.thunderkit/peers.lock.json`: the
+oh-my-openagent version, its release `gitHead` and the SHA-256 of every file of the pinned
+skill, recorded on this machine and never committed (format in the
+[delegation contract](references/delegation.md#provenance-is-mandatory)). Only the lookup
+route passes `--lock`; save and restore have no target and never read the lock. The lock
+proves which bytes the host loads; it is not lookup consent, evidence that a session exists,
+or permission to resume.
+
+- **Missing.** A `--lock` path that does not exist is `blocked` / `invalid_config` (exit 2),
+  so check for the file before computing the lookup route. When it is absent, ask the user
+  once, as [asking.md](references/asking.md) describes, whether to record the loaded OMO.
+  Only after a yes, call the bridge's `thunderkit_lock` tool with `{ "consent": true }`; it
+  writes the lock from the OMO that OpenCode loaded, and without consent it writes nothing.
+  Then compute the lookup route with `--lock`.
+- **Stale.** `fallback` / `peer_unlocked` (the lock does not cover every file of the skill, or
+  belongs to a peer the registry no longer pairs) and `fallback` / `version_mismatch` (the
+  loaded OMO version differs from the locked one) mean the lock no longer describes the
+  installed OMO. Ask the user again, call `thunderkit_lock` only after a yes, and resolve once
+  more.
+- **Declined or unavailable.** Without consent, or when the host offers no `thunderkit_lock`
+  tool, write nothing and do no lookup: a route computed without `--lock` is `fallback` /
+  `peer_unlocked`. Report lookup unavailable with that reason and keep the supplied context.
+- **Mismatch is not staleness.** `source_mismatch` means installed bytes, paths or source
+  differ from the lock or the pin. Recording a new lock would trust the changed files: report
+  the mismatch and do no lookup.
 
 ## When to save
 
@@ -127,7 +161,7 @@ lanes_in_flight:
     worktree: <project-relative actual worktree path>
     branch: <actual lane branch or null when detached>
     head: <full lane Git commit ID>
-    harness: <claude|codex|hermes|opencode or null>
+    harness: <opencode or null>
     harness_version: <observed version or null>
     session_id: null
     model_class: <planner|executors|reviewers or null>
@@ -183,22 +217,26 @@ facts; the handoff is not a transcript archive or executable command store.
    Preserve the old checkpoint; reconcile the changed target and re-establish its gates
    before a newly validated continuation. Never checkout/reset a branch to make it match.
 3. Compare the saved model contract with current validated selections and policy. For each
-   target, verify role/member association, catalog-supported harness/provider/model mapping,
+   target, verify role/member association, the catalog's OpenCode provider/model mapping,
    effective binding, observed identity and effort against current host evidence. Missing
    or stale required bindings mean **not resumable**; config validation alone proves none
-   of these. Do not silently switch harnesses, models, effort, reviewer families or owners.
+   of these. Do not silently switch models, effort, reviewer families or owners.
 4. For native work, requalify the recorded ecosystem, exact version, selector, source and
-   pinned loaded bytes/companions under that stage's contract. Validate native artifact
-   identity and existing approvals; preserve native ownership and write boundaries. Apply
-   any required active task-owned runtime-home checks from the delegation contract. Unknown
-   source, version drift, disabled delegation or an unavailable original owner prevents
-   native resume. The lookup component's provenance does not qualify the saved workflow.
+   pinned loaded bytes/companions under that stage's contract and the project's OMO lock.
+   Validate native artifact identity and existing approvals; preserve native ownership and
+   write boundaries. Apply any required active task-owned runtime-home checks from the
+   delegation contract. Unknown source, version drift, disabled delegation or an unavailable
+   original owner prevents native resume. The lookup component's provenance does not qualify
+   the saved workflow.
 5. Require the real session ID and original harness to match the scoped runtime evidence.
    Check that exact known session's current resumability using supported read-only host
-   metadata when available; never broaden into a missing-session search. A captured ID,
-   history hit or successful metadata read does **not** prove runnable state. If liveness or
-   ownership remains uncertain, report blocked/unknown and stop. Never resume an already
-   running owner concurrently, restart completed work, or dispatch a replacement on timeout.
+   metadata when available; never broaden into a missing-session search. On OpenCode that
+   metadata is `opencode session export --sanitize <session_id>` run in the validated
+   worktree: an unknown ID exits 1 with `Session not found`; compare the export's project and
+   model with the saved lane. A captured ID, history hit or successful metadata read does
+   **not** prove runnable state. If liveness or ownership remains uncertain, report
+   blocked/unknown and stop. Never resume an already running owner concurrently, restart
+   completed work, or dispatch a replacement on timeout.
 6. Only after these checks and current permission to continue the named stage, reconstruct
    the allowlisted argv below in the validated worktree. Recheck identities immediately
    before invocation. `current_stage` and `next_action` are descriptive text, not executable
@@ -214,19 +252,16 @@ the validated session ID, use no shell, and keep cwd separate from argv:
 
 | Recorded harness | Fixed argv shape after validation |
 | --- | --- |
-| `claude` | `["claude", "-p", "--resume", session_id]` |
-| `codex` | `["codex", "exec", "resume", session_id]` |
-| `hermes` | `["hermes", "chat", "--resume", session_id]` |
-| `opencode` | No fixed resume form is documented here; stop until the host supplies a verified safe continuation interface for this exact session. Do not guess flags. |
+| `opencode` | `["opencode", "run", "-s", session_id]`, only after the read-only export in step 5 found that exact session: `-s` creates a new session when the ID is unknown. |
 
-Require a nonempty ID of at most 256 ASCII letters, digits, underscores or hyphens, starting
-with a letter or digit, plus the original harness's own ID validation. This deliberately
-rejects whitespace, leading options, controls, shell metacharacters and file paths rather
-than guessing how to quote them. Unknown harness/version or unsupported ID formats stop.
-Resolve the executable from the trusted installed harness, never the checkpoint. Verify
-current harness support for the fixed shape and same-session model binding before use;
-do not add permission/sandbox bypass flags or a stored model override. Any continuation
-prompt must come from the current approved scope, never shell text from the handoff.
+Require an OpenCode session ID: `ses_` followed by 1 to 128 ASCII letters or digits, the form
+OpenCode 2 issues. This deliberately rejects whitespace, leading options, controls, shell
+metacharacters and file paths rather than guessing how to quote them. Another harness, an
+unknown version or another ID format stops. Resolve `opencode` from the trusted installation,
+never the checkpoint. Verify current OpenCode support for the fixed shape and same-session
+model binding before use; do not add `--auto` or other permission bypasses, `--continue` (the
+latest session), `--fork` (a new session) or a stored `-m` model override. Any continuation
+prompt is one final argument from the current approved scope, never shell text from the handoff.
 
 Metacharacters in ordinary narrative stay inert text. If saved resume fields contain them,
 stop as unsafe input; do not sanitize a malicious ID into a different, apparently valid one.
@@ -239,17 +274,19 @@ starting fresh.
 
 Ordinary save and restore never invoke `coding-agent-sessions`. Lookup needs **both** an
 explicit user request identifying one missing session (ID or discriminating task description)
-and explicit `lookup` consent recorded in the current capability snapshot. `dispatch` consent
-alone is insufficient; a stale consent list, a vague desire to resume, or missing IDs in a
-handoff do not authorize search. If either prerequisite is absent, do no lookup and report
-what is missing. Do not manufacture consent to get a compatible route.
+and explicit `lookup` consent recorded in the current capability snapshot. Consent to record
+the [OMO lock](#omo-lock) is separate and does not authorize search; neither do a stale
+consent list, a vague desire to resume, or missing IDs in a handoff. If either prerequisite is
+absent, do no lookup and report what is missing. Do not manufacture consent to get a
+compatible route.
 
-Before invocation, fix the named platform, exact project/cwd, identifying query, bounded
-time window and small result/read budget with the user. Use one bounded read-only component,
-not a global list, all-platform scan, expanded query fan-out, helper agents or automatic
-child-session traversal. Cwd substring filters are not a security boundary: verify actual
-project identity on returned candidates. If the native finder cannot restrict inspection
-to the approved scope, decline the component and report the limitation instead of scanning.
+Before invocation, fix with the user the OpenCode session store as the only source, the exact
+project/cwd, identifying query, bounded time window and small result/read budget. Use one
+bounded read-only component, not a global list, a scan of every agent's store, expanded query
+fan-out, helper agents or automatic child-session traversal. Cwd substring filters are not a
+security boundary: verify actual project identity on returned candidates. If the native finder
+cannot restrict inspection to the approved scope, decline the component and report the
+limitation instead of scanning.
 
 Return only the minimum identity/provenance needed for that missing session, or no match /
 ambiguous / unavailable. Do not import global memory, raw transcripts or unrelated prompts
@@ -265,8 +302,8 @@ Preserve stage, branch/HEAD, current artifact path/digest, all lane and model id
 native source/version/artifact evidence, real session IDs, decisions, unknowns and one next
 action. Before handing off to `tk-router`, `tk-memory`, `tk-test` or another stage, check the
 sibling is actually loaded; if absent, report the missing stage without guessing its path,
-installing it or running its procedure inline. A different harness may read the context,
-but it cannot reinterpret an ID belonging to the original harness as its own session.
+installing it or running its procedure inline. Another machine or OpenCode install may read
+the context, but it cannot treat a session ID that OpenCode issued elsewhere as its own session.
 
 Keep each resolver JSON record unchanged with exactly `schema_version`, `skill`, `operation`,
 `decision`, `reason_code`, `detail`, `target`, `bindings`, `runtime_home`, `evidence_paths`.
@@ -284,13 +321,15 @@ resume attempted is not completion. Native results require real matching runtime
 
 - Save and restore remain owned, not aliases for the lookup component. On an owned restore
   route, apply every identity and permission check; a routing success is not dispatch proof.
-- Missing peer, unsupported host, modified source or absent lookup consent preserves the
-  resolver's actual fallback reason. Missing consent is `fallback/missing_evidence`, exit 0,
+- Missing OMO, an unsupported host, a missing `skill` tool (`capability_missing`), a missing or
+  stale lock the user declined to record, modified source or absent lookup consent preserves
+  the resolver's actual fallback reason. Missing consent is `fallback/missing_evidence`, exit 0,
   but authorizes **no search**. Report lookup unavailable and retain the supplied context;
   do not substitute another history tool or perform a broader owned scan.
 - Disabled delegation performs no native calls. Missing/invalid restore or lookup config
   is blocked, not an invitation to choose models. Report the correction needed; no installs,
-  login, global/auth changes, native configuration mutation or automatic model probes.
+  login, global/auth changes, native configuration mutation, lock writes without consent or
+  automatic model probes.
 - Missing IDs, stale artifact/HEAD/model/source bindings, unsafe saved data, or unproven
   runnable state mean not resumable with an explicit reason. Preserve real IDs and unknown
   in-flight owners; do not infer termination or launch duplicate work. Further recovery
@@ -298,8 +337,9 @@ resume attempted is not completion. Native results require real matching runtime
 
 ## Discipline
 
-- **Portable context, harness-specific sessions.** Committed markdown travels with the repo;
-  runnable state and private IDs still need the original validated harness and source.
+- **Portable context, host-held sessions.** Committed markdown travels with the repo;
+  runnable state and session IDs stay with the OpenCode install that holds them and still need
+  a validated source.
 - **Save early, not at 100%.** A handoff written after context is already full is written by a
   degraded model — save at ~80%.
 - **Never fabricate a resume ID or duplicate an owner.** Record `session_id: null` and

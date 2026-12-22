@@ -60,7 +60,7 @@
         "sections": ["Restore", "Output contract", "Fallback"]
       },
       {
-        "name": "explicit lookup consent qualifies the opencode component",
+        "name": "explicit lookup consent and the project lock qualify the OpenCode component",
         "operation": "lookup",
         "config": "opencode",
         "capabilities": "opencode_omo_full",
@@ -77,25 +77,27 @@
             "reviewers": ["fable51", "opus5"]
           }
         },
-        "sections": ["Lookup", "Delegation", "Fallback"]
+        "sections": ["Lookup", "OMO lock", "Delegation", "Fallback"]
       },
       {
-        "name": "Codex host falls back from the OpenCode-only OMO coding-agent-sessions target",
+        "name": "Sol selections with the project lock keep the lookup component on OpenCode",
         "operation": "lookup",
         "config": "sol",
-        "capabilities": "codex_omo_full",
+        "capabilities": "opencode_omo_full",
         "expect": {
-          "decision": "fallback",
-          "reason_code": "unsupported_host",
-          "target_ecosystem": null,
-          "target_selector": null,
+          "decision": "delegate",
+          "reason_code": "compatible",
+          "target_ecosystem": "omo",
+          "target_selector": "coding-agent-sessions",
+          "target_mode": "component",
           "exit": 0,
           "requested_bindings": {
             "planner": "sol",
             "executors": ["sol"],
             "reviewers": ["sol"]
           }
-        }
+        },
+        "sections": ["OMO lock"]
       },
       {
         "name": "disabled delegation reads no native lookup capabilities",
