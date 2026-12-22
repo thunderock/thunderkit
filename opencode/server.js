@@ -1,19 +1,33 @@
 // @ts-check
 // Thunderkit's OpenCode 2 server plugin: registers Thunderkit's skills and runs oh-my-openagent's OpenCode 1.x
-// runtime behind a bridge.
+// runtime behind a bridge, which registers oh-my-openagent's agents with their settings and permissions.
+import { registerAgents } from "./bridge/agents.js";
 import { loadOmo } from "./bridge/load-omo.js";
+import { registerSessionHooks } from "./bridge/session-hooks.js";
 import { v1Input } from "./bridge/v1-input.js";
 import { registerSkills } from "./skills.js";
 
 /** @param {string} message */
 const log = (message) => console.error(`[thunderkit] ${message}`);
 
+/** Configuration keys whose oh-my-openagent entries reach OpenCode through the bridge. */
+const BRIDGED_CONFIG = new Set(["agent", "default_agent", "permission", "tools"]);
+
 export default {
   id: "thunderkit",
-  /** @param {Parameters<typeof v1Input>[0] & Parameters<typeof registerSkills>[0]} ctx */
+  /** @param {Parameters<typeof v1Input>[0] & Parameters<typeof registerSkills>[0] & Parameters<typeof registerAgents>[0] & Parameters<typeof registerSessionHooks>[0]} ctx */
   async setup(ctx) {
     await registerSkills(ctx, log);
     const omo = await loadOmo(v1Input(ctx, log), log);
+    // OpenCode 1.x handed each plugin's `config` hook its configuration to extend; oh-my-openagent's writes into an
+    // empty one, and the bridge carries the result over.
+    /** @type {Record<string, any>} */
+    const config = { agent: {}, command: {}, mcp: {}, provider: {} };
+    await omo.hooks.config?.(config);
+    const settings = await registerAgents(ctx, config, log);
+    await registerSessionHooks(ctx, settings);
+    const pending = Object.keys(config).filter((key) => !BRIDGED_CONFIG.has(key) && config[key] !== undefined && Object.keys(config[key]).length > 0);
+    if (pending.length > 0) log(`oh-my-openagent configuration not bridged: ${pending.join(", ")}`);
     return () => omo.dispose();
   },
 };

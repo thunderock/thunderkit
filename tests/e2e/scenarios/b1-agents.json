@@ -1,0 +1,12 @@
+{
+  "model": "scripted/m1",
+  "agents": ["OpenCode-Builder", "atlas", "build", "explore", "hephaestus", "librarian", "metis", "momus", "multimodal-looker", "oracle", "plan", "prometheus", "sisyphus", "sisyphus-junior"],
+  "categories": ["artistry", "deep", "quick", "ultrabrain", "unspecified-high", "unspecified-low", "visual-engineering", "writing"],
+  "user": { "[opencode]": { "disabled_agents": ["momus"] }, "agents": { "explore": { "temperature": 0.6 } } },
+  "project": { "[opencode]": { "disabled_agents": ["oracle"] }, "agents": { "explore": { "temperature": 0.3 } } },
+  "prompts": {
+    "default": "Say hello from the default agent.",
+    "oracle": "Review this design for hidden coupling.",
+    "explore": "Find where the server starts."
+  }
+}

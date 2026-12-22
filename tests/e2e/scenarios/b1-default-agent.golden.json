@@ -1,0 +1,3 @@
+{
+  "systemStart": "{prompt}\n# Your Model\n- Name: m1\n- Provider ID: scripted\n- Model ID: m1\n"
+}

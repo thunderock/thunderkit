@@ -6,7 +6,7 @@
       "chat.message": "unmapped",
       "chat.params": "unmapped",
       "command.execute.before": "unmapped",
-      "config": "unmapped",
+      "config": "partial",
       "dispose": "unmapped",
       "event": "unmapped",
       "experimental.chat.messages.transform": "unmapped",

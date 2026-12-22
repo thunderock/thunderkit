@@ -1,0 +1,164 @@
+// @ts-check
+// The agent bridge without a host: oh-my-openagent's OpenCode 1.x agent configuration becomes OpenCode 2 agents,
+// rules and request settings with OpenCode 1.x precedence. Rules are judged the way both hosts judge them: the last
+// rule whose action and resource patterns match decides.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { agentSettings, editAgents, modelRef, permissionRules, registerAgents, unmappedFields, withTools } from "../../opencode/bridge/agents.js";
+import { registerSessionHooks } from "../../opencode/bridge/session-hooks.js";
+
+/** @param {string} pattern @param {string} value */
+const matches = (pattern, value) => new RegExp(`^${pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`, "s").test(value);
+
+/** The effect the rules give an action on a resource; with no rule OpenCode asks. @param {any[]} rules @param {string} action */
+const effect = (rules, action, resource = "*") => rules.findLast((rule) => matches(rule.action, action) && matches(rule.resource, resource))?.effect ?? "ask";
+
+/** An agent editor with OpenCode 2's shape; `update` on a new id creates the agent from the host's defaults. @param {any[]} initial */
+function fakeEditor(initial) {
+  const agents = new Map(initial.map((agent) => [agent.id, structuredClone(agent)]));
+  /** @type {(string | undefined)[]} */
+  const defaults = [];
+  const editor = {
+    list: () => [...agents.values()],
+    get: (/** @type {string} */ id) => agents.get(id),
+    default: (/** @type {string | undefined} */ id) => { defaults.push(id); },
+    update: (/** @type {string} */ id, /** @type {(agent: any) => void} */ edit) => {
+      const agent = agents.get(id) ?? { id, name: id, mode: "primary", hidden: false, permissions: [{ action: "*", resource: "*", effect: "allow" }] };
+      edit(agent);
+      agents.set(id, agent);
+    },
+    remove: (/** @type {string} */ id) => { agents.delete(id); },
+  };
+  return { editor, agents, defaults };
+}
+
+const native = [
+  { id: "build", name: "Build", mode: "primary", hidden: false, permissions: [{ action: "*", resource: "*", effect: "allow" }] },
+  { id: "plan", name: "Plan", mode: "primary", hidden: false, permissions: [{ action: "*", resource: "*", effect: "allow" }, { action: "edit", resource: "*", effect: "deny" }] },
+  { id: "general", name: "General", mode: "subagent", hidden: false, permissions: [{ action: "*", resource: "*", effect: "allow" }] },
+];
+
+/** A configuration shaped like the one oh-my-openagent's `config` hook writes. */
+const config = {
+  default_agent: "Sisyphus - ultraworker",
+  permission: { webfetch: "allow", external_directory: "allow", task: "deny" },
+  tools: { "grep_app_*": false, "task_*": false },
+  agent: {
+    "Sisyphus - ultraworker": { name: "Sisyphus - ultraworker", mode: "primary", model: "vendor/large-model", variant: "max", prompt: "SISYPHUS PROMPT", description: "orchestrator", color: "#00CED1", maxTokens: 64000, order: 1, permission: { task: "allow", question: "allow", "task_*": "allow" } },
+    sisyphus: { name: "Sisyphus - ultraworker", mode: "primary", hidden: true, model: "vendor/large-model", prompt: "SISYPHUS PROMPT", order: 1 },
+    oracle: { mode: "subagent", model: "vendor/reasoning-model", variant: "xhigh", prompt: "ORACLE PROMPT", temperature: 0.1, reasoningEffort: "xhigh", textVerbosity: "high", permission: { write: "deny", edit: "deny", apply_patch: "deny", task: "deny" } },
+    "multimodal-looker": { mode: "subagent", prompt: "LOOKER PROMPT", permission: { "*": "deny", read: "allow" } },
+    librarian: { mode: "subagent", prompt: "LIBRARIAN PROMPT", permission: { "grep_app_*": "allow" } },
+    junior: { prompt: "JUNIOR PROMPT", top_p: 0.9, thinking: { type: "enabled", budgetTokens: 32000 }, options: { store: false }, steps: 7 },
+    build: { mode: "subagent", hidden: true },
+    plan: { disable: true },
+  },
+};
+
+test("OpenCode 1.x permission names become the OpenCode 2 actions their tools are checked under", () => {
+  assert.deepEqual(permissionRules({ bash: "deny", task: { explore: "allow", "*": "deny" }, apply_patch: "deny", read: { "*": "allow", "*.env": "ask" } }), [
+    { action: "shell", resource: "*", effect: "deny" },
+    { action: "subagent", resource: "explore", effect: "allow" },
+    { action: "task", resource: "explore", effect: "allow" },
+    { action: "subagent", resource: "*", effect: "deny" },
+    { action: "task", resource: "*", effect: "deny" },
+    { action: "patch", resource: "*", effect: "deny" },
+    { action: "read", resource: "*", effect: "allow" },
+    { action: "read", resource: "*.env", effect: "ask" },
+  ]);
+  assert.deepEqual(permissionRules(undefined), []);
+});
+
+test("a tools map sits under the permission beside it, with write, edit and patch sharing edit", () => {
+  assert.deepEqual(withTools({ "grep_app_*": false, write: false, patch: true, task: false }, { task: "allow" }), { "grep_app_*": "deny", edit: "allow", task: "allow" });
+  assert.deepEqual(withTools(undefined, { read: "allow" }), { read: "allow" });
+});
+
+test("a model string becomes a model reference, with the variant when one is given", () => {
+  assert.deepEqual(modelRef("gateway/vendor/model-x", undefined), { providerID: "gateway", id: "vendor/model-x" });
+  assert.deepEqual(modelRef("vendor/reasoning-model", "xhigh"), { providerID: "vendor", id: "reasoning-model", variant: "xhigh" });
+});
+
+test("oh-my-openagent's agents are created or updated with their prompt, model, mode and fields", () => {
+  const { editor, agents, defaults } = fakeEditor(native);
+  assert.equal(editAgents(editor, config), "Sisyphus - ultraworker");
+  assert.deepEqual(defaults, ["Sisyphus - ultraworker"]);
+  const sisyphus = agents.get("Sisyphus - ultraworker");
+  assert.equal(sisyphus.system, "SISYPHUS PROMPT");
+  assert.deepEqual(sisyphus.model, { providerID: "vendor", id: "large-model", variant: "max" });
+  assert.deepEqual([sisyphus.mode, sisyphus.hidden, sisyphus.name, sisyphus.description, sisyphus.color], ["primary", false, "Sisyphus - ultraworker", "orchestrator", "#00CED1"]);
+  assert.deepEqual([agents.get("sisyphus").hidden, agents.get("sisyphus").name], [true, "Sisyphus - ultraworker"]);
+  const junior = agents.get("junior");
+  assert.deepEqual([junior.mode, junior.steps, junior.model], ["all", 7, undefined], "an entry without a mode is an `all` agent, as in OpenCode 1.x");
+  const build = agents.get("build");
+  assert.deepEqual([build.mode, build.hidden, build.name, build.system], ["subagent", true, "Build", undefined], "a native agent keeps what the entry leaves out");
+  assert.equal(agents.has("plan"), false, "`disable` removes the agent");
+  assert.equal(agents.get("oracle").system, "ORACLE PROMPT");
+});
+
+test("permissions keep OpenCode 1.x precedence: defaults, then the global rules, then the agent's own", () => {
+  const { editor, agents } = fakeEditor(native);
+  editAgents(editor, config);
+  const rules = (/** @type {string} */ id) => agents.get(id).permissions;
+  assert.equal(effect(rules("oracle"), "edit"), "deny", "OpenCode 2 checks write, edit and patch under edit");
+  assert.equal(effect(rules("oracle"), "subagent"), "deny");
+  assert.equal(effect(rules("oracle"), "read"), "allow", "the host's defaults stay underneath");
+  assert.equal(effect(rules("oracle"), "webfetch"), "allow");
+  assert.equal(effect(rules("Sisyphus - ultraworker"), "subagent"), "allow", "an agent's own rule beats the global one");
+  assert.equal(effect(rules("Sisyphus - ultraworker"), "task_create"), "allow");
+  assert.equal(effect(rules("general"), "subagent"), "deny", "the global rules reach agents oh-my-openagent does not configure");
+  assert.equal(effect(rules("general"), "grep_app_search"), "deny", "the tools map disables by wildcard");
+  assert.equal(effect(rules("librarian"), "grep_app_search"), "allow");
+  assert.equal(effect(rules("multimodal-looker"), "edit"), "deny");
+  assert.equal(effect(rules("multimodal-looker"), "read"), "allow");
+  assert.equal(effect(rules("build"), "subagent"), "deny");
+});
+
+test("the default agent is left alone when oh-my-openagent's default is not an agent", () => {
+  const { editor, defaults } = fakeEditor(native);
+  assert.equal(editAgents(editor, { ...config, default_agent: "plan" }), undefined, "a removed agent is not a default");
+  assert.equal(editAgents(editor, { agent: {} }), undefined);
+  assert.deepEqual(defaults, []);
+});
+
+test("agent settings become request options, and fields with no destination are reported", () => {
+  const settings = agentSettings(config);
+  assert.deepEqual(settings.get("oracle"), { temperature: 0.1, reasoningEffort: "xhigh", textVerbosity: "high" });
+  assert.deepEqual(settings.get("Sisyphus - ultraworker"), { maxTokens: 64000 });
+  assert.deepEqual(settings.get("junior"), { store: false, topP: 0.9, thinking: { type: "enabled", budgetTokens: 32000 } });
+  assert.equal(settings.has("build"), false);
+  assert.equal(settings.has("plan"), false);
+  assert.deepEqual(unmappedFields(config), [["order", 2]]);
+});
+
+test("the context hook applies an agent's settings to that agent's requests only", async () => {
+  /** @type {any} */ let hook;
+  /** @type {string[]} */ const names = [];
+  await registerSessionHooks({ session: { hook: async (name, callback) => { names.push(name); hook = callback; } } }, agentSettings(config));
+  assert.deepEqual(names, ["context"]);
+  const oracle = { agent: "oracle", options: { maxTokens: 32000 } };
+  hook(oracle);
+  assert.deepEqual(oracle.options, { maxTokens: 32000, temperature: 0.1, reasoningEffort: "xhigh", textVerbosity: "high" });
+  const build = { agent: "build", options: {} };
+  hook(build);
+  assert.deepEqual(build.options, {});
+  const junior = { agent: "junior", options: {} };
+  hook(junior);
+  /** @type {any} */ (junior.options).thinking.budgetTokens = 1;
+  assert.deepEqual(agentSettings(config).get("junior")?.thinking, { type: "enabled", budgetTokens: 32000 });
+  const again = { agent: "junior", options: {} };
+  hook(again);
+  assert.equal(/** @type {any} */ (again.options).thinking.budgetTokens, 32000, "one request's changes do not reach the next");
+});
+
+test("registration edits agents whenever OpenCode builds them and reports what it registered", async () => {
+  /** @type {any} */ let edit;
+  /** @type {string[]} */ const lines = [];
+  const settings = await registerAgents({ agent: { transform: async (callback) => { edit = callback; } } }, { ...config, default_agent: "missing" }, (line) => lines.push(line));
+  assert.equal(settings.get("oracle")?.temperature, 0.1);
+  edit(fakeEditor(native).editor);
+  edit(fakeEditor(native).editor);
+  assert.equal(lines.filter((line) => line.includes("default agent missing is not an OpenCode agent")).length, 1);
+  assert.ok(lines.some((line) => line.startsWith("registered 7 oh-my-openagent agents (default missing): Sisyphus - ultraworker, sisyphus, oracle,")), lines.join("\n"));
+  assert.ok(lines.includes("oh-my-openagent agent fields with no OpenCode 2 destination: order (2 agents)"), lines.join("\n"));
+});
