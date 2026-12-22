@@ -7,9 +7,12 @@
 // request hooks (on every session, OpenCode's own agents included), its commands (each running its
 // `command.execute.before` hooks), its MCP servers, its skills, its tools (its `task` in place of OpenCode's
 // `subagent`) and its tool hooks (on every tool call, OpenCode's own included), and Thunderkit's status tool. Its toasts
-// go out as RPC events, which Thunderkit's terminal-UI plugin (`tui.js`) shows.
+// go out as RPC events, which Thunderkit's terminal-UI plugin (`tui.js`) shows. Its compaction context joins OpenCode's
+// compaction requests, its `summarize` compacts a session, and a compaction it asked for automatically continues the
+// session unless its autocontinue hook says no.
 import { registerAgents } from "./bridge/agents.js";
 import { registerCommands } from "./bridge/commands.js";
+import { createCompaction } from "./bridge/compaction.js";
 import { registerEvents } from "./bridge/events.js";
 import { loadOmo } from "./bridge/load-omo.js";
 import { registerMcpServers } from "./bridge/mcp.js";
@@ -38,6 +41,7 @@ export default {
     const transcript = createTranscript();
     const todos = createTodoStore(ctx.storage);
     const sessions = createSessionControl(ctx, transcript, log);
+    const compaction = createCompaction(ctx, transcript, log);
     // oh-my-openagent builds HTTP clients of its own from `serverUrl`; they reach only the bridge's loopback responder,
     // whose 404s send them back to the in-process client.
     const responder = await startResponder(log);
@@ -48,9 +52,9 @@ export default {
       const toasts = await registerToasts(ctx, log);
       // oh-my-openagent's tmux panes would show child sessions through OpenCode 1.x's `opencode attach`, which OpenCode
       // 2 lacks: it loads without the pane it would split, so it opens none.
-      const omo = await withoutTmuxPane(() => loadOmo(v1Input(ctx, log, { transcript, serverUrl: responder.url, todos, sessions, toasts }), log), log);
+      const omo = await withoutTmuxPane(() => loadOmo(v1Input(ctx, log, { transcript, serverUrl: responder.url, todos, sessions, toasts, compaction }), log), log);
       const location = { directory: ctx.location.directory, worktree: ctx.location.project?.directory ?? ctx.location.directory };
-      stopEvents = registerEvents(ctx, forgetDeletedSessions(forgetDeletedTodos(omo.hooks.event, todos, log), sessions), transcript, location, log);
+      stopEvents = registerEvents(ctx, compaction.events(forgetDeletedSessions(forgetDeletedTodos(omo.hooks.event, todos, log), sessions)), transcript, location, log);
       // OpenCode 1.x handed each plugin's `config` hook its configuration to extend; oh-my-openagent's writes into an
       // empty one, and the bridge carries the result over.
       /** @type {Record<string, any>} */
@@ -60,6 +64,7 @@ export default {
       // A prompt's system prompt joins its session's requests before oh-my-openagent's request hooks see them.
       await registerPromptSystems(ctx, sessions);
       await registerSessionHooks(ctx, settings, omo.hooks, log);
+      await compaction.use(omo.hooks);
       await registerCommands(ctx, config.command, omo.hooks["command.execute.before"], log);
       await registerMcpServers(ctx, config.mcp, log);
       const tools = omo.hooks.tool ?? {};

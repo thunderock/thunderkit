@@ -97,13 +97,14 @@ export function messagePage(messages, query = {}) {
  * (`auth.json`, its storage). With a todo store, `session.todo` reads each session's todo list from it. Sessions
  * oh-my-openagent creates, prompts (`promptAsync`, and `prompt`, which answers once the run ended) and stops go through
  * the session control (`subagents.js`). With toasts (`toasts.js`), `tui.showToast` publishes each toast for OpenCode's
- * terminal UI. Calls it does not serve go to `unmappedClient`.
+ * terminal UI. With compactions (`compaction.js`), `session.summarize` compacts the session. Calls it does not serve go
+ * to `unmappedClient`.
  * @param {any} ctx the OpenCode 2 plugin context
  * @param {import("./transcript.js").Transcript} transcript
  * @param {(message: string) => void} log
- * @param {{ todos?: import("./todos.js").TodoStore, sessions?: import("./subagents.js").SessionControl, toasts?: import("./toasts.js").Toasts }} [options]
+ * @param {{ todos?: import("./todos.js").TodoStore, sessions?: import("./subagents.js").SessionControl, toasts?: import("./toasts.js").Toasts, compaction?: import("./compaction.js").Compaction }} [options]
  */
-export function v1Client(ctx, transcript, log, { todos, sessions = createSessionControl(ctx, transcript, log), toasts } = {}) {
+export function v1Client(ctx, transcript, log, { todos, sessions = createSessionControl(ctx, transcript, log), toasts, compaction } = {}) {
   /** @type {Map<string, string>} the last transcript served per session, so each one is logged once */
   const served = new Map();
   /** @param {string} sessionID @param {readonly { info: Record<string, any> }[]} messages */
@@ -159,6 +160,7 @@ export function v1Client(ctx, transcript, log, { todos, sessions = createSession
               return { data: await todos.get(input?.path?.id) };
             },
           }),
+      ...(compaction === undefined ? {} : { summarize: compaction.summarize }),
       create: sessions.create,
       promptAsync: sessions.promptAsync,
       prompt: sessions.prompt,
@@ -262,17 +264,17 @@ export function hostSkills(ctx) {
 /**
  * @param {{ location: { directory: string, project?: { id: string, directory: string } }, skill: { list: () => Promise<{ data: readonly SkillInfo[] }> } }} ctx
  * @param {(message: string) => void} log
- * @param {{ transcript?: import("./transcript.js").Transcript, serverUrl?: URL, todos?: import("./todos.js").TodoStore, sessions?: import("./subagents.js").SessionControl, toasts?: import("./toasts.js").Toasts }} [options] with a
+ * @param {{ transcript?: import("./transcript.js").Transcript, serverUrl?: URL, todos?: import("./todos.js").TodoStore, sessions?: import("./subagents.js").SessionControl, toasts?: import("./toasts.js").Toasts, compaction?: import("./compaction.js").Compaction }} [options] with a
  *   transcript, the client serves session reads from it and agent, model and provider reads from OpenCode's domains,
  *   with a todo store too, `session.todo` from it, with a session control, the sessions oh-my-openagent creates,
- *   prompts and stops, and with toasts, its `tui.showToast`; `serverUrl` is where oh-my-openagent's own HTTP clients go
- *   (`startResponder`), by default `SERVER_URL`
+ *   prompts and stops, with toasts, its `tui.showToast`, and with compactions, its `session.summarize`; `serverUrl` is
+ *   where oh-my-openagent's own HTTP clients go (`startResponder`), by default `SERVER_URL`
  */
-export function v1Input(ctx, log, { transcript, serverUrl = new URL(SERVER_URL), todos, sessions, toasts } = {}) {
+export function v1Input(ctx, log, { transcript, serverUrl = new URL(SERVER_URL), todos, sessions, toasts, compaction } = {}) {
   const directory = ctx.location.directory;
   const worktree = ctx.location.project?.directory ?? directory;
   return {
-    client: transcript === undefined ? unmappedClient(log) : v1Client(ctx, transcript, log, { todos, toasts, ...(sessions === undefined ? {} : { sessions }) }),
+    client: transcript === undefined ? unmappedClient(log) : v1Client(ctx, transcript, log, { todos, toasts, compaction, ...(sessions === undefined ? {} : { sessions }) }),
     project: { id: ctx.location.project?.id ?? "global", worktree, time: { created: Date.now() } },
     directory,
     worktree,
