@@ -293,8 +293,9 @@ test("oh-my-openagent's skill tool answers for OpenCode's own skills without a f
     description: "Load a skill",
     args: { name: string("The skill") },
     execute: async (/** @type {{ name: string }} */ args, /** @type {any} */ context) => {
-      if (args.name !== "browser") throw new Error(`Skill or command "${args.name}" not found.`);
+      if (args.name !== "browser" && args.name !== "security-review") throw new Error(`Skill or command "${args.name}" not found.`);
       await context.ask({ permission: "skill", patterns: [args.name], always: [args.name], metadata: { skill: args.name } });
+      if (args.name === "security-review") throw new Error("Failed to load skill security-review");
       return "## Skill: browser\n\n**Base directory**: /omo/skills/browser\n\noh-my-openagent's browser";
     },
   };
@@ -302,6 +303,7 @@ test("oh-my-openagent's skill tool answers for OpenCode's own skills without a f
   const skills = [
     { id: "opencode", name: "opencode", description: "OpenCode itself", path: "skill://opencode/SKILL.md", content: "\n# OpenCode\n\nHow to use OpenCode.\n" },
     { id: "browser", name: "browser", description: "OpenCode's browser", path: "skill://browser/SKILL.md", content: "OpenCode's in-app browser" },
+    { id: "security-review", name: "security-review", description: "OpenCode's copy", path: "skill://security-review/SKILL.md", content: "OpenCode's copy of the review skill" },
     { id: "tk-plan", name: "tk-plan", description: "Thunderkit's plan", path: "/pkg/skills/tk-plan/SKILL.md", content: "Plan." },
   ];
   /** @type {string[]} */
@@ -314,6 +316,7 @@ test("oh-my-openagent's skill tool answers for OpenCode's own skills without a f
   await run("opencode");
   assert.equal(logged.filter((line) => line.includes("serves OpenCode's own skill opencode")).length, 1, "logged once per skill");
   assert.deepEqual(await run("browser"), { content: "## Skill: browser\n\n**Base directory**: /omo/skills/browser\n\noh-my-openagent's browser" }, "oh-my-openagent's own skill keeps priority over OpenCode's of that name");
+  await assert.rejects(run("security-review"), /Failed to load skill security-review/, "a skill oh-my-openagent serves keeps its own outcome, a failure included");
   await assert.rejects(run("tk-plan"), /Skill or command "tk-plan" not found/, "a skill with a file stays oh-my-openagent's to serve or refuse");
   await assert.rejects(run("missing"), /Skill or command "missing" not found/);
   const denying = fakeTools([]);
