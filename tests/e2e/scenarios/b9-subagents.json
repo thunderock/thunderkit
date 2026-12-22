@@ -1,0 +1,24 @@
+{
+  "model": "scripted/m1",
+  "agents": ["OpenCode-Builder", "atlas", "build", "explore", "hephaestus", "librarian", "metis", "momus", "multimodal-looker", "oracle", "plan", "prometheus", "sisyphus", "sisyphus-junior"],
+  "categories": ["artistry", "deep", "quick", "ultrabrain", "unspecified-high", "unspecified-low", "visual-engineering", "writing"],
+  "prompts": {
+    "delegate": "Find where the heron notes live; delegate the search to explore in the background.",
+    "slow": "Start the slow archive search in the background as well.",
+    "cancel": "The slow search is not needed any more; cancel it."
+  },
+  "tasks": {
+    "find": { "subagent_type": "explore", "run_in_background": true, "load_skills": [], "description": "Find heron notes", "prompt": "EXPLORE-FIND: where do the heron notes live?" },
+    "slow": { "subagent_type": "explore", "run_in_background": true, "load_skills": [], "description": "Search the archive", "prompt": "EXPLORE-STALL: search the whole archive." }
+  },
+  "replies": {
+    "explore": "EXPLORE-RESULT: the heron notes live in notes/heron.md.",
+    "waiting": "The explore task is running; waiting for its notification.",
+    "found": "The explore task found the heron notes in notes/heron.md.",
+    "launched": "The archive search is running in the background.",
+    "cancelled": "The archive search is cancelled.",
+    "noted": "Noted."
+  },
+  "marker": "<!-- OMO_INTERNAL_INITIATOR -->",
+  "turnGapMs": 1000
+}

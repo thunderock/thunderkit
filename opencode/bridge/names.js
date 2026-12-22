@@ -5,7 +5,8 @@
 /**
  * OpenCode 2's native tools whose OpenCode 1.x name or input fields differ, by OpenCode 2 name: `v1` is the 1.x tool
  * and permission name, `fields` maps 1.x input fields to OpenCode 2's. oh-my-openagent's own `task` tool keeps the
- * 1.x name `task` (`kept`), so 1.x rules and requests for `task` also mean that tool.
+ * 1.x name `task` (`kept`), so 1.x rules and requests for `task` also mean that tool. `patch` takes `patchText`, as
+ * 1.x's `apply_patch` did, so only its name differs.
  * @type {Record<string, { v1?: string, kept?: boolean, fields?: Record<string, string> }>}
  */
 const NATIVE = {

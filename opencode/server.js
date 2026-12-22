@@ -1,11 +1,11 @@
 // @ts-check
 // Thunderkit's OpenCode 2 server plugin: registers Thunderkit's skills and runs oh-my-openagent's OpenCode 1.x
 // runtime behind a bridge, which gives it OpenCode's events as OpenCode 1.x events and answers its session reads from
-// a transcript built from them, keeps each session's todo list (with OpenCode 1.x's todo tools) and sends its prompts
-// to sessions, registers its agents with their settings and permissions, its prompt and request hooks (on every
-// session, OpenCode's own agents included), its commands (each running its `command.execute.before` hooks), its MCP
-// servers, its skills, its tools and its tool hooks (on every tool call, OpenCode's own included), and Thunderkit's
-// status tool.
+// a transcript built from them, keeps each session's todo list (with OpenCode 1.x's todo tools), creates, prompts and
+// stops sessions for it (its subagents and background tasks among them; its tmux panes stay off), registers its
+// agents with their settings and permissions, its prompt and request hooks (on every session, OpenCode's own agents
+// included), its commands (each running its `command.execute.before` hooks), its MCP servers, its skills, its tools
+// and its tool hooks (on every tool call, OpenCode's own included), and Thunderkit's status tool.
 import { registerAgents } from "./bridge/agents.js";
 import { registerCommands } from "./bridge/commands.js";
 import { registerEvents } from "./bridge/events.js";
@@ -13,6 +13,7 @@ import { loadOmo } from "./bridge/load-omo.js";
 import { registerMcpServers } from "./bridge/mcp.js";
 import { registerOmoSkills } from "./bridge/omo-skills.js";
 import { registerSessionHooks } from "./bridge/session-hooks.js";
+import { createSessionControl, jsonMetadata, registerPromptSystems, withoutTmuxPane } from "./bridge/subagents.js";
 import { createTodoStore, eventPublisher, forgetDeletedTodos, registerTodoTools } from "./bridge/todos.js";
 import { registerToolHooks } from "./bridge/tool-hooks.js";
 import { registerStatusTool, registerToolDefinitions, registerTools, skillServed } from "./bridge/tools.js";
@@ -28,18 +29,21 @@ const BRIDGED_CONFIG = new Set(["agent", "command", "default_agent", "mcp", "per
 
 export default {
   id: "thunderkit",
-  /** @param {Parameters<typeof v1Input>[0] & Parameters<typeof registerSkills>[0] & Parameters<typeof registerAgents>[0] & Parameters<typeof registerSessionHooks>[0] & Parameters<typeof registerCommands>[0] & Parameters<typeof registerMcpServers>[0] & Parameters<typeof registerOmoSkills>[0] & Parameters<typeof registerTools>[0] & Parameters<typeof registerToolHooks>[0] & Parameters<typeof registerEvents>[0] & Parameters<typeof registerTodoTools>[0] & { storage: Parameters<typeof createTodoStore>[0] }} ctx */
+  /** @param {Parameters<typeof v1Input>[0] & Parameters<typeof registerSkills>[0] & Parameters<typeof registerPromptSystems>[0] & Parameters<typeof registerAgents>[0] & Parameters<typeof registerSessionHooks>[0] & Parameters<typeof registerCommands>[0] & Parameters<typeof registerMcpServers>[0] & Parameters<typeof registerOmoSkills>[0] & Parameters<typeof registerTools>[0] & Parameters<typeof registerToolHooks>[0] & Parameters<typeof registerEvents>[0] & Parameters<typeof registerTodoTools>[0] & { storage: Parameters<typeof createTodoStore>[0] }} ctx */
   async setup(ctx) {
     await registerSkills(ctx, log);
     const transcript = createTranscript();
     const todos = createTodoStore(ctx.storage);
+    const sessions = createSessionControl(ctx, transcript, log);
     // oh-my-openagent builds HTTP clients of its own from `serverUrl`; they reach only the bridge's loopback responder,
     // whose 404s send them back to the in-process client.
     const responder = await startResponder(log);
     /** @type {() => Promise<void>} */
     let stopEvents = async () => {};
     try {
-      const omo = await loadOmo(v1Input(ctx, log, { transcript, serverUrl: responder.url, todos }), log);
+      // oh-my-openagent's tmux panes would show child sessions through OpenCode 1.x's `opencode attach`, which OpenCode
+      // 2 lacks: it loads without the pane it would split, so it opens none.
+      const omo = await withoutTmuxPane(() => loadOmo(v1Input(ctx, log, { transcript, serverUrl: responder.url, todos, sessions }), log), log);
       const location = { directory: ctx.location.directory, worktree: ctx.location.project?.directory ?? ctx.location.directory };
       stopEvents = registerEvents(ctx, forgetDeletedTodos(omo.hooks.event, todos, log), transcript, location, log);
       // OpenCode 1.x handed each plugin's `config` hook its configuration to extend; oh-my-openagent's writes into an
@@ -48,16 +52,20 @@ export default {
       const config = { agent: {}, command: {}, mcp: {}, provider: {} };
       await omo.hooks.config?.(config);
       const settings = await registerAgents(ctx, config, log);
+      // A prompt's system prompt joins its session's requests before oh-my-openagent's request hooks see them.
+      await registerPromptSystems(ctx, sessions);
       await registerSessionHooks(ctx, settings, omo.hooks, log);
       await registerCommands(ctx, config.command, omo.hooks["command.execute.before"], log);
       await registerMcpServers(ctx, config.mcp, log);
-      const tools = omo.hooks.tool ?? {};
+      // The tool metadata oh-my-openagent hands OpenCode goes as JSON, which OpenCode 2's events carry.
+      const hooks = jsonMetadata(omo.hooks);
+      const tools = hooks.tool ?? {};
       await registerOmoSkills(ctx, config, log, tools.skill === undefined ? {} : { served: skillServed(tools.skill, location) });
       // OpenCode 2 has no todo list; the bridge's todo tools come first, so a tool of oh-my-openagent's with the same
       // name would replace them, and before `tool.definition`, whose rewrites they take.
       await registerTodoTools(ctx, todos, eventPublisher(omo.hooks.event, log), log);
       await registerTools(ctx, tools, log);
-      await registerToolHooks(ctx, omo.hooks, log);
+      await registerToolHooks(ctx, hooks, log);
       await registerStatusTool(ctx, { version: omo.version, tools: Object.keys(tools) });
       if (omo.hooks["tool.definition"] !== undefined) await registerToolDefinitions(ctx, omo.hooks["tool.definition"], log);
       const pending = Object.keys(config).filter((key) => !BRIDGED_CONFIG.has(key) && config[key] !== undefined && Object.keys(config[key]).length > 0);

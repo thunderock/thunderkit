@@ -1,6 +1,7 @@
 // @ts-check
 // The OpenCode 1.x plugin input oh-my-openagent's runtime expects, built from the OpenCode 2 plugin context.
 import { createServer } from "node:http";
+import { createSessionControl, v1Session } from "./subagents.js";
 
 /** Where oh-my-openagent's own HTTP clients go when no loopback responder can listen: nothing listens there. */
 export const SERVER_URL = "http://127.0.0.1:1";
@@ -72,23 +73,6 @@ export function unmappedClient(log, seen = new Set(), path = []) {
 const dataOf = (response) => /** @type {any} */ (response !== null && typeof response === "object" && "data" in response ? /** @type {any} */ (response).data : response);
 
 /**
- * An OpenCode 2 session as OpenCode 1.x listed it.
- * @param {any} session
- */
-export function v1Session(session) {
-  return {
-    id: session.id,
-    ...(typeof session.slug === "string" ? { slug: session.slug } : {}),
-    projectID: session.projectID,
-    directory: session.location?.directory ?? session.directory,
-    ...(typeof session.parentID === "string" ? { parentID: session.parentID } : {}),
-    title: session.title ?? "",
-    version: session.version,
-    time: { created: session.time?.created ?? 0, updated: session.time?.updated ?? session.time?.created ?? 0 },
-  };
-}
-
-/**
  * An OpenCode 2 model as OpenCode 1.x's provider list named it: variants keyed by id.
  * @param {any} model
  */
@@ -108,24 +92,17 @@ export function messagePage(messages, query = {}) {
 }
 
 /**
- * An agent name as oh-my-openagent compares agent names: without invisible characters or a list sort prefix, in lower
- * case.
- * @param {string} name
- */
-const agentKey = (name) => name.replace(/\p{Cf}/gu, "").trim().replace(/^\d+\|/, "").trim().toLowerCase();
-
-/**
  * The 1.x SDK client oh-my-openagent calls, answered in-process: session reads from the transcript built from
  * OpenCode's events, agents, models and providers from OpenCode 2's domains, never from files OpenCode 1.x kept
- * (`auth.json`, its storage). With a todo store, `session.todo` reads each session's todo list from it. Prompts
- * oh-my-openagent sends (`promptAsync`) reach the session when they ask for nothing OpenCode 2 cannot give a prompt;
- * any other is not sent, and each reason is logged once. Calls it does not serve go to `unmappedClient`.
+ * (`auth.json`, its storage). With a todo store, `session.todo` reads each session's todo list from it. Sessions
+ * oh-my-openagent creates, prompts (`promptAsync`) and stops go through the session control (`subagents.js`). Calls
+ * it does not serve go to `unmappedClient`.
  * @param {any} ctx the OpenCode 2 plugin context
  * @param {import("./transcript.js").Transcript} transcript
  * @param {(message: string) => void} log
- * @param {{ todos?: import("./todos.js").TodoStore }} [options]
+ * @param {{ todos?: import("./todos.js").TodoStore, sessions?: import("./subagents.js").SessionControl }} [options]
  */
-export function v1Client(ctx, transcript, log, { todos } = {}) {
+export function v1Client(ctx, transcript, log, { todos, sessions = createSessionControl(ctx, transcript, log) } = {}) {
   /** @type {Map<string, string>} the last transcript served per session, so each one is logged once */
   const served = new Map();
   /** @param {string} sessionID @param {readonly { info: Record<string, any> }[]} messages */
@@ -171,63 +148,6 @@ export function v1Client(ctx, transcript, log, { todos } = {}) {
     notes.add(note);
     log(note);
   };
-  /**
-   * What OpenCode 2 runs a session's next prompt with: the session's agent (else the default agent), the model it last
-   * ran (else the one selected for it) and the variant selected for it. Undefined for a session OpenCode does not know.
-   * @param {string} sessionID
-   */
-  const selection = async (sessionID) => {
-    let session;
-    try {
-      session = dataOf(await ctx.session.get({ sessionID }));
-    } catch {
-      return undefined;
-    }
-    if (session?.id === undefined) return undefined;
-    const agent = typeof session.agent === "string" ? session.agent : /** @type {any[]} */ (dataOf(await ctx.agent.list()) ?? [])[0]?.id;
-    const last = transcript.messages(sessionID).findLast((message) => message.info.role === "assistant");
-    const model = last !== undefined ? { providerID: last.info.providerID, modelID: last.info.modelID } : session.model === undefined ? undefined : { providerID: session.model.providerID, modelID: session.model.id };
-    return { agent: typeof agent === "string" ? agent : undefined, model, variant: session.model?.variant };
-  };
-  /**
-   * oh-my-openagent's prompt to a session, as OpenCode 1.x's `promptAsync` took it: text parts, sent as one prompt (as
-   * a synthetic message when every part is synthetic, which OpenCode 1.x kept from the transcript too). A prompt that
-   * asks for something an OpenCode 2 prompt cannot carry (no reply, other parts, a system prompt or tool switches)
-   * or another agent, model or variant than the session runs is not sent: the reason is logged once and the answer is
-   * the empty one calls the bridge does not serve get.
-   * @param {any} input
-   */
-  const promptAsync = async (input) => {
-    const sessionID = input?.path?.id;
-    const body = input?.body ?? {};
-    /** @param {string} reason */
-    const notSent = (reason) => {
-      noteOnce(`oh-my-openagent's promptAsync not sent: ${reason}`);
-      return { data: {} };
-    };
-    if (body.noReply === true) return notSent("it asks for no reply, and an OpenCode 2 prompt always starts a turn");
-    const parts = /** @type {any[]} */ (Array.isArray(body.parts) ? body.parts : []);
-    if (parts.length === 0 || parts.some((part) => part?.type !== "text" || typeof part.text !== "string")) return notSent("it carries parts other than text");
-    for (const key of ["system", "tools"]) if (body[key] !== undefined) return notSent(`it sets ${key}, which an OpenCode 2 prompt does not carry`);
-    const own = await selection(sessionID);
-    if (own === undefined) return notFound(sessionID);
-    if (typeof body.agent === "string" && (own.agent === undefined || agentKey(body.agent) !== agentKey(own.agent))) return notSent(`it asks for agent ${body.agent}, not the one the session runs`);
-    if (body.model !== undefined && (own.model === undefined || own.model.providerID !== body.model.providerID || own.model.modelID !== body.model.modelID)) return notSent(`it asks for model ${body.model.providerID}/${body.model.modelID}, not the one the session runs`);
-    if (body.variant !== undefined && body.variant !== own.variant) return notSent(`it asks for variant ${body.variant}, not the one the session runs`);
-    const text = parts.map((part) => part.text).join("\n\n");
-    const synthetic = parts.every((part) => part.synthetic === true);
-    try {
-      if (synthetic) await ctx.session.synthetic({ sessionID, text, resume: true });
-      else await ctx.session.prompt({ sessionID, text });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      log(`oh-my-openagent's promptAsync to session ${sessionID} failed: ${message}`);
-      return { data: undefined, error: { name: "UnknownError", data: { message } } };
-    }
-    noteOnce(`oh-my-openagent's promptAsync reaches OpenCode as ${synthetic ? "a synthetic message" : "a prompt"}`);
-    return { data: {} };
-  };
-
   const methods = {
     session: {
       ...(todos === undefined
@@ -238,7 +158,9 @@ export function v1Client(ctx, transcript, log, { todos } = {}) {
               return { data: await todos.get(input?.path?.id) };
             },
           }),
-      promptAsync,
+      create: sessions.create,
+      promptAsync: sessions.promptAsync,
+      abort: sessions.abort,
       list: async () => {
         const listed = /** @type {any[]} */ (dataOf(await ctx.session.list()) ?? []).map(v1Session);
         const known = transcript.sessions();
@@ -337,16 +259,17 @@ export function hostSkills(ctx) {
 /**
  * @param {{ location: { directory: string, project?: { id: string, directory: string } }, skill: { list: () => Promise<{ data: readonly SkillInfo[] }> } }} ctx
  * @param {(message: string) => void} log
- * @param {{ transcript?: import("./transcript.js").Transcript, serverUrl?: URL, todos?: import("./todos.js").TodoStore }} [options] with a
+ * @param {{ transcript?: import("./transcript.js").Transcript, serverUrl?: URL, todos?: import("./todos.js").TodoStore, sessions?: import("./subagents.js").SessionControl }} [options] with a
  *   transcript, the client serves session reads from it and agent, model and provider reads from OpenCode's domains,
- *   and with a todo store too, `session.todo` from it; `serverUrl` is where oh-my-openagent's own HTTP clients go
- *   (`startResponder`), by default `SERVER_URL`
+ *   with a todo store too, `session.todo` from it, and with a session control, the sessions oh-my-openagent creates,
+ *   prompts and stops; `serverUrl` is where oh-my-openagent's own HTTP clients go (`startResponder`), by default
+ *   `SERVER_URL`
  */
-export function v1Input(ctx, log, { transcript, serverUrl = new URL(SERVER_URL), todos } = {}) {
+export function v1Input(ctx, log, { transcript, serverUrl = new URL(SERVER_URL), todos, sessions } = {}) {
   const directory = ctx.location.directory;
   const worktree = ctx.location.project?.directory ?? directory;
   return {
-    client: transcript === undefined ? unmappedClient(log) : v1Client(ctx, transcript, log, { todos }),
+    client: transcript === undefined ? unmappedClient(log) : v1Client(ctx, transcript, log, { todos, ...(sessions === undefined ? {} : { sessions }) }),
     project: { id: ctx.location.project?.id ?? "global", worktree, time: { created: Date.now() } },
     directory,
     worktree,

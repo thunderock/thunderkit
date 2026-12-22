@@ -1,7 +1,7 @@
 // @ts-check
-// The prompts oh-my-openagent sends to sessions through its client (`promptAsync`): sent to the session when an
-// OpenCode 2 prompt can carry them, as a synthetic message when every part is synthetic; otherwise not sent, and each
-// reason is logged once.
+// The prompts oh-my-openagent sends to sessions through its client (`promptAsync`): sent to the session, as a
+// synthetic message when every part is synthetic; a prompt with parts other than text is not sent, and the reason is
+// logged once. Agent, model, variant, system prompt, tool switches and no-reply prompts: `subagents.test.mjs`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createTranscript } from "../../opencode/bridge/transcript.js";
@@ -75,29 +75,15 @@ test("agent names compare as oh-my-openagent compares them, and a session withou
   assert.deepEqual(sent.map(([, input]) => input.sessionID), ["ses_default", "ses_build", "ses_selected", "ses_build"]);
 });
 
-test("a prompt OpenCode 2 cannot carry, or for another agent, model or variant, is not sent, and each reason is logged once", async () => {
+test("a prompt with parts other than text, or none, is not sent, and the reason is logged once", async () => {
   const { client, sent, logged } = promptContext();
   const refused = [
-    continuation("ses_build", { noReply: true }),
     continuation("ses_build", { parts: [{ type: "text", text: "See the file." }, { type: "file", mime: "text/plain", url: "file:///work/a.txt" }] }),
     continuation("ses_build", { parts: [] }),
-    continuation("ses_build", { system: "Answer briefly." }),
-    continuation("ses_build", { tools: { task: false } }),
-    continuation("ses_build", { agent: "atlas" }),
-    continuation("ses_build", { model: { providerID: "other", modelID: "m2" } }),
-    continuation("ses_build", { variant: "max" }),
   ];
   for (const input of [...refused, ...refused]) assert.deepEqual(await client.session.promptAsync(input), { data: {} });
   assert.deepEqual(sent, []);
-  assert.deepEqual(logged, [
-    "oh-my-openagent's promptAsync not sent: it asks for no reply, and an OpenCode 2 prompt always starts a turn",
-    "oh-my-openagent's promptAsync not sent: it carries parts other than text",
-    "oh-my-openagent's promptAsync not sent: it sets system, which an OpenCode 2 prompt does not carry",
-    "oh-my-openagent's promptAsync not sent: it sets tools, which an OpenCode 2 prompt does not carry",
-    "oh-my-openagent's promptAsync not sent: it asks for agent atlas, not the one the session runs",
-    "oh-my-openagent's promptAsync not sent: it asks for model other/m2, not the one the session runs",
-    "oh-my-openagent's promptAsync not sent: it asks for variant max, not the one the session runs",
-  ]);
+  assert.deepEqual(logged, ["oh-my-openagent's promptAsync not sent: it carries parts other than text"]);
 });
 
 test("a prompt for a session OpenCode does not know gets NotFoundError, and a prompt OpenCode refuses comes back as an error", async () => {

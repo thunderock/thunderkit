@@ -24,8 +24,8 @@
       "config.get": "partial",
       "model.list": "bridged",
       "provider.list": "bridged",
-      "session.abort": "unmapped",
-      "session.create": "unmapped",
+      "session.abort": "bridged",
+      "session.create": "bridged",
       "session.get": "bridged",
       "session.list": "bridged",
       "session.message": "bridged",
@@ -67,5 +67,9 @@
     "edit: oldString not found": "bridged",
     "read: 1.x line layout": "unmapped",
     "webfetch: too many redirects": "bridged"
+  },
+  "tmux": {
+    "child session panes": "unavailable",
+    "interactive_bash tool": "bridged"
   }
 }
