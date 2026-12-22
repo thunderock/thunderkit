@@ -1,9 +1,53 @@
 // @ts-check
 // The OpenCode 1.x plugin input oh-my-openagent's runtime expects, built from the OpenCode 2 plugin context.
+import { createServer } from "node:http";
 
-/** OMO builds its own HTTP clients from this URL; nothing listens there, so they fail fast. */
+/** Where oh-my-openagent's own HTTP clients go when no loopback responder can listen: nothing listens there. */
 export const SERVER_URL = "http://127.0.0.1:1";
 const LISTS = new Set(["agents", "list", "messages", "skills"]);
+const NOT_FOUND = JSON.stringify({ name: "NotFoundError" });
+
+/**
+ * A loopback responder for oh-my-openagent's own HTTP clients, which it builds from `serverUrl`: every request gets 404
+ * with `{"name":"NotFoundError"}`, which oh-my-openagent reads as "nothing here" and then asks its in-process client
+ * (the bridge) instead; nothing it sends reaches OpenCode. Request bodies are left unread, each distinct method and path
+ * is logged once, and `close` stops it. When it cannot listen, the clients get `SERVER_URL`, where nothing listens.
+ * @param {(message: string) => void} log
+ * @param {{ host?: string, port?: number }} [options] where to listen (default: an ephemeral loopback port)
+ * @returns {Promise<{ url: URL, close: () => Promise<void> }>}
+ */
+export async function startResponder(log, { host = "127.0.0.1", port = 0 } = {}) {
+  /** @type {Set<string>} */
+  const seen = new Set();
+  const server = createServer((request, response) => {
+    const route = `${request.method} ${new URL(request.url ?? "/", "http://responder").pathname}`;
+    if (!seen.has(route)) {
+      seen.add(route);
+      log(`oh-my-openagent's own HTTP client called ${route}: answered 404, so it uses the bridge`);
+    }
+    response.writeHead(404, { "content-type": "application/json", "content-length": Buffer.byteLength(NOT_FOUND) });
+    response.end(NOT_FOUND);
+  });
+  try {
+    await new Promise((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(port, host, () => resolve(undefined));
+    });
+  } catch (error) {
+    log(`no loopback responder for oh-my-openagent's own HTTP clients (${error instanceof Error ? error.message : String(error)}); they get ${SERVER_URL}, where nothing listens`);
+    return { url: new URL(SERVER_URL), close: async () => {} };
+  }
+  const address = /** @type {import("node:net").AddressInfo} */ (server.address());
+  const url = new URL(`http://${host}:${address.port}`);
+  log(`oh-my-openagent's own HTTP clients get ${url.origin}, a loopback responder that answers 404 to every route`);
+  return {
+    url,
+    close: () => new Promise((resolve) => {
+      server.closeAllConnections?.();
+      server.close(() => resolve(undefined));
+    }),
+  };
+}
 
 /**
  * A 1.x SDK client stand-in for the calls the bridge does not serve: each method answers with empty data and is
@@ -210,10 +254,11 @@ export function hostSkills(ctx) {
 /**
  * @param {{ location: { directory: string, project?: { id: string, directory: string } }, skill: { list: () => Promise<{ data: readonly SkillInfo[] }> } }} ctx
  * @param {(message: string) => void} log
- * @param {{ transcript?: import("./transcript.js").Transcript }} [options] with a transcript, the client serves
- *   session reads from it and agent, model and provider reads from OpenCode's domains
+ * @param {{ transcript?: import("./transcript.js").Transcript, serverUrl?: URL }} [options] with a transcript, the client
+ *   serves session reads from it and agent, model and provider reads from OpenCode's domains; `serverUrl` is where
+ *   oh-my-openagent's own HTTP clients go (`startResponder`), by default `SERVER_URL`
  */
-export function v1Input(ctx, log, { transcript } = {}) {
+export function v1Input(ctx, log, { transcript, serverUrl = new URL(SERVER_URL) } = {}) {
   const directory = ctx.location.directory;
   const worktree = ctx.location.project?.directory ?? directory;
   return {
@@ -222,7 +267,7 @@ export function v1Input(ctx, log, { transcript } = {}) {
     directory,
     worktree,
     skills: hostSkills(ctx),
-    serverUrl: new URL(SERVER_URL),
+    serverUrl,
     // @ts-ignore OpenCode 2 runs plugins on Bun, whose shell is the 1.x `$`.
     $: globalThis.Bun?.$,
   };

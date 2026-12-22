@@ -27,7 +27,7 @@
       "session.abort": "unmapped",
       "session.create": "unmapped",
       "session.get": "bridged",
-      "session.list": "partial",
+      "session.list": "bridged",
       "session.message": "bridged",
       "session.messages": "bridged",
       "session.promptAsync": "unmapped",

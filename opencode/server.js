@@ -12,7 +12,7 @@ import { registerSessionHooks } from "./bridge/session-hooks.js";
 import { registerToolHooks } from "./bridge/tool-hooks.js";
 import { registerStatusTool, registerToolDefinitions, registerTools, skillServed } from "./bridge/tools.js";
 import { createTranscript } from "./bridge/transcript.js";
-import { v1Input } from "./bridge/v1-input.js";
+import { startResponder, v1Input } from "./bridge/v1-input.js";
 import { registerSkills } from "./skills.js";
 
 /** @param {string} message */
@@ -27,29 +27,39 @@ export default {
   async setup(ctx) {
     await registerSkills(ctx, log);
     const transcript = createTranscript();
-    const input = v1Input(ctx, log, { transcript });
-    log(`oh-my-openagent's own HTTP clients get ${input.serverUrl.origin}, where nothing listens`);
-    const omo = await loadOmo(input, log);
-    const location = { directory: ctx.location.directory, worktree: ctx.location.project?.directory ?? ctx.location.directory };
-    const stopEvents = registerEvents(ctx, omo.hooks.event, transcript, location, log);
-    // OpenCode 1.x handed each plugin's `config` hook its configuration to extend; oh-my-openagent's writes into an
-    // empty one, and the bridge carries the result over.
-    /** @type {Record<string, any>} */
-    const config = { agent: {}, command: {}, mcp: {}, provider: {} };
-    await omo.hooks.config?.(config);
-    const settings = await registerAgents(ctx, config, log);
-    await registerSessionHooks(ctx, settings, omo.hooks, log);
-    const tools = omo.hooks.tool ?? {};
-    await registerOmoSkills(ctx, config, log, tools.skill === undefined ? {} : { served: skillServed(tools.skill, location) });
-    await registerTools(ctx, tools, log);
-    await registerToolHooks(ctx, omo.hooks, log);
-    await registerStatusTool(ctx, { version: omo.version, tools: Object.keys(tools) });
-    if (omo.hooks["tool.definition"] !== undefined) await registerToolDefinitions(ctx, omo.hooks["tool.definition"], log);
-    const pending = Object.keys(config).filter((key) => !BRIDGED_CONFIG.has(key) && config[key] !== undefined && Object.keys(config[key]).length > 0);
-    if (pending.length > 0) log(`oh-my-openagent configuration not bridged: ${pending.join(", ")}`);
-    return async () => {
+    // oh-my-openagent builds HTTP clients of its own from `serverUrl`; they reach only the bridge's loopback responder,
+    // whose 404s send them back to the in-process client.
+    const responder = await startResponder(log);
+    /** @type {() => Promise<void>} */
+    let stopEvents = async () => {};
+    try {
+      const omo = await loadOmo(v1Input(ctx, log, { transcript, serverUrl: responder.url }), log);
+      const location = { directory: ctx.location.directory, worktree: ctx.location.project?.directory ?? ctx.location.directory };
+      stopEvents = registerEvents(ctx, omo.hooks.event, transcript, location, log);
+      // OpenCode 1.x handed each plugin's `config` hook its configuration to extend; oh-my-openagent's writes into an
+      // empty one, and the bridge carries the result over.
+      /** @type {Record<string, any>} */
+      const config = { agent: {}, command: {}, mcp: {}, provider: {} };
+      await omo.hooks.config?.(config);
+      const settings = await registerAgents(ctx, config, log);
+      await registerSessionHooks(ctx, settings, omo.hooks, log);
+      const tools = omo.hooks.tool ?? {};
+      await registerOmoSkills(ctx, config, log, tools.skill === undefined ? {} : { served: skillServed(tools.skill, location) });
+      await registerTools(ctx, tools, log);
+      await registerToolHooks(ctx, omo.hooks, log);
+      await registerStatusTool(ctx, { version: omo.version, tools: Object.keys(tools) });
+      if (omo.hooks["tool.definition"] !== undefined) await registerToolDefinitions(ctx, omo.hooks["tool.definition"], log);
+      const pending = Object.keys(config).filter((key) => !BRIDGED_CONFIG.has(key) && config[key] !== undefined && Object.keys(config[key]).length > 0);
+      if (pending.length > 0) log(`oh-my-openagent configuration not bridged: ${pending.join(", ")}`);
+      return async () => {
+        await stopEvents();
+        await omo.dispose();
+        await responder.close();
+      };
+    } catch (error) {
       await stopEvents();
-      await omo.dispose();
-    };
+      await responder.close();
+      throw error;
+    }
   },
 };

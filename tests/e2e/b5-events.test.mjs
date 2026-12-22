@@ -1,11 +1,11 @@
 // @ts-check
 // oh-my-openagent sees OpenCode 2's sessions through the bridge's events and client reads. With only Thunderkit
 // installed:
-// - oh-my-openagent's own HTTP clients get an unroutable `serverUrl`, and no OpenCode 1.x route reaches the scripted
-//   provider or the OpenCode 2 server;
+// - oh-my-openagent's own HTTP clients reach only the bridge's loopback responder, whose 404s send them back to the
+//   bridge, and no OpenCode 1.x route reaches the scripted provider or the OpenCode 2 server;
 // - after a scripted two-turn session, oh-my-openagent's `session_read` returns both turns, and the bridge log shows
 //   them served from the transcript built from OpenCode's events;
-// - `session_list` lists the session (OpenCode 1.x sessions left in the data directory also appear);
+// - `session_list` lists the session, and an OpenCode 1.x session left in the data directory appears beside it;
 // - oh-my-openagent's provider reads come from OpenCode's model and provider domains (its ultrawork variant override
 //   validates a variant only OpenCode's model list declares), and no `auth.json` is read.
 // `THUNDERKIT_E2E_RECORD=1` rewrites the recorded event stream the event translation unit tests replay.
@@ -142,19 +142,28 @@ const lastResult = (chat) => textOf(chat.body.messages.filter((/** @type {any} *
 /** The OpenCode 1.x routes a log line names as a request path (at the start of a value or after an address). */
 const v1Routes = (/** @type {string} */ text) => scenario.routes.filter((/** @type {string} */ route) => new RegExp(`(?:^|[\\s"'=]|:\\d+)${route.replaceAll("/", "\\/")}(?![\\w-])`).test(text));
 
-test("oh-my-openagent's own HTTP clients get an unroutable serverUrl, and no OpenCode 1.x route reaches the scripted provider or the OpenCode 2 server", (t) => {
-  assert.match(run.server.log(), /\[thunderkit\] oh-my-openagent's own HTTP clients get http:\/\/127\.0\.0\.1:1, where nothing listens/);
+/** Whether a request path is one of the OpenCode 1.x routes oh-my-openagent's own clients call. @param {string} path */
+const isV1Route = (path) => scenario.routes.some((/** @type {string} */ route) => path === route || path.startsWith(`${route}/`));
+
+test("oh-my-openagent's own HTTP clients reach only the bridge's loopback responder, and no OpenCode 1.x route reaches the scripted provider or the OpenCode 2 server", (t) => {
+  const responder = run.server.log().match(/\[thunderkit\] oh-my-openagent's own HTTP clients get (http:\/\/127\.0\.0\.1:\d+), a loopback responder that answers 404 to every route/);
+  assert.ok(responder, "the bridge starts its loopback responder");
+  assert.notEqual(responder[1], run.server.url);
+  const routes = [...run.server.log().matchAll(/\[thunderkit\] oh-my-openagent's own HTTP client called (\S+) (\S+): answered 404, so it uses the bridge/g)].map((match) => [match[1], match[2]]);
+  t.diagnostic(`routes the responder answered: ${routes.map((route) => route.join(" ")).join(", ")}`);
+  assert.ok(routes.some(([method, path]) => method === "GET" && path === "/experimental/session"), "session_list's own session client asked the responder");
+  assert.deepEqual(routes.filter(([, path]) => !isV1Route(path)), [], "the responder answered only oh-my-openagent's OpenCode 1.x routes");
   const providerPaths = [...new Set(run.provider.requests.map((/** @type {any} */ request) => request.path))];
   t.diagnostic(`scripted provider paths: ${providerPaths.join(", ")}`);
   assert.deepEqual(providerPaths, ["/v1/chat/completions"]);
   // OpenCode 2.6.6 logs bus events, not HTTP requests: no line of its log names an OpenCode 1.x route, and
-  // oh-my-openagent's own log names no address but the unroutable one.
+  // oh-my-openagent's own log names no address but the responder's and its own skill source's.
   const serverLines = run.server.log().split("\n").filter((line) => !line.startsWith("[thunderkit]") && v1Routes(line).length > 0);
   assert.deepEqual(serverLines, [], "the OpenCode 2 server log names no OpenCode 1.x route");
   const omoLog = readFileSync(join(run.sandbox.tmp, "oh-my-opencode.log"), "utf8");
   const addresses = [...new Set([...omoLog.matchAll(/https?:\/\/(?:127\.0\.0\.1|localhost):\d+/g)].map((match) => match[0]))];
-  t.diagnostic(`addresses in oh-my-openagent's log: ${addresses.join(", ")}; skill source ${run.skillSource}`);
-  assert.deepEqual(addresses.filter((address) => address !== "http://127.0.0.1:1" && address !== run.skillSource), []);
+  t.diagnostic(`addresses in oh-my-openagent's log: ${addresses.join(", ")}; responder ${responder[1]}; skill source ${run.skillSource}`);
+  assert.deepEqual(addresses.filter((address) => address !== responder[1] && address !== run.skillSource), []);
   assert.ok(!omoLog.includes(run.server.url), "oh-my-openagent never addressed the OpenCode 2 server");
 });
 
@@ -178,12 +187,14 @@ test("after a scripted two-turn session, oh-my-openagent's session_read returns 
   assert.match(ids, /assistant msg_/);
 });
 
-test("session_list lists the session, and OpenCode 1.x sessions left in the data directory also appear", { todo: "oh-my-openagent lists sessions through its own HTTP client while the bridge gives it an unroutable serverUrl; pending the owner's decision" }, (t) => {
+test("session_list lists the session, and an OpenCode 1.x session left in the data directory appears beside it", (t) => {
+  assert.equal(run.third.ended, "session.execution.succeeded");
   assert.equal(run.third.chats.length, 2);
   const result = lastResult(run.third.chats[1]);
   t.diagnostic(`session_list: ${JSON.stringify(result.slice(0, 600))}`);
-  assert.ok(result.includes(leftover.session), "the OpenCode 1.x session appears");
   assert.ok(result.includes(run.session.id), "the session appears");
+  // oh-my-openagent merges the sessions OpenCode 1.x stored as files into its list: a leftover appears too.
+  assert.ok(result.includes(leftover.session), "the OpenCode 1.x session appears");
 });
 
 test("oh-my-openagent's provider reads come from OpenCode's model and provider domains, and no auth.json is read", (t) => {
