@@ -254,10 +254,31 @@ export function createSessionControl(ctx, transcript, log) {
     prompt,
     /** The system prompt a session's last prompt asked for. @param {string} sessionID */
     system: (sessionID) => systems.get(sessionID),
+    /** Drop what the control keeps for a session (its system prompt). @param {string} sessionID */
+    forget: (sessionID) => {
+      systems.delete(sessionID);
+    },
   };
 }
 
 /** @typedef {ReturnType<typeof createSessionControl>} SessionControl */
+
+/**
+ * oh-my-openagent's event hook, after which the session control forgets a deleted session, as OpenCode 1.x dropped a
+ * deleted session's messages.
+ * @param {((input: { event: { type: string, properties: Record<string, any> } }) => unknown) | undefined} hook
+ * @param {SessionControl} control
+ */
+export function forgetDeletedSessions(hook, control) {
+  return async (/** @type {{ event: { type: string, properties: Record<string, any> } }} */ input) => {
+    try {
+      await hook?.(input);
+    } finally {
+      const id = input.event.type === "session.deleted" ? input.event.properties?.info?.id : undefined;
+      if (typeof id === "string") control.forget(id);
+    }
+  };
+}
 
 /**
  * Add the system prompt each session's last prompt asked for to that session's requests, after OpenCode's own system

@@ -14,7 +14,7 @@ import { loadOmo } from "./bridge/load-omo.js";
 import { registerMcpServers } from "./bridge/mcp.js";
 import { registerOmoSkills } from "./bridge/omo-skills.js";
 import { registerSessionHooks } from "./bridge/session-hooks.js";
-import { createSessionControl, registerPromptSystems, withoutTmuxPane } from "./bridge/subagents.js";
+import { createSessionControl, forgetDeletedSessions, registerPromptSystems, withoutTmuxPane } from "./bridge/subagents.js";
 import { createTodoStore, eventPublisher, forgetDeletedTodos, registerTodoTools } from "./bridge/todos.js";
 import { registerToolHooks } from "./bridge/tool-hooks.js";
 import { registerStatusTool, registerToolDefinitions, registerTools, skillServed } from "./bridge/tools.js";
@@ -46,7 +46,7 @@ export default {
       // 2 lacks: it loads without the pane it would split, so it opens none.
       const omo = await withoutTmuxPane(() => loadOmo(v1Input(ctx, log, { transcript, serverUrl: responder.url, todos, sessions }), log), log);
       const location = { directory: ctx.location.directory, worktree: ctx.location.project?.directory ?? ctx.location.directory };
-      stopEvents = registerEvents(ctx, forgetDeletedTodos(omo.hooks.event, todos, log), transcript, location, log);
+      stopEvents = registerEvents(ctx, forgetDeletedSessions(forgetDeletedTodos(omo.hooks.event, todos, log), sessions), transcript, location, log);
       // OpenCode 1.x handed each plugin's `config` hook its configuration to extend; oh-my-openagent's writes into an
       // empty one, and the bridge carries the result over.
       /** @type {Record<string, any>} */

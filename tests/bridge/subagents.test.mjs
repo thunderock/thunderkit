@@ -3,10 +3,11 @@
 // model and permission rules given; `promptAsync` turns tool switches into the session's permission rules, selects the
 // agent and model asked for, keeps the system prompt for the session's requests, sends file parts as attachments and
 // admits a no-reply prompt without a turn; `prompt` answers once the session's run ended, with its reply;
-// `session.abort` stops the session's work. Also: oh-my-openagent starts without the tmux pane it would split.
+// `session.abort` stops the session's work; a deleted session's kept system prompt goes. Also: oh-my-openagent starts
+// without the tmux pane it would split.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createSessionControl, registerPromptSystems, sessionRules, toolRules, v2Prompt, withoutTmuxPane } from "../../opencode/bridge/subagents.js";
+import { createSessionControl, forgetDeletedSessions, registerPromptSystems, sessionRules, toolRules, v2Prompt, withoutTmuxPane } from "../../opencode/bridge/subagents.js";
 import { createTranscript } from "../../opencode/bridge/transcript.js";
 
 /**
@@ -176,6 +177,25 @@ test("a synchronous prompt is sent as promptAsync sends it, waits for the sessio
   assert.deepEqual(calls, [["prompt", { sessionID: "ses_parent", text: "Noted.", resume: false }]], "a no-reply prompt starts no run to wait for");
   const failing = sessionContext({ fail: "wait" });
   assert.deepEqual(await failing.control.prompt({ path: { id: "ses_parent" }, body: { parts: [{ type: "text", text: "Go on." }] } }), { data: undefined, error: { name: "UnknownError", data: { message: "wait refused" } } });
+});
+
+test("a deleted session's kept system prompt goes once oh-my-openagent's hook has seen the deletion", async () => {
+  const { control } = sessionContext();
+  await control.create({ body: { parentID: "ses_parent" } });
+  await control.promptAsync(launch);
+  /** @type {any[]} */
+  const seen = [];
+  const hook = forgetDeletedSessions(async ({ event }) => { seen.push([event.type, control.system("ses_child")]); }, control);
+  await hook({ event: { type: "session.idle", properties: { sessionID: "ses_child" } } });
+  await hook({ event: { type: "session.deleted", properties: { info: { id: "ses_parent" } } } });
+  assert.equal(control.system("ses_child"), "Skill: git", "another session's deletion leaves it");
+  await hook({ event: { type: "session.deleted", properties: { info: { id: "ses_child" } } } });
+  assert.equal(control.system("ses_child"), undefined);
+  assert.deepEqual(seen, [["session.idle", "Skill: git"], ["session.deleted", "Skill: git"], ["session.deleted", "Skill: git"]], "the hook sees the deletion first");
+  await control.promptAsync(launch);
+  const failing = forgetDeletedSessions(async () => { throw new Error("hook failed"); }, control);
+  await assert.rejects(failing({ event: { type: "session.deleted", properties: { info: { id: "ses_child" } } } }), /hook failed/);
+  assert.equal(control.system("ses_child"), undefined, "also when the hook fails");
 });
 
 test("oh-my-openagent starts without the tmux pane OpenCode runs in, which is restored afterwards", async () => {
