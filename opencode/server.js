@@ -13,7 +13,7 @@ import { loadOmo } from "./bridge/load-omo.js";
 import { registerMcpServers } from "./bridge/mcp.js";
 import { registerOmoSkills } from "./bridge/omo-skills.js";
 import { registerSessionHooks } from "./bridge/session-hooks.js";
-import { createSessionControl, jsonMetadata, registerPromptSystems, withoutTmuxPane } from "./bridge/subagents.js";
+import { createSessionControl, registerPromptSystems, withoutTmuxPane } from "./bridge/subagents.js";
 import { createTodoStore, eventPublisher, forgetDeletedTodos, registerTodoTools } from "./bridge/todos.js";
 import { registerToolHooks } from "./bridge/tool-hooks.js";
 import { registerStatusTool, registerToolDefinitions, registerTools, skillServed } from "./bridge/tools.js";
@@ -57,15 +57,13 @@ export default {
       await registerSessionHooks(ctx, settings, omo.hooks, log);
       await registerCommands(ctx, config.command, omo.hooks["command.execute.before"], log);
       await registerMcpServers(ctx, config.mcp, log);
-      // The tool metadata oh-my-openagent hands OpenCode goes as JSON, which OpenCode 2's events carry.
-      const hooks = jsonMetadata(omo.hooks);
-      const tools = hooks.tool ?? {};
+      const tools = omo.hooks.tool ?? {};
       await registerOmoSkills(ctx, config, log, tools.skill === undefined ? {} : { served: skillServed(tools.skill, location) });
       // OpenCode 2 has no todo list; the bridge's todo tools come first, so a tool of oh-my-openagent's with the same
       // name would replace them, and before `tool.definition`, whose rewrites they take.
       await registerTodoTools(ctx, todos, eventPublisher(omo.hooks.event, log), log);
       await registerTools(ctx, tools, log);
-      await registerToolHooks(ctx, hooks, log);
+      await registerToolHooks(ctx, omo.hooks, log);
       await registerStatusTool(ctx, { version: omo.version, tools: Object.keys(tools) });
       if (omo.hooks["tool.definition"] !== undefined) await registerToolDefinitions(ctx, omo.hooks["tool.definition"], log);
       const pending = Object.keys(config).filter((key) => !BRIDGED_CONFIG.has(key) && config[key] !== undefined && Object.keys(config[key]).length > 0);

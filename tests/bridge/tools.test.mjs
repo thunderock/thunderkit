@@ -130,6 +130,28 @@ test("a progress update OpenCode refuses is reported", async () => {
   assert.deepEqual(logged, ["oh-my-openagent tool progress not shown: session ended"]);
 });
 
+test("a call's progress, permission requests and result reach OpenCode as JSON, without the fields left undefined", async () => {
+  const { ctx, tools, asserted } = fakeTools([]);
+  const omo = {
+    task: {
+      description: "Delegate",
+      args: {},
+      execute: async (/** @type {any} */ _args, /** @type {any} */ context) => {
+        context.metadata({ title: "Find notes", metadata: { category: undefined, agent: "explore" } });
+        await context.ask({ permission: "skill", patterns: ["git"], metadata: { scope: undefined } });
+        return { title: "Find notes", output: "done", metadata: { sessionId: "ses_child", category: undefined } };
+      },
+    },
+  };
+  await registerTools(/** @type {any} */ (ctx), /** @type {any} */ (omo), () => {});
+  const { context, state } = callContext();
+  const result = await tools.get("task").execute({}, context);
+  assert.deepEqual(state.progress, [{ agent: "explore", title: "Find notes" }]);
+  assert.deepEqual(asserted.map((input) => input.metadata), [{}]);
+  assert.deepEqual(result, { content: "done", metadata: { sessionId: "ses_child", title: "Find notes" } });
+  assert.deepEqual(v2Result({ output: "x", metadata: { category: undefined } }), { content: "x" }, "metadata that holds nothing JSON keeps is left out");
+});
+
 test("an OpenCode 1.x result takes OpenCode 2's shape", () => {
   assert.deepEqual(v2Result("Found 2 file(s)"), { content: "Found 2 file(s)" });
   assert.deepEqual(v2Result(undefined), { content: "" });

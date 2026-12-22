@@ -5,8 +5,10 @@
 // both hooks each call under the tool's 1.x name and field names (`names.js`) and carries their changes back. A call
 // that fails, a stopped one included, reaches the after-hooks the way oh-my-openagent's 1.x tools reported failure,
 // as the output `Error: <message>`, in OpenCode 1.x's wording where the hooks look for it; a change the hooks make to
-// that text becomes the error's message, which keeps OpenCode 2's own wording.
+// that text becomes the error's message, which keeps OpenCode 2's own wording. Metadata the hooks leave goes to
+// OpenCode as JSON.
 import { v1Args, v1Tool, v2Input } from "./names.js";
+import { asJson } from "./tools.js";
 
 /** @typedef {{ type: "text", text: string } | { type: "file", uri: string, mime: string, name?: string }} Content */
 /** @typedef {{ output?: unknown, content?: string | readonly Content[], metadata?: Record<string, unknown> }} Result */
@@ -88,8 +90,9 @@ export async function beforeCall(hook, call) {
 
 /**
  * Run oh-my-openagent's `tool.execute.after` on a call that ended and carry the hooks' changes back: to the result's
- * text, title and metadata, or to the error's message. The call never fails here: a hook that throws, or leaves
- * something other than text, is reported and the call stays as it ended.
+ * text, title and metadata (as JSON: its hook copies a call's stored metadata, `undefined` fields included, into the
+ * result), or to the error's message. The call never fails here: a hook that throws, or leaves something other than
+ * text, is reported and the call stays as it ended.
  * @param {V1After} hook @param {Ended} call @param {(message: string) => void} log
  */
 export async function afterCall(hook, call, log) {
@@ -124,7 +127,7 @@ export async function afterCall(hook, call, log) {
     call.result = {
       ...call.result,
       ...(textChanged ? { content: withText(call.result.content, output.output) } : {}),
-      ...(metadataChanged ? { metadata: { ...output.metadata, ...(output.title === "" ? {} : { title: output.title }) } } : {}),
+      ...(metadataChanged ? { metadata: asJson({ ...output.metadata, ...(output.title === "" ? {} : { title: output.title }) }) } : {}),
     };
   } catch (error) {
     log(`oh-my-openagent's after-hooks failed on ${call.tool} call ${call.id}, which stays as it ended: ${reason(error)}`);

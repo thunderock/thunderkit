@@ -2,11 +2,10 @@
 // Child sessions and prompts for oh-my-openagent's delegation: `session.create` makes a child session with the title,
 // model and permission rules given; `promptAsync` turns tool switches into the session's permission rules, selects the
 // agent and model asked for, keeps the system prompt for the session's requests and admits a no-reply prompt without a
-// turn; `session.abort` stops the session's work. Also: tool metadata goes to OpenCode as JSON, and oh-my-openagent
-// starts without the tmux pane it would split.
+// turn; `session.abort` stops the session's work. Also: oh-my-openagent starts without the tmux pane it would split.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createSessionControl, jsonMetadata, registerPromptSystems, sessionRules, toolRules, withoutTmuxPane } from "../../opencode/bridge/subagents.js";
+import { createSessionControl, registerPromptSystems, sessionRules, toolRules, withoutTmuxPane } from "../../opencode/bridge/subagents.js";
 import { createTranscript } from "../../opencode/bridge/transcript.js";
 
 /**
@@ -134,29 +133,6 @@ test("session.abort stops the session's work, and a refused stop comes back as a
   assert.deepEqual(logged, ["oh-my-openagent stopped session ses_parent"]);
   const failing = sessionContext({ fail: "interrupt" });
   assert.deepEqual(await failing.control.abort({ path: { id: "ses_parent" } }), { data: undefined, error: { name: "UnknownError", data: { message: "interrupt refused" } } });
-});
-
-test("tool metadata, permission requests and results reach OpenCode as JSON, and the after-hooks' metadata too", async () => {
-  /** @type {any[]} */
-  const seen = [];
-  const tool = {
-    get description() { return "built when read"; },
-    args: {},
-    execute: async (/** @type {any} */ _args, /** @type {any} */ context) => {
-      context.metadata({ title: "Find notes", metadata: { category: undefined, agent: "explore" } });
-      await context.ask({ permission: "skill", patterns: ["git"], metadata: { scope: undefined } });
-      return { output: "done", metadata: { sessionId: "ses_child", category: undefined }, sessionID: context.sessionID };
-    },
-  };
-  const hooks = jsonMetadata({ tool: { task: tool }, "tool.execute.after": async (/** @type {any} */ _input, /** @type {any} */ output) => { output.metadata = { ...output.metadata, category: undefined, stored: true }; } });
-  const context = { sessionID: "ses_parent", metadata: (/** @type {any} */ update) => seen.push(["metadata", update]), ask: async (/** @type {any} */ request) => { seen.push(["ask", request]); } };
-  const result = await hooks.tool.task.execute({}, context);
-  assert.equal(hooks.tool.task.description, "built when read");
-  assert.deepEqual(seen, [["metadata", { title: "Find notes", metadata: { agent: "explore" } }], ["ask", { permission: "skill", patterns: ["git"], metadata: {} }]]);
-  assert.deepEqual(result, { output: "done", metadata: { sessionId: "ses_child" }, sessionID: "ses_parent" });
-  const output = { title: "", output: "done", metadata: {} };
-  await hooks["tool.execute.after"]({ tool: "task" }, output);
-  assert.deepEqual(output.metadata, { stored: true });
 });
 
 test("oh-my-openagent starts without the tmux pane OpenCode runs in, which is restored afterwards", async () => {

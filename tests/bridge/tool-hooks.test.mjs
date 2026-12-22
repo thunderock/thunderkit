@@ -65,6 +65,13 @@ test("the after-hooks see a completed call as a 1.x result, and their changes re
   assert.equal(resultText({ output: { exitCode: 0 } }), "{\"exitCode\":0}");
 });
 
+test("metadata the after-hooks leave reaches the result as JSON, without the fields left undefined", async () => {
+  const delegated = { ...call("task", { subagent_type: "explore", prompt: "Find" }), status: /** @type {const} */ ("completed"), result: { content: "Task completed.", metadata: { sessionId: "ses_child" } } };
+  // oh-my-openagent's after-hook copies the metadata it stored for the call, absent fields included.
+  await afterCall(async (_input, output) => { output.metadata = { ...output.metadata, category: undefined, agent: "explore" }; }, delegated, () => {});
+  assert.deepEqual(delegated.result.metadata, { sessionId: "ses_child", agent: "explore" });
+});
+
 test("a failed call, a stopped one included, reaches the after-hooks as a 1.x error and their text becomes the error's message", async () => {
   /** @type {any[]} */
   const seen = [];

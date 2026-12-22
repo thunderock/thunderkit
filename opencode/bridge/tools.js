@@ -5,7 +5,7 @@
 // arguments become a JSON Schema input and each call is checked by them first, the tool stays out of Code Mode
 // (OpenCode 2 keeps plugin tools from the model behind it otherwise), the call gets an OpenCode 1.x tool context,
 // and the result takes OpenCode 2's shape. A call the user stops ends as an error at once, as OpenCode 1.x reported a
-// stopped call, so the after-hooks see it.
+// stopped call, so the after-hooks see it. The metadata a call hands OpenCode goes as JSON (`asJson`).
 import { createHash } from "node:crypto";
 import { v2Action } from "./names.js";
 
@@ -28,6 +28,15 @@ export const INTERRUPTED = "Tool execution interrupted";
 
 /** @param {unknown} error */
 const reason = (error) => (error instanceof Error ? error.message : String(error));
+
+/**
+ * A value as JSON carries it, as OpenCode 1.x stored a tool's metadata: fields left `undefined` are dropped.
+ * oh-my-openagent's delegation tools leave absent fields so (a `task` for a `subagent_type` has no `category`), while
+ * OpenCode 2 publishes a call's progress, permission requests and result as events, whose data must be JSON: one
+ * `undefined` ends the plugin's event subscription, which feeds oh-my-openagent, or drops the call's result.
+ * @param {unknown} value @returns {any}
+ */
+export const asJson = (value) => (value === undefined ? undefined : JSON.parse(JSON.stringify(value)));
 
 /** @param {Field} field @param {unknown} value */
 const validate = async (field, value) => field["~standard"].validate(value);
@@ -89,7 +98,8 @@ export async function checkArgs(name, args, input) {
 
 /**
  * The OpenCode 1.x tool context for one call: session, message, agent and call ids, the plugin's directories, the
- * call's abort signal, `metadata` as progress updates and `ask` as a check of the session's permission rules.
+ * call's abort signal, `metadata` as progress updates and `ask` as a check of the session's permission rules, each
+ * with JSON metadata.
  * @param {CallContext} context @param {Location} location @param {Assert} assert @param {(message: string) => void} log
  */
 export function v1Context(context, location, assert, log) {
@@ -105,7 +115,7 @@ export function v1Context(context, location, assert, log) {
     },
     /** @param {{ title?: string, metadata?: Record<string, unknown> }} [update] */
     metadata(update) {
-      const progress = { ...update?.metadata, ...(update?.title === undefined ? {} : { title: update.title }) };
+      const progress = asJson({ ...update?.metadata, ...(update?.title === undefined ? {} : { title: update.title }) });
       context.progress(progress).catch((error) => log(`oh-my-openagent tool progress not shown: ${reason(error)}`));
     },
     /** @param {{ permission: string, patterns: string[], always?: string[], metadata?: Record<string, unknown> }} request */
@@ -116,7 +126,7 @@ export function v1Context(context, location, assert, log) {
         action: v2Action(request.permission),
         resources: request.patterns,
         ...(request.always === undefined ? {} : { save: request.always }),
-        ...(request.metadata === undefined ? {} : { metadata: request.metadata }),
+        ...(request.metadata === undefined ? {} : { metadata: asJson(request.metadata) }),
         source: { type: "tool", messageID: context.messageID, id: context.id },
       });
     },
@@ -125,7 +135,7 @@ export function v1Context(context, location, assert, log) {
 
 /**
  * An OpenCode 1.x tool result in OpenCode 2's shape: the text the model reads, attachments as file content, and the
- * title among the metadata.
+ * title among the metadata, as JSON.
  * @param {unknown} result
  * @returns {Result}
  */
@@ -133,7 +143,7 @@ export function v2Result(result) {
   if (result === null || typeof result !== "object") return { content: String(result ?? "") };
   const { title, output, metadata, attachments = [] } = /** @type {{ title?: string, output: string, metadata?: Record<string, unknown>, attachments?: { url: string, mime: string, filename?: string }[] }} */ (result);
   const files = attachments.map((file) => ({ type: /** @type {const} */ ("file"), uri: file.url, mime: file.mime, ...(file.filename === undefined ? {} : { name: file.filename }) }));
-  const meta = { ...metadata, ...(title === undefined ? {} : { title }) };
+  const meta = asJson({ ...metadata, ...(title === undefined ? {} : { title }) });
   return { content: files.length > 0 ? [{ type: "text", text: output }, ...files] : output, ...(Object.keys(meta).length > 0 ? { metadata: meta } : {}) };
 }
 
