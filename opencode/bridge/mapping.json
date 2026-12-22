@@ -60,5 +60,12 @@
       "tool.execute.after": "unmapped",
       "tool.execute.before": "unmapped"
     }
+  },
+  "toolOutput": {
+    "edit: oldString and newString must be different": "bridged",
+    "edit: oldString found multiple times": "bridged",
+    "edit: oldString not found": "bridged",
+    "read: 1.x line layout": "unmapped",
+    "webfetch: too many redirects": "bridged"
   }
 }

@@ -4,7 +4,8 @@
 // and `tool.execute.after` with the result as `{ title, output, metadata }`, which a hook may change. The bridge hands
 // both hooks each call under the tool's 1.x name and field names (`names.js`) and carries their changes back. A call
 // that fails, a stopped one included, reaches the after-hooks the way oh-my-openagent's 1.x tools reported failure,
-// as the output `Error: <message>`; a change the hooks make to that text becomes the error's message.
+// as the output `Error: <message>`, in OpenCode 1.x's wording where the hooks look for it; a change the hooks make to
+// that text becomes the error's message, which keeps OpenCode 2's own wording.
 import { v1Args, v1Tool, v2Input } from "./names.js";
 
 /** @typedef {{ type: "text", text: string } | { type: "file", uri: string, mime: string, name?: string }} Content */
@@ -22,6 +23,25 @@ const FAILED = "Error: ";
 
 /** @param {unknown} error */
 const reason = (error) => (error instanceof Error ? error.message : String(error));
+
+/**
+ * OpenCode 2's native tool errors that oh-my-openagent's after-hooks recognise only in OpenCode 1.x's wording
+ * (edit-error-recovery), with that wording.
+ */
+const V1_ERRORS = [
+  { tool: "edit", wording: /^No changes to apply: oldString and newString are identical\./, v1: "oldString and newString must be different" },
+  { tool: "edit", wording: /^Could not find oldString in [\s\S]*?\. It must match exactly, including whitespace and indentation\./, v1: "oldString not found in content" },
+  { tool: "edit", wording: /^Found \d+ matches for oldString, but expected exactly one\./, v1: "oldString found multiple times and requires more code context to uniquely identify the intended match" },
+];
+
+/**
+ * A native tool's error message in the OpenCode 1.x wording oh-my-openagent's after-hooks look for; other messages
+ * stay as they are.
+ * @param {string} tool the OpenCode 2 tool id @param {string} message
+ */
+export function v1ErrorMessage(tool, message) {
+  return V1_ERRORS.find((error) => error.tool === tool && error.wording.test(message))?.v1 ?? message;
+}
 
 /**
  * The text a result gives the model: its text content, else its output as JSON.
@@ -78,12 +98,17 @@ export async function afterCall(hook, call, log) {
     /** @type {V1AfterInput} */
     const input = { tool: v1Tool(call.tool), sessionID: call.sessionID, callID: call.id, args };
     if (call.status === "error") {
-      const text = `${FAILED}${call.error.message}`;
+      const own = call.error.message;
+      const message = v1ErrorMessage(call.tool, own);
+      const text = `${FAILED}${message}`;
       /** @type {V1Output} */
       const output = { title: "", output: text, metadata: { ...call.error.metadata } };
       await hook(input, output);
       if (typeof output.output !== "string") throw new Error("the output is no longer text");
-      if (output.output !== text) call.error.message = output.output.startsWith(FAILED) ? output.output.slice(FAILED.length) : output.output;
+      if (output.output === text) return;
+      const changed = output.output.startsWith(FAILED) ? output.output.slice(FAILED.length) : output.output;
+      // What the hooks kept of the 1.x wording goes back to OpenCode's own.
+      call.error.message = message === own ? changed : changed.replace(message, () => own);
       return;
     }
     const text = resultText(call.result);

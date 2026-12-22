@@ -4,7 +4,7 @@
 // tools reported failure.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { afterCall, beforeCall, registerToolHooks, resultText } from "../../opencode/bridge/tool-hooks.js";
+import { afterCall, beforeCall, registerToolHooks, resultText, v1ErrorMessage } from "../../opencode/bridge/tool-hooks.js";
 
 /** A call as OpenCode 2's tool hooks pass it. @param {string} tool @param {unknown} input */
 const call = (tool, input) => ({ tool, sessionID: "ses_1", agent: "build", messageID: "msg_1", id: "call_1", codemode: false, input });
@@ -117,4 +117,28 @@ test("the hooks are registered with OpenCode's tool domain, which runs them on e
   await registered.get("execute.after")?.({ ...call("patch", {}), status: "completed", result: { content: "Success" } });
   assert.deepEqual(ran, ["before apply_patch", "after apply_patch"]);
   assert.deepEqual(logged, ["oh-my-openagent tool hooks run on every OpenCode tool call: tool.execute.before, tool.execute.after"]);
+});
+
+test("a failed edit reaches the after-hooks in OpenCode 1.x's wording, and the model keeps OpenCode 2's", async () => {
+  const notFound = "Could not find oldString in src/a.ts. It must match exactly, including whitespace and indentation.";
+  const cases = [
+    [notFound, "oldString not found in content"],
+    [`${notFound}\n\nDid you mean line 3?`, "oldString not found in content"],
+    ["Found 2 matches for oldString, but expected exactly one. Add more surrounding context to make oldString unique, or set replaceAll to true to replace every occurrence.", "oldString found multiple times and requires more code context to uniquely identify the intended match"],
+    ["No changes to apply: oldString and newString are identical.", "oldString and newString must be different"],
+  ];
+  for (const [own, v1] of cases) {
+    assert.equal(v1ErrorMessage("edit", own), v1);
+    /** @type {string[]} */
+    const seen = [];
+    const edit = { ...call("edit", { path: "src/a.ts", oldString: "x", newString: "y" }), status: /** @type {const} */ ("error"), error: new ToolError({ message: own }) };
+    await afterCall(async (_input, output) => {
+      seen.push(output.output);
+      if (output.output.includes(v1)) output.output += "\n[EDIT ERROR]";
+    }, edit, () => {});
+    assert.deepEqual(seen, [`Error: ${v1}`]);
+    assert.equal(edit.error.message, `${own}\n[EDIT ERROR]`, "the model reads OpenCode's own wording and what the hooks added");
+  }
+  assert.equal(v1ErrorMessage("shell", notFound), notFound, "only the tool that says it");
+  assert.equal(v1ErrorMessage("edit", "File not found: a.ts"), "File not found: a.ts");
 });
