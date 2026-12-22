@@ -1,23 +1,25 @@
 // @ts-check
 // Child sessions and prompts for oh-my-openagent's delegation: `session.create` makes a child session with the title,
 // model and permission rules given; `promptAsync` turns tool switches into the session's permission rules, selects the
-// agent and model asked for, keeps the system prompt for the session's requests and admits a no-reply prompt without a
-// turn; `session.abort` stops the session's work. Also: oh-my-openagent starts without the tmux pane it would split.
+// agent and model asked for, keeps the system prompt for the session's requests, sends file parts as attachments and
+// admits a no-reply prompt without a turn; `prompt` answers once the session's run ended, with its reply;
+// `session.abort` stops the session's work. Also: oh-my-openagent starts without the tmux pane it would split.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createSessionControl, registerPromptSystems, sessionRules, toolRules, withoutTmuxPane } from "../../opencode/bridge/subagents.js";
+import { createSessionControl, registerPromptSystems, sessionRules, toolRules, v2Prompt, withoutTmuxPane } from "../../opencode/bridge/subagents.js";
 import { createTranscript } from "../../opencode/bridge/transcript.js";
 
 /**
  * A plugin context recording every session call in order; sessions OpenCode knows carry the agent and model they were
- * created or selected with.
- * @param {{ fail?: string }} [options] a session call that throws
+ * created or selected with. `run` plays a session's run when the bridge waits for it, recording its 1.x events.
+ * @param {{ fail?: string, run?: (sessionID: string, transcript: ReturnType<typeof createTranscript>) => void }} [options] a session call that throws
  */
-function sessionContext({ fail } = {}) {
+function sessionContext({ fail, run } = {}) {
   /** @type {any[]} */
   const calls = [];
   /** @type {Record<string, any>} */
   const sessions = { ses_parent: { id: "ses_parent", agent: "Sisyphus - ultraworker", model: { providerID: "scripted", id: "m1" } } };
+  const transcript = createTranscript();
   /** @param {string} name @param {(input: any) => any} [answer] */
   const call = (name, answer = () => undefined) => async (/** @type {any} */ input) => {
     calls.push([name, input]);
@@ -26,7 +28,7 @@ function sessionContext({ fail } = {}) {
   };
   const ctx = {
     location: { directory: "/work" },
-    agent: { list: async () => [{ id: "Sisyphus - ultraworker" }, { id: "explore" }] },
+    agent: { list: async () => [{ id: "Sisyphus - ultraworker" }, { id: "explore" }, { id: "multimodal-looker" }] },
     session: {
       get: async (/** @type {any} */ input) => {
         if (sessions[input.sessionID] === undefined) throw new Error(`Session not found: ${input.sessionID}`);
@@ -39,11 +41,12 @@ function sessionContext({ fail } = {}) {
       prompt: call("prompt", () => ({ id: "msg_1" })),
       synthetic: call("synthetic", () => ({ id: "msg_2" })),
       interrupt: call("interrupt"),
+      wait: call("wait", (input) => run?.(input.sessionID, transcript)),
     },
   };
   /** @type {string[]} */
   const logged = [];
-  return { ctx, calls, logged, control: createSessionControl(ctx, createTranscript(), (message) => logged.push(message)) };
+  return { ctx, calls, logged, transcript, control: createSessionControl(ctx, transcript, (message) => logged.push(message)) };
 }
 
 /** A background launch as oh-my-openagent sends it to a new child session. */
@@ -133,6 +136,46 @@ test("session.abort stops the session's work, and a refused stop comes back as a
   assert.deepEqual(logged, ["oh-my-openagent stopped session ses_parent"]);
   const failing = sessionContext({ fail: "interrupt" });
   assert.deepEqual(await failing.control.abort({ path: { id: "ses_parent" } }), { data: undefined, error: { name: "UnknownError", data: { message: "interrupt refused" } } });
+});
+
+test("a prompt's file parts go to OpenCode as attachments under their names, file and data URLs alike", async () => {
+  const { control, calls, logged } = sessionContext();
+  const pasted = "data:image/png;base64,iVBORw0KGgo=";
+  const parts = [
+    { type: "text", text: "Analyze these files/images." },
+    { type: "file", mime: "image/png", url: "file:///work/pixel.png", filename: "pixel.png" },
+    { type: "file", mime: "image/png", url: pasted, filename: "clipboard-image.png" },
+  ];
+  assert.deepEqual(await control.promptAsync({ path: { id: "ses_parent" }, body: { parts } }), { data: {} });
+  assert.deepEqual(calls, [["prompt", { sessionID: "ses_parent", text: "Analyze these files/images.", files: [{ uri: "file:///work/pixel.png", name: "pixel.png" }, { uri: pasted, name: "clipboard-image.png" }] }]]);
+  assert.deepEqual(logged, ["oh-my-openagent's promptAsync reaches OpenCode as a prompt with attachments"]);
+  assert.deepEqual(v2Prompt([{ type: "text", text: "x", synthetic: true }, { type: "file", url: pasted }]), { text: "x", files: [{ uri: pasted }], synthetic: false }, "a prompt with files never goes as a synthetic message, which takes none");
+  assert.equal(v2Prompt([{ type: "file", url: pasted }, { type: "subtask", agent: "explore" }]), undefined);
+});
+
+test("a synchronous prompt is sent as promptAsync sends it, waits for the session's run and answers with the reply to it", async () => {
+  // The child's run as the bridge's events record it: the prompt, then the reply to it.
+  const run = (/** @type {string} */ sessionID, /** @type {any} */ transcript) => {
+    transcript.record({ type: "message.updated", properties: { info: { id: "msg_1", sessionID, role: "user" } } });
+    transcript.record({ type: "message.updated", properties: { info: { id: "msg_9", sessionID, role: "assistant", parentID: "msg_1", providerID: "scripted", modelID: "m1" } } });
+    transcript.record({ type: "message.part.updated", properties: { part: { id: "prt_9", sessionID, messageID: "msg_9", type: "text", text: "LOOKED: one red pixel." } } });
+  };
+  const { control, calls, logged } = sessionContext({ run });
+  await control.create({ body: { parentID: "ses_parent", title: "look_at: colour" } });
+  calls.length = 0;
+  // look_at's prompt to the child session it created.
+  const look = { path: { id: "ses_child" }, body: { agent: "multimodal-looker", tools: { task: false, call_omo_agent: false, look_at: false, read: false }, parts: [{ type: "text", text: "Analyze this file/image." }, { type: "file", mime: "image/png", url: "file:///work/pixel.png", filename: "pixel.png" }] } };
+  const answer = await control.prompt(look);
+  assert.deepEqual(calls.map(([name]) => name), ["update", "switchAgent", "prompt", "wait"]);
+  assert.deepEqual(calls[2][1], { sessionID: "ses_child", text: "Analyze this file/image.", files: [{ uri: "file:///work/pixel.png", name: "pixel.png" }] });
+  assert.deepEqual(calls[3][1], { sessionID: "ses_child" });
+  assert.deepEqual(answer, { data: { info: { id: "msg_9", sessionID: "ses_child", role: "assistant", parentID: "msg_1", providerID: "scripted", modelID: "m1" }, parts: [{ id: "prt_9", sessionID: "ses_child", messageID: "msg_9", type: "text", text: "LOOKED: one red pixel." }] } });
+  assert.equal(logged.at(-1), "oh-my-openagent's prompt to session ses_child answered after its run, with reply msg_9");
+  calls.length = 0;
+  assert.deepEqual(await control.prompt({ path: { id: "ses_parent" }, body: { noReply: true, parts: [{ type: "text", text: "Noted." }] } }), { data: {} });
+  assert.deepEqual(calls, [["prompt", { sessionID: "ses_parent", text: "Noted.", resume: false }]], "a no-reply prompt starts no run to wait for");
+  const failing = sessionContext({ fail: "wait" });
+  assert.deepEqual(await failing.control.prompt({ path: { id: "ses_parent" }, body: { parts: [{ type: "text", text: "Go on." }] } }), { data: undefined, error: { name: "UnknownError", data: { message: "wait refused" } } });
 });
 
 test("oh-my-openagent starts without the tmux pane OpenCode runs in, which is restored afterwards", async () => {

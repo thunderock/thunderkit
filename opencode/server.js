@@ -1,11 +1,12 @@
 // @ts-check
 // Thunderkit's OpenCode 2 server plugin: registers Thunderkit's skills and runs oh-my-openagent's OpenCode 1.x
 // runtime behind a bridge, which gives it OpenCode's events as OpenCode 1.x events and answers its session reads from
-// a transcript built from them, keeps each session's todo list (with OpenCode 1.x's todo tools), creates, prompts and
-// stops sessions for it (its subagents and background tasks among them; its tmux panes stay off), registers its
-// agents with their settings and permissions, its prompt and request hooks (on every session, OpenCode's own agents
-// included), its commands (each running its `command.execute.before` hooks), its MCP servers, its skills, its tools
-// and its tool hooks (on every tool call, OpenCode's own included), and Thunderkit's status tool.
+// a transcript built from them, keeps each session's todo list (with OpenCode 1.x's todo tools), creates, prompts
+// (with files, and waiting for the run where it asks) and stops sessions for it (its subagents and background tasks
+// among them; its tmux panes stay off), registers its agents with their settings and permissions, its prompt and
+// request hooks (on every session, OpenCode's own agents included), its commands (each running its
+// `command.execute.before` hooks), its MCP servers, its skills, its tools (its `task` in place of OpenCode's
+// `subagent`) and its tool hooks (on every tool call, OpenCode's own included), and Thunderkit's status tool.
 import { registerAgents } from "./bridge/agents.js";
 import { registerCommands } from "./bridge/commands.js";
 import { registerEvents } from "./bridge/events.js";

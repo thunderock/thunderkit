@@ -1,7 +1,8 @@
 // @ts-check
 // The prompts oh-my-openagent sends to sessions through its client (`promptAsync`): sent to the session, as a
-// synthetic message when every part is synthetic; a prompt with parts other than text is not sent, and the reason is
-// logged once. Agent, model, variant, system prompt, tool switches and no-reply prompts: `subagents.test.mjs`.
+// synthetic message when every part is synthetic; a prompt with parts other than text and files, or none, is not sent,
+// and the reason is logged once. Agent, model, variant, system prompt, tool switches, files, no-reply and synchronous
+// prompts: `subagents.test.mjs`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createTranscript } from "../../opencode/bridge/transcript.js";
@@ -75,15 +76,15 @@ test("agent names compare as oh-my-openagent compares them, and a session withou
   assert.deepEqual(sent.map(([, input]) => input.sessionID), ["ses_default", "ses_build", "ses_selected", "ses_build"]);
 });
 
-test("a prompt with parts other than text, or none, is not sent, and the reason is logged once", async () => {
+test("a prompt with parts other than text and files, or none, is not sent, and the reason is logged once", async () => {
   const { client, sent, logged } = promptContext();
   const refused = [
-    continuation("ses_build", { parts: [{ type: "text", text: "See the file." }, { type: "file", mime: "text/plain", url: "file:///work/a.txt" }] }),
+    continuation("ses_build", { parts: [{ type: "text", text: "Ask explore." }, { type: "agent", name: "explore" }] }),
     continuation("ses_build", { parts: [] }),
   ];
   for (const input of [...refused, ...refused]) assert.deepEqual(await client.session.promptAsync(input), { data: {} });
   assert.deepEqual(sent, []);
-  assert.deepEqual(logged, ["oh-my-openagent's promptAsync not sent: it carries parts other than text"]);
+  assert.deepEqual(logged, ["oh-my-openagent's promptAsync not sent: it carries parts other than text and files, or none"]);
 });
 
 test("a prompt for a session OpenCode does not know gets NotFoundError, and a prompt OpenCode refuses comes back as an error", async () => {

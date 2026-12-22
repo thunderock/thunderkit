@@ -95,8 +95,8 @@ export function messagePage(messages, query = {}) {
  * The 1.x SDK client oh-my-openagent calls, answered in-process: session reads from the transcript built from
  * OpenCode's events, agents, models and providers from OpenCode 2's domains, never from files OpenCode 1.x kept
  * (`auth.json`, its storage). With a todo store, `session.todo` reads each session's todo list from it. Sessions
- * oh-my-openagent creates, prompts (`promptAsync`) and stops go through the session control (`subagents.js`). Calls
- * it does not serve go to `unmappedClient`.
+ * oh-my-openagent creates, prompts (`promptAsync`, and `prompt`, which answers once the run ended) and stops go through
+ * the session control (`subagents.js`). Calls it does not serve go to `unmappedClient`.
  * @param {any} ctx the OpenCode 2 plugin context
  * @param {import("./transcript.js").Transcript} transcript
  * @param {(message: string) => void} log
@@ -160,6 +160,7 @@ export function v1Client(ctx, transcript, log, { todos, sessions = createSession
           }),
       create: sessions.create,
       promptAsync: sessions.promptAsync,
+      prompt: sessions.prompt,
       abort: sessions.abort,
       list: async () => {
         const listed = /** @type {any[]} */ (dataOf(await ctx.session.list()) ?? []).map(v1Session);

@@ -1,11 +1,13 @@
 // @ts-check
-// Child sessions and prompts for oh-my-openagent's delegation (`task`, `call_omo_agent`, background tasks and the
-// parent wake-ups that report them). OpenCode 1.x let a plugin create a session under another (`session.create` with
-// `parentID`), prompt any session with an agent, model, variant, system prompt, tool switches or no reply
-// (`promptAsync`), and stop it (`session.abort`). OpenCode 2 keeps child sessions, but a prompt carries only its
-// text: the bridge selects the prompt's agent and model on the session first (OpenCode 1.x also kept a prompt's model
-// for the session's later prompts), turns tool switches into the session's permission rules as OpenCode 1.19.6 did,
-// adds the system prompt to the session's requests, and admits a no-reply prompt without starting a turn.
+// Child sessions and prompts for oh-my-openagent's delegation (`task`, `call_omo_agent`, `look_at`, background tasks
+// and the parent wake-ups that report them). OpenCode 1.x let a plugin create a session under another
+// (`session.create` with `parentID`), prompt any session with an agent, model, variant, system prompt, tool switches,
+// files or no reply, either answered at once (`promptAsync`) or once the session's run ended (`prompt`), and stop it
+// (`session.abort`). OpenCode 2 keeps child sessions, but a prompt carries only its text and attachments: the bridge
+// selects the prompt's agent and model on the session first (OpenCode 1.x also kept a prompt's model for the
+// session's later prompts), turns tool switches into the session's permission rules as OpenCode 1.19.6 did, adds the
+// system prompt to the session's requests, sends file parts as attachments, admits a no-reply prompt without starting
+// a turn, and waits for the session's run before it answers a synchronous prompt.
 import { v2Actions } from "./names.js";
 
 /** @typedef {{ action: string, resource: string, effect: string }} Rule */
@@ -40,6 +42,28 @@ export function sessionRules(rules) {
  * @param {Record<string, boolean>} tools
  */
 export const toolRules = (tools) => sessionRules(Object.entries(tools).map(([permission, enabled]) => ({ permission, pattern: "*", action: enabled ? "allow" : "deny" })));
+
+/**
+ * A 1.x prompt's parts as OpenCode 2 takes a prompt: the text parts as its text, joined by a blank line, and the file
+ * parts (`file:` and `data:` URLs) as attachments under their file names; OpenCode reads each attachment's type from
+ * its content and name, as 1.x's mime said. Synthetic when every part is synthetic text. Undefined when a part has no
+ * OpenCode 2 form, or there are none.
+ * @param {readonly any[]} parts
+ * @returns {{ text: string, files: { uri: string, name?: string }[], synthetic: boolean } | undefined}
+ */
+export function v2Prompt(parts) {
+  /** @type {string[]} */
+  const texts = [];
+  /** @type {{ uri: string, name?: string }[]} */
+  const files = [];
+  for (const part of parts) {
+    if (part?.type === "text" && typeof part.text === "string") texts.push(part.text);
+    else if (part?.type === "file" && typeof part.url === "string") files.push({ uri: part.url, ...(typeof part.filename === "string" ? { name: part.filename } : {}) });
+    else return undefined;
+  }
+  if (parts.length === 0) return undefined;
+  return { text: texts.join("\n\n"), files, synthetic: files.length === 0 && parts.every((part) => part.synthetic === true) };
+}
 
 /**
  * An OpenCode 2 session as OpenCode 1.x listed it.
@@ -141,31 +165,32 @@ export function createSessionControl(ctx, transcript, log) {
   };
 
   /**
-   * `promptAsync`: oh-my-openagent's prompt to a session, as OpenCode 1.19.6 took it. Tool switches replace the
-   * session's permission rules, the agent and model (with its variant) become the session's selection, and the system
-   * prompt joins the session's requests until its next prompt; the text parts then go as one prompt (as a synthetic
-   * message when every part is synthetic, which OpenCode 1.x kept from the transcript too), and a no-reply prompt is
-   * admitted without starting a turn. Parts other than text are not sent: the reason is logged once and the answer is
-   * the empty one calls the bridge does not serve get.
-   * @param {any} input
+   * oh-my-openagent's prompt to a session, as OpenCode 1.19.6 took it. Tool switches replace the session's permission
+   * rules, the agent and model (with its variant) become the session's selection, and the system prompt joins the
+   * session's requests until its next prompt; the text then goes as one prompt with the file parts as attachments (as
+   * a synthetic message when every part is synthetic text, which OpenCode 1.x kept from the transcript too), and a
+   * no-reply prompt is admitted without starting a turn. A prompt with parts of another kind, or none, is not sent: the
+   * reason is logged once. Gives the 1.x answer when the prompt was not sent, else the item OpenCode admitted.
+   * @param {any} input @param {"promptAsync" | "prompt"} call
+   * @returns {Promise<{ answer: any } | { answer?: undefined, sessionID: string, noReply: boolean, item: any }>}
    */
-  const promptAsync = async (input) => {
+  const send = async (input, call) => {
     const sessionID = input?.path?.id;
     const body = input?.body ?? {};
-    const parts = /** @type {any[]} */ (Array.isArray(body.parts) ? body.parts : []);
-    if (parts.length === 0 || parts.some((part) => part?.type !== "text" || typeof part.text !== "string")) {
-      noteOnce("oh-my-openagent's promptAsync not sent: it carries parts other than text");
-      return { data: {} };
+    const prompt = v2Prompt(Array.isArray(body.parts) ? body.parts : []);
+    if (prompt === undefined) {
+      noteOnce(`oh-my-openagent's ${call} not sent: it carries parts other than text and files, or none`);
+      return { answer: { data: {} } };
     }
     const own = await selection(sessionID);
-    if (own === undefined) return notFound(sessionID);
+    if (own === undefined) return { answer: notFound(sessionID) };
     const noReply = body.noReply === true;
     try {
       if (body.tools !== undefined && Object.keys(body.tools).length > 0) await ctx.session.update({ sessionID, permissions: toolRules(body.tools) });
       if (typeof body.agent === "string" && (own.agent === undefined || agentKey(body.agent) !== agentKey(own.agent))) {
         const agents = /** @type {any[]} */ (dataOf(await ctx.agent.list()) ?? []);
         const agent = agents.find((item) => typeof item?.id === "string" && agentKey(item.id) === agentKey(body.agent));
-        if (agent === undefined) return failed(`Agent not found: "${body.agent}"`);
+        if (agent === undefined) return { answer: failed(`Agent not found: "${body.agent}"`) };
         await ctx.session.switchAgent({ sessionID, agent: agent.id });
       }
       const model = body.model === undefined ? own.model : { providerID: body.model.providerID, modelID: body.model.modelID };
@@ -178,22 +203,55 @@ export function createSessionControl(ctx, transcript, log) {
         if (typeof body.system === "string" && body.system !== "") systems.set(sessionID, body.system);
         else systems.delete(sessionID);
       }
-      const text = parts.map((part) => part.text).join("\n\n");
-      const synthetic = parts.every((part) => part.synthetic === true);
-      if (synthetic) await ctx.session.synthetic({ sessionID, text, resume: !noReply });
-      else await ctx.session.prompt({ sessionID, text, ...(noReply ? { resume: false } : {}) });
-      noteOnce(`oh-my-openagent's promptAsync reaches OpenCode as ${synthetic ? "a synthetic message" : "a prompt"}${noReply ? " that starts no turn" : ""}`);
+      const { text, files, synthetic } = prompt;
+      const item = synthetic
+        ? await ctx.session.synthetic({ sessionID, text, resume: !noReply })
+        : await ctx.session.prompt({ sessionID, text, ...(files.length > 0 ? { files } : {}), ...(noReply ? { resume: false } : {}) });
+      noteOnce(`oh-my-openagent's ${call} reaches OpenCode as ${synthetic ? "a synthetic message" : files.length > 0 ? "a prompt with attachments" : "a prompt"}${noReply ? " that starts no turn" : ""}`);
+      return { sessionID, noReply, item: dataOf(item) };
     } catch (error) {
-      log(`oh-my-openagent's promptAsync to session ${sessionID} failed: ${reason(error)}`);
-      return failed(reason(error));
+      log(`oh-my-openagent's ${call} to session ${sessionID} failed: ${reason(error)}`);
+      return { answer: failed(reason(error)) };
     }
-    return { data: {} };
+  };
+
+  /**
+   * `promptAsync`: oh-my-openagent's prompt (`send`), answered once OpenCode has admitted it, with the empty answer
+   * oh-my-openagent reads nothing from.
+   * @param {any} input
+   */
+  const promptAsync = async (input) => (await send(input, "promptAsync")).answer ?? { data: {} };
+
+  /**
+   * `prompt`: oh-my-openagent's synchronous prompt (`call_omo_agent` in the foreground, `look_at`, the prompt a stop
+   * hook injects), sent as `promptAsync` sends it. OpenCode 1.x answered once the session's run ended, with the
+   * reply, the last assistant message answering the prompt (`{ info, parts }`); the bridge waits for the run
+   * (`session.wait`) and answers with that reply from the transcript, or with no data when none was recorded. Its
+   * callers only wait for the answer, then read the session's messages and status.
+   * @param {any} input
+   */
+  const prompt = async (input) => {
+    const sent = await send(input, "prompt");
+    if (sent.answer !== undefined) return sent.answer;
+    const { sessionID, noReply, item } = sent;
+    if (!noReply) {
+      try {
+        await ctx.session.wait({ sessionID });
+      } catch (error) {
+        log(`oh-my-openagent's prompt to session ${sessionID} failed while waiting for its run: ${reason(error)}`);
+        return failed(reason(error));
+      }
+    }
+    const reply = transcript.messages(sessionID).findLast((message) => message.info.role === "assistant" && message.info.parentID === item?.id);
+    log(`oh-my-openagent's prompt to session ${sessionID} answered after its run, ${reply === undefined ? "with no reply recorded" : `with reply ${reply.info.id}`}`);
+    return { data: reply ?? {} };
   };
 
   return {
     create,
     abort,
     promptAsync,
+    prompt,
     /** The system prompt a session's last prompt asked for. @param {string} sessionID */
     system: (sessionID) => systems.get(sessionID),
   };

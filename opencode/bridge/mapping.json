@@ -30,7 +30,7 @@
       "session.list": "bridged",
       "session.message": "bridged",
       "session.messages": "bridged",
-      "session.promptAsync": "partial",
+      "session.promptAsync": "bridged",
       "session.status": "bridged",
       "session.summarize": "unmapped",
       "session.todo": "bridged",
@@ -74,5 +74,8 @@
   },
   "renamedNativeTools": {
     "subagent": "replaced by task"
+  },
+  "unscannedClient": {
+    "session.prompt": "bridged"
   }
 }
