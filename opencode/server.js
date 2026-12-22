@@ -11,7 +11,7 @@
 // compaction requests, its `summarize` compacts a session, and a compaction it asked for automatically continues the
 // session unless its autocontinue hook says no. Its provider cache, which its update checker wrote under OpenCode 1.x,
 // comes from OpenCode's providers and models.
-import { registerAgents } from "./bridge/agents.js";
+import { followHostConfig, registerAgents } from "./bridge/agents.js";
 import { registerCommands } from "./bridge/commands.js";
 import { createCompaction } from "./bridge/compaction.js";
 import { registerEvents } from "./bridge/events.js";
@@ -37,7 +37,7 @@ const BRIDGED_CONFIG = new Set(["agent", "command", "default_agent", "mcp", "per
 
 export default {
   id: "thunderkit",
-  /** @param {Parameters<typeof v1Input>[0] & Parameters<typeof registerSkills>[0] & Parameters<typeof registerPromptSystems>[0] & Parameters<typeof registerAgents>[0] & Parameters<typeof registerSessionHooks>[0] & Parameters<typeof registerCommands>[0] & Parameters<typeof registerMcpServers>[0] & Parameters<typeof registerOmoSkills>[0] & Parameters<typeof registerTools>[0] & Parameters<typeof registerToolHooks>[0] & Parameters<typeof registerEvents>[0] & Parameters<typeof registerTodoTools>[0] & Parameters<typeof registerToasts>[0] & Parameters<typeof registerProviderCache>[0] & { storage: Parameters<typeof createTodoStore>[0] }} ctx */
+  /** @param {Parameters<typeof v1Input>[0] & Parameters<typeof registerSkills>[0] & Parameters<typeof registerPromptSystems>[0] & Parameters<typeof registerAgents>[0] & Parameters<typeof followHostConfig>[0] & Parameters<typeof registerSessionHooks>[0] & Parameters<typeof registerCommands>[0] & Parameters<typeof registerMcpServers>[0] & Parameters<typeof registerOmoSkills>[0] & Parameters<typeof registerTools>[0] & Parameters<typeof registerToolHooks>[0] & Parameters<typeof registerEvents>[0] & Parameters<typeof registerTodoTools>[0] & Parameters<typeof registerToasts>[0] & Parameters<typeof registerProviderCache>[0] & { storage: Parameters<typeof createTodoStore>[0] }} ctx */
   async setup(ctx) {
     await registerSkills(ctx, log);
     const transcript = createTranscript();
@@ -51,6 +51,8 @@ export default {
     let stopEvents = async () => {};
     /** @type {() => Promise<void>} */
     let stopProviderCache = async () => {};
+    /** @type {() => Promise<void>} */
+    let stopHostConfig = async () => {};
     try {
       // oh-my-openagent shows toasts while it loads (notices about its configuration), so their channel comes first.
       const toasts = await registerToasts(ctx, log);
@@ -67,10 +69,13 @@ export default {
       // oh-my-openagent has read its provider cache, once for this process: from now on the bridge writes it whenever
       // OpenCode says its providers or models changed, which it first does once this setup has returned.
       stopProviderCache = registerProviderCache(ctx, log);
-      const settings = await registerAgents(ctx, config, log);
+      const agents = await registerAgents(ctx, config, log);
+      // OpenCode lists its default model and the providers of the user's configuration once this setup has returned;
+      // oh-my-openagent's `config` hook then runs again with them, and its agents are applied again.
+      if (omo.hooks.config !== undefined) stopHostConfig = followHostConfig(ctx, omo.hooks.config, agents, log);
       // A prompt's system prompt joins its session's requests before oh-my-openagent's request hooks see them.
       await registerPromptSystems(ctx, sessions);
-      await registerSessionHooks(ctx, settings, omo.hooks, log);
+      await registerSessionHooks(ctx, agents.settings, omo.hooks, log);
       await compaction.use(omo.hooks);
       await registerCommands(ctx, config.command, omo.hooks["command.execute.before"], log);
       await registerMcpServers(ctx, config.mcp, log);
@@ -88,12 +93,14 @@ export default {
       return async () => {
         await stopEvents();
         await stopProviderCache();
+        await stopHostConfig();
         await omo.dispose();
         await responder.close();
       };
     } catch (error) {
       await stopEvents();
       await stopProviderCache();
+      await stopHostConfig();
       await responder.close();
       throw error;
     }

@@ -4,7 +4,7 @@
 // rule whose action and resource patterns match decides.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { agentSettings, editAgents, modelRef, permissionRules, registerAgents, unmappedFields, withTools } from "../../opencode/bridge/agents.js";
+import { agentSettings, editAgents, mirrorSubagentRules, modelRef, permissionRules, registerAgents, unmappedFields, withTaskRules, withTools } from "../../opencode/bridge/agents.js";
 import { registerSessionHooks } from "../../opencode/bridge/session-hooks.js";
 
 /** @param {string} pattern @param {string} value */
@@ -154,11 +154,54 @@ test("the context hook applies an agent's settings to that agent's requests only
 test("registration edits agents whenever OpenCode builds them and reports what it registered", async () => {
   /** @type {any} */ let edit;
   /** @type {string[]} */ const lines = [];
-  const settings = await registerAgents({ agent: { transform: async (callback) => { edit = callback; } } }, { ...config, default_agent: "missing" }, (line) => lines.push(line));
+  const { settings } = await registerAgents({ agent: { transform: async (callback) => { edit = callback; } } }, { ...config, default_agent: "missing" }, (line) => lines.push(line));
   assert.equal(settings.get("oracle")?.temperature, 0.1);
   edit(fakeEditor(native).editor);
   edit(fakeEditor(native).editor);
   assert.equal(lines.filter((line) => line.includes("default agent missing is not an OpenCode agent")).length, 1);
   assert.ok(lines.some((line) => line.startsWith("registered 7 oh-my-openagent agents (default missing): Sisyphus - ultraworker, sisyphus, oracle,")), lines.join("\n"));
   assert.ok(lines.includes("oh-my-openagent agent fields with no OpenCode 2 destination: order (2 agents)"), lines.join("\n"));
+});
+
+test("a later run of the config hook replaces what OpenCode's agent build reads and its request settings, and OpenCode builds its agents again", async () => {
+  /** @type {any} */ let edit;
+  let reloads = 0;
+  const ctx = { agent: { transform: async (/** @type {any} */ callback) => { edit = callback; }, reload: async () => { reloads += 1; } } };
+  const { settings, replace } = await registerAgents(ctx, config, () => {});
+  const first = fakeEditor(native);
+  edit(first.editor);
+  assert.deepEqual(first.agents.get("oracle")?.model, { providerID: "vendor", id: "reasoning-model", variant: "xhigh" });
+  await replace({ ...config, agent: { ...config.agent, oracle: { ...config.agent.oracle, model: "scripted/m1", variant: undefined, temperature: 0.4 } } });
+  assert.equal(reloads, 1);
+  assert.equal(settings.get("oracle")?.temperature, 0.4, "the session hooks' settings change in place");
+  const second = fakeEditor(native);
+  edit(second.editor);
+  assert.deepEqual(second.agents.get("oracle")?.model, { providerID: "scripted", id: "m1" });
+});
+
+test("every subagent rule is followed by the same rule for task, at its place, and a rule already followed so is not doubled", () => {
+  const rules = [
+    { action: "*", resource: "*", effect: "allow" },
+    { action: "subagent", resource: "*", effect: "deny" },
+    { action: "subagent", resource: "explore", effect: "allow" },
+    { action: "task", resource: "explore", effect: "allow" },
+    { action: "read", resource: "*", effect: "allow" },
+  ];
+  assert.deepEqual(withTaskRules(rules), [
+    { action: "*", resource: "*", effect: "allow" },
+    { action: "subagent", resource: "*", effect: "deny" },
+    { action: "task", resource: "*", effect: "deny" },
+    { action: "subagent", resource: "explore", effect: "allow" },
+    { action: "task", resource: "explore", effect: "allow" },
+    { action: "read", resource: "*", effect: "allow" },
+  ]);
+  // In an agent build, rules a user wrote for subagent after the bridge's govern task as they govern subagent.
+  const { editor, agents } = fakeEditor(native);
+  editAgents(editor, config);
+  editor.update("build", (agent) => { agent.permissions.push({ action: "subagent", resource: "*", effect: "deny" }); });
+  editor.update("general", (agent) => { agent.permissions.push({ action: "subagent", resource: "*", effect: "allow" }); });
+  mirrorSubagentRules(editor);
+  assert.equal(effect(agents.get("build")?.permissions ?? [], "task"), "deny");
+  assert.equal(effect(agents.get("general")?.permissions ?? [], "task"), "allow");
+  assert.equal(effect(agents.get("oracle")?.permissions ?? [], "task"), "deny", "oh-my-openagent's own task rules keep their effect");
 });

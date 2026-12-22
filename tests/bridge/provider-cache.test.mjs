@@ -130,18 +130,19 @@ test("once OpenCode says its providers changed, the cache files hold, in oh-my-o
     assert.deepEqual(models.connected, served.connected);
     assert.match(models.updatedAt, ISO);
     // Each connected provider's models in the list's order, each with what oh-my-openagent reads of a cached model: its
-    // id, name, family, capabilities, limits, status and variant names; nothing else, its provider's settings (with
-    // their credentials) least of all.
+    // id, name, family, capabilities (as OpenCode 1.x's provider list gave them), limits, status and variant names;
+    // nothing else, its provider's settings (with their credentials) least of all.
     for (const provider of served.all) {
       assert.deepEqual(models.models[provider.id].map((/** @type {any} */ entry) => entry.id), Object.keys(provider.models));
     }
     assert.deepEqual(models.models.deepseek.map((/** @type {any} */ entry) => entry.id), ["deepseek-flash", "deepseek-v4-pro"]);
+    const textOnly = { text: true, audio: false, image: false, video: false, pdf: false };
     assert.deepEqual(models.models.deepseek[0], {
       id: "deepseek-flash",
       providerID: "deepseek",
       name: "deepseek-flash",
       family: "deepseek-flash-family",
-      capabilities: { tools: true, input: ["text"], output: ["text"], temperature: true },
+      capabilities: { temperature: true, reasoning: true, attachment: false, toolcall: true, input: textOnly, output: textOnly, interleaved: false },
       limit: { context: 128000, output: 8192 },
       status: "active",
       variants: { high: {} },

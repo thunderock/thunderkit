@@ -2,8 +2,11 @@
 // oh-my-openagent's agents in OpenCode 2. Its OpenCode 1.x `config` hook writes agent entries, a default agent, a
 // global permission and a `tools` map into the host configuration. The bridge reads them the way OpenCode 1.x read
 // a configuration file and turns them into OpenCode 2 agents through the agent editor; the settings OpenCode 2
-// takes per model request (temperature, output limit, reasoning) are returned for the session hooks.
+// takes per model request (temperature, output limit, reasoning) are returned for the session hooks. The hook runs
+// again with OpenCode's default model and providers once OpenCode lists them (`followHostConfig`).
+import { setTimeout as delay } from "node:timers/promises";
 import { v2Actions } from "./names.js";
+import { hostConfig, v1Providers } from "./v1-input.js";
 
 /** @typedef {{ action: string, resource: string, effect: string }} Rule */
 /** @typedef {{ id: string, model?: { providerID: string, id: string, variant?: string }, system?: string, description?: string, mode: string, hidden: boolean, color?: string, steps?: number, name: string, permissions: Rule[] }} Agent */
@@ -137,22 +140,146 @@ export function unmappedFields(config) {
 }
 
 /**
+ * The rules with each `subagent` rule followed by the same rule for `task`, unless that rule follows it already.
+ * OpenCode 2's `subagent` is OpenCode 1.x's `task`, which oh-my-openagent's `task` tool replaces and is checked under,
+ * so the rules written for `subagent` govern it at the place they hold, as `task` rules did under OpenCode 1.x.
+ * @param {Rule[]} rules
+ * @returns {Rule[]}
+ */
+export function withTaskRules(rules) {
+  /** @type {Rule[]} */
+  const mirrored = [];
+  rules.forEach((rule, index) => {
+    mirrored.push(rule);
+    if (rule.action !== "subagent") return;
+    const next = rules[index + 1];
+    if (next?.action === "task" && next.resource === rule.resource && next.effect === rule.effect) return;
+    mirrored.push({ ...rule, action: "task" });
+  });
+  return mirrored;
+}
+
+/**
+ * Give every agent's `subagent` rules to `task` (`withTaskRules`).
+ * @param {AgentEditor} editor
+ */
+export function mirrorSubagentRules(editor) {
+  for (const agent of editor.list()) {
+    if (!agent.permissions.some((rule) => rule.action === "subagent")) continue;
+    editor.update(agent.id, (edited) => {
+      edited.permissions.splice(0, edited.permissions.length, ...withTaskRules(edited.permissions));
+    });
+  }
+}
+
+/**
  * Register oh-my-openagent's agents with OpenCode and report what has no destination. OpenCode runs the edit
- * whenever it builds its agent list, so a missing default agent is reported from there.
- * @param {{ agent: { transform: (edit: (editor: AgentEditor) => void) => Promise<unknown> } }} ctx
+ * whenever it builds its agent list, so a missing default agent is reported from there. `replace` applies a later run
+ * of the `config` hook: the request settings change in place and OpenCode builds its agents again from it.
+ * @param {{ agent: { transform: (edit: (editor: AgentEditor) => void) => Promise<unknown>, reload?: () => Promise<unknown> } }} ctx
  * @param {Config} config the 1.x configuration after oh-my-openagent's `config` hook
  * @param {(message: string) => void} log
  */
 export async function registerAgents(ctx, config, log) {
+  let current = config;
   let reported = false;
   await ctx.agent.transform((editor) => {
-    if (editAgents(editor, config) !== undefined || reported) return;
+    if (editAgents(editor, current) !== undefined || reported) return;
     reported = true;
-    log(`oh-my-openagent's default agent ${config.default_agent ?? "(none)"} is not an OpenCode agent; OpenCode keeps its own default`);
+    log(`oh-my-openagent's default agent ${current.default_agent ?? "(none)"} is not an OpenCode agent; OpenCode keeps its own default`);
   });
   const ids = Object.entries(config.agent ?? {}).filter(([, entry]) => entry.disable !== true).map(([id]) => id);
   log(`registered ${ids.length} oh-my-openagent agents (default ${config.default_agent ?? "none"}): ${ids.join(", ")}`);
   const unmapped = unmappedFields(config);
   if (unmapped.length > 0) log(`oh-my-openagent agent fields with no OpenCode 2 destination: ${unmapped.map(([field, count]) => `${field} (${count} agents)`).join(", ")}`);
-  return agentSettings(config);
+  const settings = agentSettings(config);
+  return {
+    settings,
+    /** @param {Config} next */
+    replace: async (next) => {
+      current = next;
+      settings.clear();
+      for (const [id, options] of agentSettings(next)) settings.set(id, options);
+      await ctx.agent.reload?.();
+    },
+  };
+}
+
+/** The OpenCode events after which the bridge reads OpenCode's default model and providers again. */
+export const HOST_CHANGES = ["provider.updated", "model.updated"];
+
+/** How long the bridge waits before following OpenCode's changes again when their stream fails. */
+const RESUBSCRIBE_MS = 1000;
+
+/**
+ * Run oh-my-openagent's `config` hook again whenever OpenCode's default model or providers change, so it sees what
+ * OpenCode 1.x handed it when it loaded: the default model the configuration names (`model`) and the providers with
+ * their models' limits (`provider`, `hostConfig`). During a plugin's setup OpenCode 2 lists none of the providers of
+ * the user's configuration and runs no model transform; right after setup it lists them and says so with these events.
+ * A model transform sees the configured default model only when it runs after OpenCode's own configuration transform,
+ * which registers after the plugin's setup, so the bridge registers its transforms on the first of these events: one
+ * that reads the default model and one that gives every `subagent` rule, the user's among them, to oh-my-openagent's
+ * `task` (`mirrorSubagentRules`). Each run gets a fresh configuration; OpenCode then builds its agents again from it
+ * (`registerAgents`). A run with the default model and providers of the last one is skipped; a failed run is logged.
+ * @param {Parameters<typeof v1Providers>[0] & { model: { transform: (edit: (editor: { default: { get: () => { providerID: string, modelID: string } | undefined } }) => void) => Promise<unknown> }, agent: { transform: (edit: (editor: AgentEditor) => void) => Promise<unknown> }, event: { subscribe: (options?: { types?: readonly string[], signal?: AbortSignal }) => AsyncIterable<any> } }} ctx
+ * @param {(config: Record<string, any>) => Promise<void>} configure oh-my-openagent's `config` hook
+ * @param {{ replace: (config: Config) => Promise<void> }} agents what `registerAgents` returned
+ * @param {(message: string) => void} log
+ * @param {{ initial?: Record<string, unknown> }} [options] the host configuration the hook saw during setup
+ * @returns {() => Promise<void>} what stops following OpenCode's changes
+ */
+export function followHostConfig(ctx, configure, agents, log, { initial = { provider: {} } } = {}) {
+  /** @type {string | undefined} the default model as OpenCode's configuration names it, "provider/model" */
+  let configured;
+  let registered = false;
+  let last = JSON.stringify(initial);
+  const evaluate = async () => {
+    if (!registered) {
+      registered = true;
+      await ctx.model.transform((editor) => {
+        const model = editor.default.get();
+        configured = model === undefined ? undefined : `${model.providerID}/${model.modelID}`;
+      });
+      await ctx.agent.transform((editor) => {
+        try {
+          mirrorSubagentRules(editor);
+        } catch (error) {
+          log(`subagent rules not given to oh-my-openagent's task: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      });
+    }
+    // OpenCode runs its model transforms when it lists its models, so `configured` is current after this.
+    await ctx.model.list();
+    const host = hostConfig(configured, await v1Providers(ctx));
+    const key = JSON.stringify(host);
+    if (key === last) return;
+    /** @type {Record<string, any>} */
+    const next = { agent: {}, command: {}, mcp: {}, ...host };
+    await configure(next);
+    await agents.replace(next);
+    last = key;
+    log(`oh-my-openagent's configuration hook ran again with OpenCode's default model ${host.model ?? "(none)"} and providers ${Object.keys(host.provider).join(", ") || "(none)"}; its agents were applied again`);
+  };
+  const controller = new AbortController();
+  let running = Promise.resolve();
+  const following = (async () => {
+    while (!controller.signal.aborted) {
+      try {
+        for await (const event of ctx.event.subscribe({ types: HOST_CHANGES, signal: controller.signal })) {
+          if (!HOST_CHANGES.includes(event?.type)) continue;
+          running = running.then(evaluate).catch((error) => log(`oh-my-openagent's configuration hook did not run again: ${error instanceof Error ? error.message : String(error)}`));
+        }
+        return;
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        log(`OpenCode's provider and model changes stopped reaching oh-my-openagent's configuration hook: ${error instanceof Error ? error.message : String(error)}; following them again in ${RESUBSCRIBE_MS} ms`);
+        await delay(RESUBSCRIBE_MS, undefined, { signal: controller.signal }).catch(() => {});
+      }
+    }
+  })();
+  return async () => {
+    controller.abort();
+    await following;
+    await running;
+  };
 }

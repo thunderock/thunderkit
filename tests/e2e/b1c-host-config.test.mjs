@@ -1,0 +1,239 @@
+// @ts-check
+// oh-my-openagent's `config` hook sees OpenCode's default model and providers. With only Thunderkit installed:
+// - agents: the scripted provider as the configured default model and a deepseek provider beside it, two starts
+//   of one sandbox, so oh-my-openagent's provider cache exists at the second. Once OpenCode lists its providers, the
+//   bridge runs the hook again with the default model and providers, and every agent's model and variant equals what
+//   oh-my-openagent gives it on OpenCode 1.x for the same configuration (the scenario's reference);
+// - preemptive compaction: a second sandbox gives the default model a small context limit and turns oh-my-openagent's
+//   preemptive compaction on. A session whose steps report 78% of that limit (oh-my-openagent's threshold, the same
+//   code on OpenCode 1.x) is compacted through oh-my-openagent's `summarize`; one just below it is not;
+// - the user's rules for `subagent` govern oh-my-openagent's `task`, which replaces OpenCode's `subagent`: the second
+//   sandbox's OpenCode configuration denies `subagent` to an agent oh-my-openagent lets use its `task`, whose requests
+//   then offer no `task`, and allows it to one whose `task` oh-my-openagent's global rule denies, whose requests then
+//   offer `task`.
+import { after, before, test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createSandbox, startServer, waitForLog } from "./harness/opencode-sandbox.mjs";
+import { startRegistry } from "./harness/registry.mjs";
+import { SCRIPTED_MODELS, startScriptedProvider } from "./harness/scripted-provider.mjs";
+import { connect } from "./harness/session.mjs";
+
+const repo = fileURLToPath(new URL("../../", import.meta.url));
+const manifest = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"));
+const scenario = JSON.parse(readFileSync(join(repo, "tests/e2e/scenarios/b1c-host-config.json"), "utf8"));
+const base = Number(process.env.THUNDERKIT_E2E_PORT_BASE ?? "47010");
+const LOADED = /\[thunderkit\] oh-my-openagent \S+ loaded/;
+const RERUN = /\[thunderkit\] oh-my-openagent's configuration hook ran again with OpenCode's default model (\S+) and providers ([^;\n]*); its agents were applied again/;
+const compaction = scenario.compaction;
+
+/** @param {any} content */
+const textOf = (content) => (typeof content === "string" ? content : (content ?? []).map((/** @type {any} */ part) => part.text ?? "").join(""));
+/** The texts of a recorded chat request's messages of a role. @param {any} chat @param {string} role */
+const textsOf = (chat, role) => chat.body.messages.filter((/** @type {any} */ message) => message.role === role).map((/** @type {any} */ message) => textOf(message.content));
+/** The names of the tools a recorded chat request offers. @param {any} chat */
+const offered = (chat) => (chat.body.tools ?? []).map((/** @type {any} */ tool) => tool.function.name);
+/** OpenCode's summary request ends with its summary instruction and template. @param {any} chat */
+const isSummary = (chat) => (textsOf(chat, "user").at(-1) ?? "").includes(compaction.summaryTemplate);
+/** The compaction prompt of a session, marked with the usage its steps report. @param {"below" | "at"} level */
+const compactionPrompt = (level) => `${compaction.prompt} [${level}]`;
+
+/**
+ * The scripted model. A summary request gets OpenCode's template filled; the compaction sessions read the notes twice,
+ * every step reporting the prompt tokens their prompt names; everything else gets a short text.
+ * @param {any} chat
+ */
+function reply(chat) {
+  if (isSummary(chat)) {
+    const template = /<template>\n([\s\S]*?)<\/template>/.exec(textsOf(chat, "user").at(-1) ?? "")?.[1] ?? "";
+    return { text: template.replace(/\[[^\]]*\]/g, "(none)") };
+  }
+  const users = textsOf(chat, "user");
+  if ((users.at(-1) ?? "").includes(compaction.continuation)) return { text: compaction.continued };
+  const level = users.some((text) => text.includes(compactionPrompt("at"))) ? "at" : users.some((text) => text.includes(compactionPrompt("below"))) ? "below" : undefined;
+  if (level === undefined) return { text: scenario.permissions.reply };
+  const usage = { prompt_tokens: compaction[level], completion_tokens: 10 };
+  const reads = chat.body.messages.filter((/** @type {any} */ message) => message.role === "tool").length;
+  if (reads < 2) return { tool: "read", input: { path: compaction.file }, usage };
+  return { text: compaction.done, usage };
+}
+
+/** @type {any} */ let run = {};
+
+/** @param {number} ms */
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Poll until `check` gives a value other than undefined.
+ * @template T @param {() => T | undefined | Promise<T | undefined>} check @param {string} what @param {number} [timeoutMs]
+ * @returns {Promise<T>}
+ */
+async function until(check, what, timeoutMs = 120_000) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const value = await check();
+    if (value !== undefined) return value;
+    if (Date.now() > deadline) throw new Error(`${what}: not within ${timeoutMs} ms`);
+    await pause(200);
+  }
+}
+
+/** Add to a sandbox's OpenCode configuration. @param {any} sandbox @param {(config: any) => void} edit */
+function configure(sandbox, edit) {
+  const path = join(sandbox.config, "opencode", "opencode.json");
+  const config = JSON.parse(readFileSync(path, "utf8"));
+  edit(config);
+  writeFileSync(path, `${JSON.stringify(config, null, 2)}\n`);
+}
+
+/** Start a sandbox's server and wait until the bridge ran oh-my-openagent's `config` hook again. @param {any} sandbox */
+async function start(sandbox) {
+  const logPath = join(sandbox.root, "server.log");
+  const offset = existsSync(logPath) ? readFileSync(logPath, "utf8").length : 0;
+  run.server = await startServer(sandbox, { port: base + 2 });
+  run.servers.push(run.server);
+  const log = () => run.server.log().slice(offset);
+  await waitForLog(log, LOADED, 600_000);
+  const rerun = await waitForLog(log, RERUN, 60_000);
+  return { client: connect(run.server), rerun, log };
+}
+
+/** Stop the running server. */
+async function stop() {
+  await run.server?.stop();
+  run.server = undefined;
+}
+
+/**
+ * Prompt a new session and wait until it is idle and the requests stopped; its events are recorded until `close`.
+ * @param {any} client @param {string} agent @param {string} text
+ */
+async function prompted(client, agent, text) {
+  const stream = client.events();
+  run.streams.push(stream);
+  await stream.waitFor((/** @type {any} */ event) => event.type === "server.connected");
+  const session = (await client.createSession({ agent })).data;
+  const from = run.provider.chats().length;
+  await client.prompt(session.id, text);
+  await client.waitIdle(session.id, stream);
+  await pause(scenario.quietMs);
+  return {
+    session,
+    chats: run.provider.chats().slice(from),
+    events: () => stream.recorded.filter((/** @type {any} */ event) => event.data?.sessionID === session.id),
+  };
+}
+
+before(async () => {
+  run.servers = [];
+  run.streams = [];
+  run.scratch = mkdtempSync(join(process.env.THUNDERKIT_E2E_TMPDIR ?? tmpdir(), "b1c-host-config-"));
+  run.provider = await startScriptedProvider({ port: base, reply });
+  const packed = JSON.parse(execFileSync("npm", ["pack", "--json", "--ignore-scripts", "--pack-destination", run.scratch], { cwd: repo, encoding: "utf8" }));
+  run.registry = await startRegistry({ port: base + 1, packages: [{ manifest, tarball: join(run.scratch, packed[0].filename) }] });
+
+  // Agents: the scripted provider as the default model, deepseek beside it, two starts.
+  run.agentsSandbox = createSandbox({ plugins: [`thunderkit@${manifest.version}`], providerUrl: run.provider.url, registry: run.registry.url });
+  configure(run.agentsSandbox, (config) => {
+    for (const [id, models] of Object.entries(scenario.providers)) {
+      config.providers[id] = { package: "aisdk:@ai-sdk/openai-compatible", settings: { baseURL: run.provider.url, apiKey: "scripted" }, models };
+    }
+  });
+  await start(run.agentsSandbox);
+  await stop();
+  const warm = await start(run.agentsSandbox);
+  run.rerun = warm.rerun;
+  run.agents = /** @type {any[]} */ ((await warm.client.request("GET", "/api/agent")).data);
+  run.agentsLog = run.server.log();
+  await stop();
+
+  // Preemptive compaction and subagent rules: the default model's context limit set small, oh-my-openagent's
+  // preemptive compaction on, and the user's rules for subagent.
+  run.sandbox = createSandbox({
+    plugins: [`thunderkit@${manifest.version}`],
+    providerUrl: run.provider.url,
+    registry: run.registry.url,
+    models: { ...SCRIPTED_MODELS, m1: { ...SCRIPTED_MODELS.m1, limit: compaction.limit } },
+    omo: { "[opencode]": { ...compaction.omo, disabled_hooks: compaction.disabledHooks } },
+  });
+  configure(run.sandbox, (config) => {
+    config.agents = {
+      [scenario.permissions.denied]: { permissions: [{ action: "subagent", resource: "*", effect: "deny" }] },
+      [scenario.permissions.allowed]: { permissions: [{ action: "subagent", resource: "*", effect: "allow" }] },
+    };
+    // OpenCode's own automatic compaction keeps a larger reserve than OpenCode 1.x did and would compact first: off,
+    // so only oh-my-openagent's preemptive compaction compacts.
+    config.compaction = compaction.opencode;
+  });
+  writeFileSync(join(run.sandbox.work, compaction.file), `${compaction.note}\n`);
+  const { client } = await start(run.sandbox);
+  run.denied = await prompted(client, scenario.permissions.denied, scenario.permissions.prompt);
+  run.allowed = await prompted(client, scenario.permissions.allowed, scenario.permissions.prompt);
+  run.below = await prompted(client, compaction.agent, compactionPrompt("below"));
+  run.at = await prompted(client, compaction.agent, compactionPrompt("at"));
+  run.at.compacted = await until(() => (run.server.log().match(new RegExp(`\\[thunderkit\\] oh-my-openagent's summarize of session ${run.at.session.id} runs as OpenCode's compaction (\\S+?)[;\\n]`)) ?? undefined), "oh-my-openagent's summarize reaches OpenCode", 60_000);
+  await until(() => run.at.events().find((/** @type {any} */ event) => event.type === "session.compaction.started" && event.data.inputID === run.at.compacted[1]), "OpenCode starts that compaction", 60_000);
+  await pause(scenario.quietMs);
+  run.log = run.server.log();
+  run.omoLog = readFileSync(join(run.sandbox.tmp, "oh-my-opencode.log"), "utf8");
+  for (const stream of run.streams) await stream.close();
+  run.streams = [];
+  await stop();
+});
+
+after(async () => {
+  for (const stream of run.streams ?? []) await stream.close();
+  for (const server of run.servers ?? []) await server.stop();
+  await run.provider?.close();
+  await run.registry?.close();
+  if (process.env.THUNDERKIT_E2E_KEEP === undefined) {
+    for (const path of [run.agentsSandbox?.root, run.sandbox?.root, run.scratch]) if (path) rmSync(path, { recursive: true, force: true });
+  }
+});
+
+/** An agent's model as OpenCode lists it, in the reference's form. @param {any} agent */
+const modelOf = (agent) => (agent?.model === undefined ? null : { providerID: agent.model.providerID, id: agent.model.id, ...(agent.model.variant === undefined ? {} : { variant: agent.model.variant }) });
+
+test("once OpenCode lists its providers, the config hook runs again with OpenCode's default model and every agent gets the model and variant it gets on OpenCode 1.x", (t) => {
+  assert.equal(run.rerun[1], "scripted/m1", "the hook got the configured default model");
+  assert.match(run.rerun[2], /\bdeepseek\b/);
+  assert.match(run.rerun[2], /\bscripted\b/);
+  const byId = new Map(run.agents.map((/** @type {any} */ agent) => [agent.id, agent]));
+  /** @type {Record<string, unknown>} */
+  const bridge = {};
+  for (const [id, expected] of Object.entries(scenario.reference.models)) {
+    assert.ok(byId.has(id), `${id} is an agent`);
+    bridge[id] = modelOf(byId.get(id));
+    assert.deepEqual(bridge[id], expected, `${id}: the bridge's model beside OpenCode 1.x's`);
+  }
+  for (const id of scenario.reference.absent) assert.ok(!byId.has(id), `${id} is absent, as on OpenCode 1.x`);
+  t.diagnostic(`agent | OpenCode 1.x | bridge\n${Object.entries(scenario.reference.models).map(([id, expected]) => `${id} | ${JSON.stringify(expected)} | ${JSON.stringify(bridge[id])}`).join("\n")}`);
+});
+
+test("a session whose steps report 78% of the default model's small context limit is compacted through oh-my-openagent's summarize; one just below it is not", (t) => {
+  const started = (/** @type {any[]} */ events) => events.filter((event) => event.type === "session.compaction.started");
+  t.diagnostic(`below: ${started(run.below.events()).length} compactions; at: ${JSON.stringify(started(run.at.events()).map((event) => event.data))}`);
+  assert.ok(!run.log.includes(`oh-my-openagent's summarize of session ${run.below.session.id}`), "no summarize below the threshold");
+  assert.deepEqual(started(run.below.events()), [], "no compaction below the threshold");
+  const inputID = run.at.compacted[1];
+  const manual = started(run.at.events()).find((event) => event.data.reason === "manual" && event.data.inputID === inputID);
+  assert.ok(manual !== undefined, `OpenCode started the compaction oh-my-openagent's summarize asked for (${inputID})`);
+  assert.ok(run.provider.chats().some(isSummary), "OpenCode's summary request reached the model");
+  assert.ok(!/Skipping preemptive compaction: unknown context limit/.test(run.omoLog), "oh-my-openagent knew the model's context limit");
+  assert.match(run.omoLog, new RegExp(`\\[compaction-context-injector\\] Captured agent checkpoint before compaction[^\\n]*${run.at.session.id}`));
+});
+
+test("the user's rule denying subagent to an agent takes oh-my-openagent's task from it, and allowing it gives an agent task that oh-my-openagent's own rule denies", (t) => {
+  const first = (/** @type {any} */ result) => result.chats.find((/** @type {any} */ chat) => !isSummary(chat));
+  const denied = offered(first(run.denied));
+  const allowed = offered(first(run.allowed));
+  t.diagnostic(`${scenario.permissions.denied}: ${denied.join(", ")}\n${scenario.permissions.allowed}: ${allowed.join(", ")}`);
+  assert.ok(!denied.includes("task"), `${scenario.permissions.denied} is offered no task`);
+  assert.ok(allowed.includes("task"), `${scenario.permissions.allowed} is offered task`);
+  for (const tools of [denied, allowed]) assert.ok(!tools.includes("subagent"), "OpenCode's subagent stays replaced");
+  assert.ok(denied.includes("read"), "the denial takes only task");
+});

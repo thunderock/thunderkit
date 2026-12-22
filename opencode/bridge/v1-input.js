@@ -72,24 +72,110 @@ export function unmappedClient(log, seen = new Set(), path = []) {
 /** @param {unknown} response a client response, or its data */
 const dataOf = (response) => /** @type {any} */ (response !== null && typeof response === "object" && "data" in response ? /** @type {any} */ (response).data : response);
 
-/**
- * An OpenCode 2 model as OpenCode 1.x's provider list named it: variants keyed by id.
- * @param {any} model
- */
-const v1Model = (model) => ({ ...model, variants: Object.fromEntries((model.variants ?? []).map((/** @type {any} */ variant) => [variant.id, variant])) });
+/** @param {unknown} value @returns {value is Record<string, any>} */
+const isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** The fields OpenCode 1.x's provider list gave each provider, and nothing else. */
+export const V1_PROVIDER_FIELDS = ["id", "name", "source", "env", "options", "models"];
+
+/** The fields OpenCode 1.x's provider list gave each model (`family` only when the model has one), and nothing else. */
+export const V1_MODEL_FIELDS = ["id", "providerID", "api", "name", "family", "capabilities", "cost", "limit", "status", "options", "headers", "release_date", "variants"];
+
+/** @param {unknown} list @param {string} kind */
+const takes = (list, kind) => Array.isArray(list) && list.some((entry) => typeof entry === "string" && entry.startsWith(kind));
+
+/** @param {unknown} list OpenCode 2's media types, as OpenCode 1.x's flags */
+const media = (list) => ({ text: takes(list, "text"), audio: takes(list, "audio"), image: takes(list, "image"), video: takes(list, "video"), pdf: takes(list, "pdf") });
 
 /**
- * OpenCode's providers as OpenCode 1.x's provider list answered them: every provider with its models, the default
- * model, and the connected providers (those with models). oh-my-openagent's `provider.list` and its provider cache
- * (`provider-cache.js`) both come from this answer.
+ * An OpenCode 2 model as OpenCode 1.x's provider list gave it: its API model and package, capabilities as flags, the
+ * first price, its limits (0 where none is known, as 1.x reported), the settings of its own beyond its provider's (the
+ * provider's settings, credentials among them, sit on the provider, as under 1.x), its release day and its variants
+ * keyed by id with their settings.
+ * @param {any} model @param {any} [provider]
+ */
+export function v1Model(model, provider) {
+  const settings = isRecord(model.settings) ? model.settings : {};
+  const shared = isRecord(provider?.settings) ? provider.settings : {};
+  const capabilities = isRecord(model.capabilities) ? model.capabilities : {};
+  const reasoningField = model.compatibility?.reasoningField;
+  const cost = Array.isArray(model.cost) ? model.cost[0] : undefined;
+  const released = model.time?.released;
+  const variants = Array.isArray(model.variants) ? model.variants : [];
+  return {
+    id: model.id,
+    providerID: model.providerID,
+    api: { id: model.modelID ?? model.id, url: typeof settings.baseURL === "string" ? settings.baseURL : "", npm: typeof model.package === "string" ? model.package : "" },
+    name: model.name ?? model.id,
+    ...(typeof model.family === "string" ? { family: model.family } : {}),
+    capabilities: {
+      temperature: capabilities.temperature === true,
+      reasoning: typeof reasoningField === "string" || variants.some((variant) => variant?.settings?.reasoningEffort !== undefined),
+      attachment: takes(capabilities.input, "image") || takes(capabilities.input, "pdf"),
+      toolcall: capabilities.tools !== false,
+      input: media(capabilities.input),
+      output: media(capabilities.output),
+      interleaved: typeof reasoningField === "string" ? { field: reasoningField } : false,
+    },
+    cost: { input: cost?.input ?? 0, output: cost?.output ?? 0, cache: { read: cost?.cache?.read ?? 0, write: cost?.cache?.write ?? 0 } },
+    limit: { context: model.limit?.context ?? 0, output: model.limit?.output ?? 0 },
+    status: model.status ?? "active",
+    options: Object.fromEntries(Object.entries(settings).filter(([key, value]) => JSON.stringify(shared[key]) !== JSON.stringify(value))),
+    headers: isRecord(model.headers) ? { ...model.headers } : {},
+    release_date: typeof released === "number" && released > 0 ? new Date(released).toISOString().slice(0, 10) : "",
+    variants: Object.fromEntries(variants.map((/** @type {any} */ variant) => [variant.id, isRecord(variant.settings) ? { ...variant.settings } : {}])),
+  };
+}
+
+/**
+ * An OpenCode 2 provider as OpenCode 1.x's provider list gave it. Its settings are 1.x's provider options (the API key
+ * among them, where 1.x kept it), with its headers there too. OpenCode 2 names no source and no environment variables
+ * for a provider: every one comes from OpenCode's own provider setup (1.x's `custom`), with no variable named.
+ * @param {any} provider @param {readonly any[]} models the provider's models
+ */
+export function v1Provider(provider, models) {
+  const settings = isRecord(provider.settings) ? provider.settings : {};
+  return {
+    id: provider.id,
+    name: provider.name ?? provider.id,
+    source: "custom",
+    env: [],
+    options: { ...settings, ...(isRecord(provider.headers) ? { headers: { ...provider.headers } } : {}) },
+    models: Object.fromEntries(models.map((model) => [model.id, v1Model(model, provider)])),
+  };
+}
+
+/**
+ * OpenCode's providers as OpenCode 1.x's provider list answered them: every provider with its models, in 1.x's fields
+ * (`v1Provider`, `v1Model`), the default model, and the connected providers (those with models). oh-my-openagent's
+ * `provider.list` and its provider cache (`provider-cache.js`) both come from this answer.
  * @param {any} ctx the OpenCode 2 plugin context
  */
 export async function v1Providers(ctx) {
   const models = /** @type {any[]} */ (dataOf(await ctx.model.list()) ?? []);
   const listed = /** @type {any[]} */ (dataOf(await ctx.provider.list()) ?? []);
   const fallback = dataOf(await ctx.model.default());
-  const all = listed.map((provider) => ({ ...provider, models: Object.fromEntries(models.filter((model) => model.providerID === provider.id).map((model) => [model.id, v1Model(model)])) }));
+  const all = listed.map((provider) => v1Provider(provider, models.filter((model) => model.providerID === provider.id)));
   return { all, default: fallback === undefined ? {} : { [fallback.providerID]: fallback.id }, connected: [...new Set(models.map((model) => model.providerID))] };
+}
+
+/**
+ * The host configuration oh-my-openagent's `config` hook reads, as OpenCode 1.x handed it the user's configuration:
+ * `model`, the default model the configuration names, as its system default and its primary agents' selected model,
+ * and `provider`, each connected provider with its models' names and limits, from which it takes each model's context
+ * limit (its preemptive compaction counts against it), and with its headers, where it looks for Anthropic's beta.
+ * @param {string | undefined} model "provider/model"
+ * @param {Awaited<ReturnType<typeof v1Providers>>} list
+ */
+export function hostConfig(model, list) {
+  /** @type {Record<string, any>} */
+  const provider = {};
+  for (const entry of list.all) {
+    if (!list.connected.includes(entry.id)) continue;
+    const models = Object.fromEntries(Object.entries(entry.models).map(([id, row]) => [id, { name: row.name, limit: { ...row.limit } }]));
+    provider[entry.id] = { name: entry.name, ...(isRecord(entry.options.headers) ? { options: { headers: entry.options.headers } } : {}), models };
+  }
+  return { ...(model === undefined ? {} : { model }), provider };
 }
 
 /**

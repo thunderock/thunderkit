@@ -1,0 +1,46 @@
+{
+  "providers": {
+    "deepseek": { "deepseek-flash": { "name": "DeepSeek Flash" } }
+  },
+  "reference": {
+    "about": "oh-my-openagent 5.1.164 on OpenCode 1.19.6 with the same providers, `model: scripted/m1`, no agent models in its configuration and the same sandbox layout, at a warm start (its provider cache exists): each agent's model and variant as OpenCode 1.x's `/agent` listed them; null means no model. Hephaestus was not listed.",
+    "models": {
+      "Sisyphus - ultraworker": { "providerID": "scripted", "id": "m1" },
+      "Prometheus - Plan Builder": null,
+      "Atlas - Plan Executor": { "providerID": "scripted", "id": "m1" },
+      "Metis - Plan Consultant": { "providerID": "scripted", "id": "m1" },
+      "Momus - Plan Critic": { "providerID": "scripted", "id": "m1" },
+      "Sisyphus-Junior": { "providerID": "scripted", "id": "m1" },
+      "explore": { "providerID": "deepseek", "id": "deepseek-flash", "variant": "max" },
+      "librarian": { "providerID": "deepseek", "id": "deepseek-flash", "variant": "max" },
+      "multimodal-looker": { "providerID": "scripted", "id": "m1" },
+      "oracle": { "providerID": "scripted", "id": "m1" }
+    },
+    "absent": ["Hephaestus - Deep Agent"]
+  },
+  "compaction": {
+    "about": "The default model's context limit is set small; oh-my-openagent's preemptive compaction is on. Its threshold is 78% of the context limit (the same code on OpenCode 1.x): 49920 of 64000. Each step of one session reports 49919 prompt tokens, each step of another 49920.",
+    "limit": { "context": 64000, "output": 4000 },
+    "omo": { "experimental": { "preemptive_compaction": true } },
+    "opencode": { "auto": false },
+    "disabledHooks": ["todo-continuation-enforcer"],
+    "agent": "build",
+    "file": "notes.md",
+    "note": "Notes for the scripted session.",
+    "prompt": "Read the notes twice, then stop.",
+    "below": 49919,
+    "at": 49920,
+    "done": "Read them twice.",
+    "summaryTemplate": "<template>\n## Objective",
+    "continuation": "Continue if you have next steps, or stop and ask for clarification if you are unsure how to proceed.",
+    "continued": "Nothing left to do after the compaction."
+  },
+  "permissions": {
+    "about": "The user's OpenCode 2 configuration denies `subagent` to an agent oh-my-openagent lets use its task, and allows it to one whose task oh-my-openagent's global rule denies.",
+    "denied": "Sisyphus - ultraworker",
+    "allowed": "build",
+    "prompt": "Say hello.",
+    "reply": "Hello."
+  },
+  "quietMs": 3000
+}
