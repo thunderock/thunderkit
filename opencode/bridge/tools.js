@@ -7,7 +7,7 @@
 // and the result takes OpenCode 2's shape. A call the user stops ends as an error at once, as OpenCode 1.x reported a
 // stopped call, so the after-hooks see it. The metadata a call hands OpenCode goes as JSON (`asJson`).
 import { createHash } from "node:crypto";
-import { v2Action } from "./names.js";
+import { renamedTools, v2Action } from "./names.js";
 
 /** @typedef {{ message: string, path?: readonly (PropertyKey | { key: PropertyKey })[] }} Issue */
 /** @typedef {{ value?: unknown, issues?: readonly Issue[] }} Checked */
@@ -163,8 +163,10 @@ export function untilStopped(call, signal) {
 }
 
 /**
- * Register oh-my-openagent's tools with OpenCode. Each replaces a tool registered under its name, as under OpenCode
- * 1.x; OpenCode runs the edit whenever it builds its tool list, and reads each description there.
+ * Register oh-my-openagent's tools with OpenCode. Each replaces the tool registered under its name, and the native
+ * tool OpenCode 2 renamed from that name (its `task` replaces `subagent`), as it replaced OpenCode 1.x's native tool;
+ * OpenCode runs the edit whenever it builds its tool list, and reads each description there. Each renamed tool
+ * replaced is logged once.
  * @param {{ location: { directory: string, project?: { directory: string } }, tool: ToolDomain, permission: { assert: Assert } }} ctx
  * @param {Record<string, V1Tool>} tools oh-my-openagent's `tool` hook
  * @param {(message: string) => void} log
@@ -186,13 +188,16 @@ export async function registerTools(ctx, tools, log) {
   const before = new Set((await ctx.tool.list()).map((listed) => listed.id));
   await ctx.tool.transform((editor) => {
     for (const { name, tool, input, execute } of definitions) {
-      if (editor.get(name) !== undefined) editor.remove(name);
+      for (const id of [name, ...renamedTools(name)]) if (editor.get(id) !== undefined) editor.remove(id);
       editor.add({ name, get description() { return tool.description; }, input, options: { codemode: false }, execute });
     }
   });
   const names = definitions.map(({ name }) => name);
   const replaced = names.filter((name) => before.has(name));
   log(`registered ${names.length} oh-my-openagent tools (replacing ${replaced.join(", ") || "none"}): ${names.join(", ")}`);
+  for (const name of names) {
+    for (const id of renamedTools(name)) if (before.has(id)) log(`oh-my-openagent's ${name} replaces OpenCode's ${id}, OpenCode 2's name for OpenCode 1.x's ${name} tool`);
+  }
 }
 
 /**

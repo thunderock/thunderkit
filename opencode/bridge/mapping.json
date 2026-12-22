@@ -71,5 +71,8 @@
   "tmux": {
     "child session panes": "unavailable",
     "interactive_bash tool": "bridged"
+  },
+  "renamedNativeTools": {
+    "subagent": "replaced by task"
   }
 }

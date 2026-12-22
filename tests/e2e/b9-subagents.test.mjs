@@ -1,9 +1,10 @@
 // @ts-check
 // oh-my-openagent delegates to subagents and background tasks through the bridge. With only Thunderkit installed, in a
 // session of oh-my-openagent's default agent (Sisyphus):
-// - the scripted model calls oh-my-openagent's `task` for `explore` in the background (offered beside OpenCode's own
-//   `subagent`); a child session whose parent is the Sisyphus session runs explore's scripted reply, with explore's
-//   prompt, the skill the task loads as system text, and without the tools oh-my-openagent switches off for it;
+// - the scripted model calls oh-my-openagent's `task` for `explore` in the background (it replaces OpenCode's own
+//   `subagent`, as it replaced 1.x's `task`); a child session whose parent is the Sisyphus session runs explore's
+//   scripted reply, with explore's prompt, the skill the task loads as system text, and without the tools
+//   oh-my-openagent switches off for it;
 // - when the child finishes, oh-my-openagent wakes the parent, whose `background_output` call returns the child's text;
 // - a second background task whose model request stalls is cancelled with `background_cancel`: the child's work ends
 //   interrupted and its model request is dropped;
@@ -36,6 +37,8 @@ const lastOf = (body, role) => textOf(body.messages.filter((/** @type {any} */ m
 const taskIDs = (body) => [...new Set(body.messages.filter((/** @type {any} */ message) => message.role !== "system").map((/** @type {any} */ message) => textOf(message.content)).join("\n").match(TASK_ID) ?? [])];
 /** The names of the tools a recorded chat request offers. @param {any} chat */
 const offered = (chat) => (chat.body.tools ?? []).map((/** @type {any} */ tool) => tool.function.name);
+/** Whether an OpenCode permission wildcard matches a value. @param {string} pattern @param {string} value */
+const matches = (pattern, value) => new RegExp(`^${pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`, "s").test(value);
 
 /**
  * The scripted model, by what each chat request carries: the children by their task prompts, the parent by its last
@@ -174,14 +177,16 @@ after(async () => {
 /** The chat requests of a child, found by its task prompt. @param {string} marker */
 const childChats = (marker) => run.provider.chats().filter((/** @type {any} */ chat) => lastOf(chat.body, "user").includes(marker));
 
-test("Sisyphus's model gets oh-my-openagent's task beside OpenCode's subagent and launches explore in the background", (t) => {
+test("Sisyphus's model gets oh-my-openagent's task in place of OpenCode's subagent and launches explore in the background", (t) => {
   const first = run.provider.chats()[0];
   const tools = offered(first);
   t.diagnostic(`the parent's first request offers: ${tools.join(", ")}`);
   const task = first.body.tools.find((/** @type {any} */ tool) => tool.function.name === "task");
   assert.ok(task, "oh-my-openagent's task is offered");
   for (const field of ["subagent_type", "run_in_background", "load_skills", "prompt"]) assert.ok(field in task.function.parameters.properties, `task takes ${field}`);
-  assert.ok(tools.includes("subagent"), "OpenCode's own subagent stays beside it (only same-named tools are replaced)");
+  assert.ok(!tools.includes("subagent"), "OpenCode's own subagent is not offered: oh-my-openagent's task replaces it");
+  assert.match(run.server.log(), /\[thunderkit\] oh-my-openagent's task replaces OpenCode's subagent, OpenCode 2's name for OpenCode 1\.x's task tool\n/);
+  assert.equal(run.server.log().split("oh-my-openagent's task replaces OpenCode's subagent").length, 2, "the replacement is logged once");
   const sisyphus = run.agents[0];
   assert.match(sisyphus.id, /Sisyphus/, "oh-my-openagent's default agent is Sisyphus");
   const step = run.stream.recorded.find((/** @type {any} */ event) => event.type === "session.step.started" && event.data?.sessionID === run.session.id);
@@ -204,6 +209,10 @@ test("a child session under the Sisyphus session runs explore's scripted reply, 
   assert.ok(lastOf(chat.body, "user").includes(scenario.marker), "as oh-my-openagent's internal prompt");
   const explore = run.agents.find((/** @type {any} */ agent) => agent.id === "explore");
   assert.ok(lastOf(chat.body, "system").includes(explore.system.split("\n")[0]), "the child's request carries explore's prompt");
+  // oh-my-openagent's own rules for explore deny its `task`, under the action its task tool is checked by.
+  const taskRule = explore.permissions.findLast((/** @type {any} */ rule) => matches(rule.action, "task") && matches(rule.resource, "*"));
+  t.diagnostic(`explore's last rule for task: ${JSON.stringify(taskRule)}`);
+  assert.equal(taskRule?.effect, "deny", "explore's own rules deny oh-my-openagent's task");
   // The skill the task loads (`load_skills`) reaches the child as the prompt's system text.
   const heading = readFileSync(run.skillFile, "utf8").split("\n").find((line) => line.startsWith("# "));
   t.diagnostic(`loaded skill heading: ${JSON.stringify(heading)}`);

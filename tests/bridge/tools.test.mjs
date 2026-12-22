@@ -197,6 +197,22 @@ test("oh-my-openagent's tools replace OpenCode's of the same name as direct tool
   assert.deepEqual(logged, ["registered 2 oh-my-openagent tools (replacing glob): glob, look_at"]);
 });
 
+test("oh-my-openagent's task replaces OpenCode's subagent, its OpenCode 2 name, and says so once", async () => {
+  const subagent = { id: "subagent", name: "subagent", description: "OpenCode's subagent", input: {}, options: { codemode: false }, execute: async () => ({ content: "native" }) };
+  const { ctx, tools } = fakeTools([subagent, { id: "read", name: "read", description: "OpenCode's read", input: {}, execute: async () => ({}) }]);
+  /** @type {string[]} */
+  const logged = [];
+  await registerTools(/** @type {any} */ (ctx), /** @type {any} */ ({ task: { description: "Delegate", args: {}, execute: async () => "launched" } }), (message) => logged.push(message));
+  assert.deepEqual([...tools.keys()].sort(), ["read", "task"]);
+  assert.deepEqual(logged, [
+    "registered 1 oh-my-openagent tools (replacing none): task",
+    "oh-my-openagent's task replaces OpenCode's subagent, OpenCode 2's name for OpenCode 1.x's task tool",
+  ]);
+  const without = fakeTools([subagent]);
+  await registerTools(/** @type {any} */ (without.ctx), /** @type {any} */ ({ look_at: { description: "Look", args: {}, execute: async () => "seen" } }), () => {});
+  assert.ok(without.tools.has("subagent"), "without oh-my-openagent's task, OpenCode's subagent stays");
+});
+
 test("a call the user stops ends as an error at once, whether or not the tool hears the stop", async () => {
   const { ctx, tools } = fakeTools([]);
   /** @type {AbortSignal[]} */

@@ -178,7 +178,7 @@ test("OpenCode's tool list, read through the status tool, holds oh-my-openagent'
     else assert.equal(tool.descriptionSha256, digest(run.omo[name].description), `${name} has oh-my-openagent's description`);
   }
   t.diagnostic(`listed tools: ${[...listed.keys()].join(", ")}`);
-  assert.ok(listed.has("subagent"), "OpenCode's subagent tool stays beside oh-my-openagent's task");
+  assert.ok(!listed.has("subagent"), "OpenCode's subagent is gone: oh-my-openagent's task replaces it, as it replaced 1.x's task");
 });
 
 test("oh-my-openagent's skill tool answers for its own browser skill under OpenCode's rule for that name, and refuses a skill its configuration disables", (t) => {

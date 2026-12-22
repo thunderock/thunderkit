@@ -1,12 +1,14 @@
 // @ts-check
 // OpenCode 1.x and OpenCode 2 name some native tools and their inputs differently. One map holds the differences;
-// permission rules, permission requests and tool hooks each read it in their direction.
+// permission rules, permission requests, tool hooks and the tools that replace native ones each read it in their
+// direction.
 
 /**
  * OpenCode 2's native tools whose OpenCode 1.x name or input fields differ, by OpenCode 2 name: `v1` is the 1.x tool
  * and permission name, `fields` maps 1.x input fields to OpenCode 2's. oh-my-openagent's own `task` tool keeps the
- * 1.x name `task` (`kept`), so 1.x rules and requests for `task` also mean that tool. `patch` takes `patchText`, as
- * 1.x's `apply_patch` did, so only its name differs.
+ * 1.x name `task` (`kept`), so 1.x rules and requests for `task` also mean that tool; while it is registered it
+ * replaces `subagent`, as it replaced 1.x's native `task` (`renamedTools`). `patch` takes `patchText`, as 1.x's
+ * `apply_patch` did, so only its name differs.
  * @type {Record<string, { v1?: string, kept?: boolean, fields?: Record<string, string> }>}
  */
 const NATIVE = {
@@ -48,6 +50,14 @@ export function v2Action(name) {
  * @param {string} id
  */
 export const v1Tool = (id) => NATIVE[id]?.v1 ?? id;
+
+/**
+ * The OpenCode 2 native tools renamed from a 1.x tool name (1.x's `task` is `subagent`); a tool registered under the
+ * 1.x name replaces them, as it replaced the 1.x native tool of its name.
+ * @param {string} name
+ * @returns {string[]}
+ */
+export const renamedTools = (name) => renamedFrom(name).map(([id]) => id);
 
 /**
  * Rename an object's keys; keys the map does not name stay.
