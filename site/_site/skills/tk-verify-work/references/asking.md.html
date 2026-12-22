@@ -1,0 +1,47 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>asking — thunderkit</title><style>
+:root{--bg:#0b0f17;--fg:#e6edf3;--mut:#8b949e;--acc:#f0b429;--card:#111725;--brd:#222b3a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+a{color:var(--acc);text-decoration:none}a:hover{text-decoration:underline}
+.wrap{max-width:820px;margin:0 auto;padding:2.5rem 1.25rem}
+header.site{border-bottom:1px solid var(--brd);margin-bottom:2rem}
+h1{font-size:2rem;margin:.2rem 0}h2{margin-top:2rem;border-bottom:1px solid var(--brd);padding-bottom:.3rem}
+.tag{display:inline-block;font-size:.72rem;color:var(--acc);border:1px solid var(--acc);border-radius:99px;padding:.05rem .55rem;margin-right:.4rem}
+.mut{color:var(--mut)}
+.card{background:var(--card);border:1px solid var(--brd);border-radius:10px;padding:1rem 1.25rem;margin:.8rem 0}
+.card h3{margin:.1rem 0}
+pre,code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+pre{background:#0d1220;border:1px solid var(--brd);border-radius:8px;padding:1rem;overflow:auto;font-size:.85rem}
+code{background:#0d1220;border-radius:4px;padding:.08rem .35rem;font-size:.88em}
+.tbl{overflow-x:auto;margin:1rem 0;max-width:100%}
+pre{max-width:100%}
+code{overflow-wrap:anywhere}
+pre code{overflow-wrap:normal}
+.tbl table{margin:0}
+table{border-collapse:collapse;width:100%;margin:1rem 0;font-size:.9rem}
+th,td{border:1px solid var(--brd);padding:.45rem .6rem;text-align:left;vertical-align:top}
+th{background:#0d1220}
+nav.top a{margin-right:1rem}
+footer{margin-top:3rem;padding-top:1rem;border-top:1px solid var(--brd);color:var(--mut);font-size:.85rem}
+</style></head>
+<body><div class="wrap"><header class="site"><h1><a href="../../../index.html">⏩ thunderkit</a></h1>
+<p class="mut">Opinionated multi-model delegation for very large repos.</p>
+<nav class="top"><a href="../../../index.html">Home</a><a href="../../../north-star.html">North Star</a><a href="../../../roster.html">Model Roster</a><a href="https://github.com/thunderock/thunderkit">GitHub</a></nav></header>
+<h1 id="asking-the-user">Asking the user</h1>
+<p>Every Thunderkit skill that needs a decision from the user asks through OpenCode&#x27;s native <code>question</code> tool, so the user picks an answer instead of typing one. This file is the shared rule; skills link to it rather than restating it.</p>
+<h2 id="the-question-tool">The <code>question</code> tool</h2>
+<p>One call carries <code>questions</code>, a list in which each entry is one decision:</p>
+<div class='tbl'><table><thead><tr><th>Field</th><th>Content</th></tr></thead><tbody><tr><td><code>header</code></td><td>a short title for the decision</td></tr><tr><td><code>question</code></td><td>the question, in one sentence</td></tr><tr><td><code>options</code></td><td>the choices, each with a <code>label</code> and a <code>description</code></td></tr><tr><td><code>multiple</code></td><td><code>true</code> only when the user may pick more than one option</td></tr></tbody></table></div>
+<p>The answer to each question is the label of every option picked, or the text the user typed: OpenCode adds a &quot;Type your own answer&quot; choice to every question by itself.</p>
+<p>The tool name is a routing hint, not proof the tool is loaded. OpenCode checks the <code>question</code> permission before it asks, and denies it to its built-in <code>general</code> subagent. A subagent&#x27;s reply goes to the agent that started it, not to the user: it returns the question and its options, and that agent asks. If the call fails or the tool is absent or denied, use the fallback below; never invent a tool name.</p>
+<h2 id="option-rules">Option rules</h2>
+<ul><li>One decision per question; independent questions may share one call.</li><li>Two to four real options, the recommended one first.</li><li>Keep each label exactly the value it stands for (a catalog key, <code>yes</code>, a path), so the answer</li></ul>
+<p>  comes back as that value. Say why an option is recommended in its description, never by   changing its label.</p>
+<ul><li>Options go in the choice list, never written into the question text.</li><li>Never add an option for free text; accept typed text even when it matches no option.</li><li>Model choices list catalog keys from <code>references/models.json</code>, never invented keys.</li></ul>
+<h2 id="numbered-list-fallback">Numbered-list fallback</h2>
+<p>Only when the <code>question</code> tool cannot be used: ask the question in one sentence, then a numbered list of the same options with the recommended one first, ending with <code>N) Something else - type your answer</code>. A reply by number, by option text or in free text is valid.</p>
+<p>Non-interactive runs (no user present) never block on a question: record the decision as <code>unknown</code> and stop at the first gate that needs it. OpenCode cancels a question in such a run and suggests carrying on with assumptions; Thunderkit does not. A question the user dismisses is <code>unknown</code> too.</p>
+<footer>Generated from <code>skills/*/SKILL.md</code> — do not edit by hand. MIT.</footer>
+</div></body></html>

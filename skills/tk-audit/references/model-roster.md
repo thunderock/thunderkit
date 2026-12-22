@@ -122,7 +122,7 @@ capture a **resumable id** so a stalled lane can be steered or resumed:
 
 | Harness | One-shot dispatch (JSON) | Resumable id | Resume |
 |---|---|---|---|
-| **OpenCode** | `opencode run --format json -m <provider>/<model> "<prompt>"` | `sessionID` from the JSON events | `opencode run -s <session_id>` |
+| **OpenCode** | `opencode run --format json -m <provider>/<model> "<prompt>"` | `sessionID` from the JSON events | `opencode run -s <session_id>`, after `opencode session export --sanitize <session_id>` finds it (`-s` starts a new session for an unknown id) |
 
 Grant the executor every permission the lane needs before the dispatch (the project's OpenCode
 permission configuration, or `--auto`, which approves what is not explicitly denied): a permission
