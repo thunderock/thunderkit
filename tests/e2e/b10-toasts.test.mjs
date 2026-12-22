@@ -129,9 +129,11 @@ before(async () => {
   await run.toasts.ready;
   run.registeredBeforeSubscribing = REGISTERED.test(run.server.log());
   await waitForLog(run.server.log, LOADED, 600_000);
-  // Thunderkit's terminal-UI plugin from the installed package, given OpenCode's RPC client protocol over the server.
+  // Thunderkit's terminal-UI plugin from the installed package, given OpenCode's RPC client protocol over the server and,
+  // as its current location, the server's information about the project, as OpenCode's terminal UI holds it.
   const entry = (await waitForLog(run.server.log, PLUGIN, 30_000))[1];
   run.tui = (await import(new URL("tui.js", entry).href)).default;
+  run.location = await connect(run.server).request("GET", "/api/location");
   run.shown = [];
   run.tuiStreams = [];
   const rpc = (/** @type {any} */ definition) => ({
@@ -144,7 +146,7 @@ before(async () => {
       },
     },
   });
-  run.stopTui = await run.tui.setup({ client: { rpc }, ui: { toast: { show: (/** @type {any} */ options) => void run.shown.push(options) } } });
+  run.stopTui = await run.tui.setup({ location: run.location, client: { rpc }, ui: { toast: { show: (/** @type {any} */ options) => void run.shown.push(options) } } });
   await Promise.all(run.tuiStreams.map((/** @type {any} */ stream) => stream.ready));
   run.client = connect(run.server);
   run.stream = run.client.events();
@@ -229,6 +231,7 @@ test("the todo continuation's countdown toasts arrive in order, one per second i
 
 test("Thunderkit's terminal-UI plugin, installed from the packed build, shows each toast with OpenCode's toast", (t) => {
   t.diagnostic(`shown by the terminal-UI plugin: ${run.shown.length} of the ${seen().length} the subscriber saw`);
+  assert.equal(run.location.directory, run.sandbox.work, "the terminal UI is in the project oh-my-openagent runs in");
   // It listened after the subscriber did, so it shows the toasts sent since then: the end of the subscriber's list.
   assert.deepEqual(run.shown, seen().slice(seen().length - run.shown.length));
   for (const toast of [scenario.toasts.ultrawork, ...scenario.toasts.countdown]) {

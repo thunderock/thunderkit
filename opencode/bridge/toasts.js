@@ -1,7 +1,7 @@
 // @ts-check
 // oh-my-openagent's toasts. OpenCode 1.x showed a plugin's `tui.showToast` in its terminal UI; OpenCode 2 gives server
 // plugins no toast and terminal-UI plugins `ui.toast.show`. So the server plugin publishes each toast as an RPC event,
-// `rpc.thunderkit.toast`, and the terminal-UI plugin (`opencode/tui.js`) shows each one it receives.
+// `rpc.thunderkit.toast`, and the terminal-UI plugin (`opencode/tui.js`) shows each one that comes from its location.
 
 /** The RPC definition both plugins use: no methods, one event that carries an OpenCode 1.x toast. */
 export const TOASTS = {
@@ -64,11 +64,16 @@ export async function registerToasts(ctx, log) {
 /** @typedef {Awaited<ReturnType<typeof registerToasts>>} Toasts */
 
 /**
- * The terminal-UI side: show each toast event the server plugin publishes with OpenCode's own toast. Returns the
- * cleanup that stops listening.
- * @param {{ client: { rpc: (definition: typeof TOASTS) => { events: { on: (name: "toast", handler: (event: { data: any }) => void) => () => void } } }, ui: { toast: { show: (options: any) => void } } }} ctx
+ * The terminal-UI side: show each toast event the server plugin publishes with OpenCode's own toast, when the event
+ * comes from the location the terminal UI is in (its current location, read as each toast arrives), as OpenCode 1.x
+ * showed a toast only in the terminal UI of the instance that sent it. One server can run several locations, and its
+ * event stream carries every location's toasts. Returns the cleanup that stops listening.
+ * @param {{ location?: { directory: string }, client: { rpc: (definition: typeof TOASTS) => { events: { on: (name: "toast", handler: (event: { location?: { directory: string }, data: any }) => void) => () => void } } }, ui: { toast: { show: (options: any) => void } } }} ctx
  */
 export function showToasts(ctx) {
-  const stop = ctx.client.rpc(TOASTS).events.on("toast", (event) => ctx.ui.toast.show(event.data));
+  const stop = ctx.client.rpc(TOASTS).events.on("toast", (event) => {
+    const here = ctx.location;
+    if (here !== undefined && event.location?.directory === here.directory) ctx.ui.toast.show(event.data);
+  });
   return () => stop();
 }

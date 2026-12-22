@@ -1,6 +1,6 @@
 // @ts-check
 // oh-my-openagent's toasts: the server plugin publishes each `tui.showToast` as an RPC event, and the terminal-UI
-// plugin shows each event it receives with OpenCode's toast.
+// plugin shows each event from its location with OpenCode's toast.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import tui from "../../opencode/tui.js";
@@ -82,13 +82,14 @@ test("a toast OpenCode refuses is logged with the reason and answered with an er
   ]);
 });
 
-test("the terminal-UI plugin shows each toast event with OpenCode's toast and stops listening on cleanup", async () => {
+test("the terminal-UI plugin shows each toast event from its location with OpenCode's toast and stops listening on cleanup", async () => {
   /** @type {any[]} */
   const subscribed = [];
   /** @type {any[]} */
   const shown = [];
   let stopped = 0;
   const ctx = {
+    location: { directory: "/work", project: { id: "prj_work", directory: "/work", canonical: "/work" } },
     client: {
       rpc: (/** @type {any} */ definition) => ({
         events: {
@@ -115,4 +116,42 @@ test("the terminal-UI plugin shows each toast event with OpenCode's toast and st
   assert.equal(typeof cleanup, "function");
   await /** @type {() => unknown} */ (cleanup)();
   assert.equal(stopped, 1);
+});
+
+test("a terminal UI shows no toast from another location, nor before it has a location, and reads its location as each toast arrives", async () => {
+  /** @type {(event: any) => void} */
+  let deliver = () => {};
+  /** @type {any[]} */
+  const shown = [];
+  /** @type {{ directory: string } | undefined} the terminal UI's current location, which changes when it moves */
+  let current;
+  const ctx = {
+    get location() {
+      return current;
+    },
+    client: {
+      rpc: () => ({
+        events: {
+          on: (/** @type {string} */ _name, /** @type {(event: any) => void} */ handler) => {
+            deliver = handler;
+            return () => {};
+          },
+        },
+      }),
+    },
+    ui: { toast: { show: (/** @type {any} */ options) => void shown.push(options) } },
+  };
+  await tui.setup(ctx);
+  /** @param {string | undefined} directory @param {string} message */
+  const toast = (directory, message) => deliver({ type: TOAST_EVENT, ...(directory === undefined ? {} : { location: { directory } }), data: { message, variant: "info" } });
+  toast("/a", "before the terminal UI has a location");
+  current = { directory: "/a" };
+  toast("/a", "from a");
+  toast("/b", "from b");
+  toast("/a/sub", "from a directory inside a");
+  toast(undefined, "from no location");
+  current = { directory: "/b" };
+  toast("/a", "from a after the move");
+  toast("/b", "from b after the move");
+  assert.deepEqual(shown.map((options) => options.message), ["from a", "from b after the move"]);
 });
