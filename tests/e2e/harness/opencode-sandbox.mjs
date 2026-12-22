@@ -42,9 +42,10 @@ export function sandboxBase() {
 /**
  * The scripted provider's models default to `SCRIPTED_MODELS` (model `m1` with its `high` variant). oh-my-openagent's
  * user configuration is `omo` with `REMOTE_MCP_SERVERS` as its disabled MCP servers unless `omo` lists its own.
- * @param {{ plugins: readonly string[], providerUrl: string, registry?: string, omo?: Record<string, unknown>, models?: Record<string, unknown> }} options
+ * `config` adds top-level keys to OpenCode's configuration (`policies`, for one).
+ * @param {{ plugins: readonly string[], providerUrl: string, registry?: string, omo?: Record<string, unknown>, models?: Record<string, unknown>, config?: Record<string, unknown> }} options
  */
-export function createSandbox({ plugins, providerUrl, registry, omo, models = SCRIPTED_MODELS }) {
+export function createSandbox({ plugins, providerUrl, registry, omo, models = SCRIPTED_MODELS, config = {} }) {
   const root = mkdtempSync(join(sandboxBase(), "opencode-sandbox-"));
   const dirs = Object.fromEntries(["home", "config", "data", "cache", "state", "tmp", "work"].map((name) => [name, join(root, name)]));
   for (const dir of Object.values(dirs)) mkdirSync(dir, { recursive: true });
@@ -62,6 +63,7 @@ export function createSandbox({ plugins, providerUrl, registry, omo, models = SC
     },
     model: "scripted/m1",
     plugins,
+    ...config,
   }, null, 2)}\n`);
   if (registry !== undefined) writeFileSync(join(dirs.home, ".npmrc"), `registry=${registry}\n`);
   // OpenCode-only settings such as the disabled MCP servers sit under "[opencode]" in oh-my-openagent's configuration.
