@@ -1,0 +1,31 @@
+{
+  "model": "scripted/m1",
+  "agents": ["OpenCode-Builder", "atlas", "build", "explore", "hephaestus", "librarian", "metis", "momus", "multimodal-looker", "oracle", "plan", "prometheus", "sisyphus", "sisyphus-junior"],
+  "categories": ["artistry", "deep", "quick", "ultrabrain", "unspecified-high", "unspecified-low", "visual-engineering", "writing"],
+  "agent": "build",
+  "disabledHooks": ["todo-continuation-enforcer"],
+  "todos": [
+    { "content": "Write the parser", "priority": "high" },
+    { "content": "Test the parser", "priority": "medium" }
+  ],
+  "prompts": {
+    "plan": "Plan the parser work as two todos, then stop.",
+    "check": "Which todos are still open?",
+    "resume": "Carry on with the parser."
+  },
+  "replies": {
+    "planned": "Two todos written; stopping here.",
+    "checked": "Both todos are still open.",
+    "continued": "Both todos are still open after the compaction; carrying on.",
+    "other": "Scenario finished."
+  },
+  "tokenLimitError": "The conversation is over the token limit: 250000 tokens > 200000 maximum.",
+  "summaryTemplate": "<template>\n## Objective",
+  "contextMarkers": [
+    "When summarizing this session, keep the result compact and continuation-focused.",
+    "## 8. Delegated Agent Sessions"
+  ],
+  "continuation": "Continue if you have next steps, or stop and ask for clarification if you are unsure how to proceed.",
+  "turnGapMs": 800,
+  "quietMs": 4000
+}
