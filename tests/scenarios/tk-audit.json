@@ -23,6 +23,26 @@
         }
       },
       {
+        "name": "audit on OpenCode needs no capability snapshot or OMO lock",
+        "operation": "audit",
+        "config": "opencode",
+        "capabilities": null,
+        "expect": {
+          "decision": "owned",
+          "reason_code": "owned_policy",
+          "target_ecosystem": null,
+          "target_selector": null,
+          "target_mode": null,
+          "exit": 0,
+          "requested_bindings": {
+            "planner": "opus5",
+            "executors": ["fable51", "opus5"],
+            "reviewers": ["fable51", "opus5"]
+          }
+        },
+        "sections": ["Delegation", "Fallback"]
+      },
+      {
         "name": "disabled delegation retains all explicit choices without native evidence",
         "operation": "audit",
         "config": "delegation_off",
@@ -90,9 +110,9 @@
         }
       },
       {
-        "name": "production readiness is not an audit operation alias",
-        "operation": "omh-production-audit",
-        "config": "hermes",
+        "name": "OMO review-work is not an audit operation alias",
+        "operation": "review-work",
+        "config": "opencode",
         "capabilities": null,
         "expect": {
           "decision": "blocked",

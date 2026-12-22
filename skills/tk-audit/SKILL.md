@@ -1,7 +1,7 @@
 ---
 name: tk-audit
 description: "Use to check a milestone actually achieved its intent before archiving: aggregates every lane's verification, checks cross-lane integration and requirements coverage across all model families, and fails closed on orphaned or unverified requirements."
-compatibility: "Python 3.11+ for the bundled read-only resolver; explicit project model selections and supported, model-bound read-only reviewer channels. Optional evidence assessment requires the pinned OMH peer on Hermes with verified provenance, tools and reviewer bindings."
+compatibility: "OpenCode 2 with Thunderkit's plugin. Python 3.11+ for the bundled read-only resolver; explicit project model selections and model-bound read-only reviewer channels whose verified responses cover the required families. No oh-my-openagent target: Thunderkit owns the complete audit."
 metadata:
   thunderkit-role: "audit"
   thunderkit-tier: "deliver"
@@ -31,8 +31,8 @@ Preserve all three classes, explicit reviewer order, literal `"all"`, `review_fa
   retain reachable candidates and unavailable optional candidates with their actual outcomes.
   A model explicitly required elsewhere does not become optional through `"all"`.
 - Count catalog families of actual identity-verified responding reviewers, not configured
-  labels, providers, harnesses or native slots. Opus 4.8, Opus 5 and Fable 5.1 are one
-  `anthropic` family; Sol is `openai`. The unchanged minimum must independently be met.
+  labels, providers, harnesses or native slots. Opus 5 and Fable 5.1 are one `anthropic`
+  family; Sol is `openai`. The unchanged minimum must independently be met.
 - Establish each lane author's actual family from genuine run evidence and require a
   responding reviewer family different from that author. Missing author or reviewer identity
   is unverified. Use separate read-only reviewer sessions, not the author's session.
@@ -52,49 +52,30 @@ this loaded skill and `PROJECT_ROOT` to the actual audited project/worktree. Use
 skill's own `scripts/` and `references/`; missing support files block routing rather than
 trigger a search of sibling installations or a repository checkout.
 
-For native consideration, `CAPABILITIES` names current project-contained host descriptors,
-loaded provenance, tools and effective reviewer bindings. Config and capability paths must
-resolve inside the explicit project root, with no symlink escape and no credential contents.
+The audit has no oh-my-openagent (OMO) target, so it needs no capability snapshot or OMO lock.
+The resolver still validates the model selections and records `owned` / `owned_policy`, or
+`owned` / `disabled` with delegation off; the config path must resolve inside the explicit
+project root, with no symlink escape:
 
 ```sh
 python3 "$SKILL_ROOT/scripts/tk-resolve.py" \
   --skill tk-audit --operation audit --project-root "$PROJECT_ROOT" \
-  --config "$PROJECT_ROOT/.thunderkit/config.json" --capabilities "$CAPABILITIES" --json
+  --config "$PROJECT_ROOT/.thunderkit/config.json" --json
 ```
 
-With `delegation: off` or no enabled audit target, omit `--capabilities`: the local resolver
-still validates choices but dispatches nothing. Do not run native discovery, loading,
-routing helpers, doctor or installers on the off path.
+The resolver dispatches nothing; run no discovery, loading, routing helpers or installers for
+the audit. No OMO skill is an audit target or a milestone verdict: OMO `review-work` reviews one
+change set through one gate reviewer, which is narrower than complete milestone requirements
+coverage, so never alias it to this audit or load it to fill a missing reviewer or family.
 
-The sole optional target is `omh:reviewer/omh-verification-gate`, mode **`component`**, on
-Hermes: package `oh-my-hermes@2.0.3`, selector `reviewer/omh-verification-gate`, bare skill
-name `omh-verification-gate`, canonical manifest identity `verification-gate`. Require
-`tool:skill` and `model-binding:reviewers`. Verify the pinned package/source/version, bundle
-root containing `manifest.json`, loaded entrypoint and actual SHA-256 of every required file,
-including `guide/omh-routing/references/skill-common-rail.md` under the peer's skills root.
-The bundle root is not `HERMES_HOME`. A listing, self-reported digest, missing companion or
-quarantined skill cannot qualify it.
-
-Only after `delegate` and dispatch consent, invoke the verified categorized selector through
-the host's actual supported reviewer channel, bound to its selected member. Supply a bounded
-read-only evidence-gap question, the common audit target and the whole requirements inventory.
-The component may assess supplied evidence and return findings only: no code edits, fixes,
-test execution, archive transition, new workflow, config mutation or delivery authority.
-If that boundary cannot be enforced, do not invoke it. `omh-production-audit` is explicitly
-not equivalent: production readiness is narrower than complete milestone requirements coverage.
-No OMO audit target exists; OpenCode/Codex must use the guarded owned procedure, not an alias.
-
-Every model-bearing action, including owned/fallback assessment and controller synthesis,
-requires a real channel whose effective provider/wire-model and supported effort match a
-selected reviewer. Preserve each selected member's ordered association; config validation,
-prompt labels and skill loading alone do not bind channels. Use proven effective mappings,
-not an invented `task(model=...)` argument or the arbitrary current root model. Do not assume
-a running root changes after a config edit. Hermes has no catalog Sol mapping; a compatible
-native subset under `"all"` cannot stand in for the remaining reviewer family.
-
-Use an already-proven nonmutating Hermes binding; this read-only assessment does not call
-`omh_delegate_route` or reconfigure shared homes. Never change global settings, auth,
-provider/effort choices or fallback chains to force readiness.
+Every model-bearing action, including assessment and controller synthesis, requires a real
+channel whose effective provider/wire-model and supported effort match a selected reviewer.
+Preserve each selected member's ordered association; config validation, prompt labels and skill
+loading alone do not bind channels. Use proven effective agent/category mappings, not an
+invented `task(model=...)` argument or the arbitrary current root model. Do not assume a running
+root changes after a config edit. A compatible same-family subset under `"all"` cannot stand in
+for the remaining reviewer family. Use an already-proven nonmutating binding; never change
+global settings, auth, provider/effort choices or fallback chains to force readiness.
 
 Preserve the resolver's fixed decision record unchanged: requested/effective bindings,
 null pre-invocation observation, target, reason and evidence paths. Exit 0 means routing was
@@ -132,9 +113,9 @@ dispatch. Record invocation failures/results separately, never rewrite the routi
    seams, including absent/unsafe/unavailable integration checks. Preserve useful lane passes
    without promoting them to integration success.
 5. **Collect independent full-set assessments.** Each selected reviewer checks the complete
-   matrix and seams, not only its native component's subset. Retain no-finding responses,
-   disagreements, failures and the actual responding family count. Native findings may expose
-   gaps but Thunderkit decides acceptance under the unchanged requirements and family gates.
+   matrix and seams, not a subset of them. Retain no-finding responses, disagreements, failures
+   and the actual responding family count. OMO findings in the lane evidence may expose gaps,
+   but Thunderkit decides acceptance under the unchanged requirements and family gates.
 6. **Reconcile without repairing.** Name correction owners and missing evidence. Return needed
    verification or UAT to the appropriate available sibling stage with its normal permissions;
    do not manufacture evidence, modify code, weaken tests or start an automatic fix loop.
@@ -182,15 +163,15 @@ via `tk-memory`; it does not itself archive, push, publish, create a PR or merge
 
 ## Fallback
 
-- `owned`/off/no enabled target or a named native denial uses the same complete owned audit
+- `owned` (the audit has no OMO target) or `owned` / `disabled` uses the complete owned audit
   only through genuinely bound selected reviewer channels, including synthesis. Valid choices
   alone are not execution readiness. Missing configuration, required binding/reviewer/family
-  leaves a separate blocked outcome even if the resolver computed an owned/fallback route.
-- Preserve the exact failed native gate. Missing peers, unsupported hosts, tampered bytes or
-  absent companions permit no install, doctor, guessed alias, silent model substitution or
-  undeclared production workflow. Give operator guidance without changing configuration.
-- On an uncertain timeout or in-flight component, preserve known session IDs, artifacts and
-  partial output as unknown/unverified. Inspect that same session and establish its outcome
+  leaves a separate blocked outcome even if the resolver computed an owned route.
+- Missing tools, channels or evidence permit no install, guessed alias, silent model
+  substitution or substitute OMO workflow. Give operator guidance without changing
+  configuration.
+- On an uncertain timeout or in-flight reviewer session, preserve known session IDs, artifacts
+  and partial output as unknown/unverified. Inspect that same session and establish its outcome
   and ownership before any retry, replacement or fallback. If uncertain, remain blocked;
   never create a duplicate owner merely because a response did not arrive.
 - Before any handoff to `tk-review`, `tk-verify-work`, `tk-memory`, `tk-router` or another
