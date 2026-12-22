@@ -191,7 +191,8 @@ class SkillScenarioTests(unittest.TestCase):
 
     def test_recipes_when_source_bindings_or_trust_are_denied(self) -> None:
         rows: tuple[tuple[str, str, Route], ...] = (
-            ("opencode_omo_full", "canonical", ("blocked", "model_mismatch", "omo", "ulw-plan", 1)),
+            # The host reports the canonical executors in another order, and another legacy executor.
+            ("opencode_omo_full", "canonical", ("blocked", "capability_missing", "omo", "ulw-plan", 1)),
             ("opencode_omo_full", "legacy", ("blocked", "model_mismatch", "omo", "ulw-plan", 1)),
             ("opencode_omo_legacy", "legacy_opencode", READY),
             ("peer_missing", "delegation_off", ("owned", "disabled", None, None, 0)),
@@ -213,15 +214,20 @@ class SkillScenarioTests(unittest.TestCase):
         self.ready["capabilities"] = "peer_missing"
         self.expect_failure("peer_missing")
 
-    def test_requested_choices_when_all_or_unmapped_are_preserved(self) -> None:
-        for profile, expected in (("opencode_all", READY), ("sol", ("blocked", "model_mismatch", "omo", "ulw-plan", 1))):
-            candidate = case("opencode_omo_full", expected, profile)
-            mapping(candidate["expect"])["requested_bindings"] = (
-                {"planner": "opus5", "executors": ["fable51", "opus5"], "reviewers": "all"} if profile == "opencode_all"
-                else {"planner": "sol", "executors": ["sol"], "reviewers": ["sol"]})
-            self.groups["happy"] = [candidate]
-            status, output = self.run_scenarios()
-            self.assertEqual(status, 0, output)
+    def test_requested_choices_when_all_or_sol_are_preserved(self) -> None:
+        # Sol binds through its OpenCode mapping; a host reporting other models than the selection is refused.
+        rows: tuple[tuple[str, str, Route], ...] = (
+            ("opencode_omo_full", "opencode_all", READY), ("opencode_omo_sol", "sol", READY),
+            ("opencode_omo_full", "sol", ("blocked", "model_mismatch", "omo", "ulw-plan", 1)))
+        for recipe, profile, expected in rows:
+            with self.subTest(recipe=recipe, profile=profile):
+                candidate = case(recipe, expected, profile)
+                mapping(candidate["expect"])["requested_bindings"] = (
+                    {"planner": "opus5", "executors": ["fable51", "opus5"], "reviewers": "all"} if profile == "opencode_all"
+                    else {"planner": "sol", "executors": ["sol"], "reviewers": ["sol"]})
+                self.groups["happy"] = [candidate]
+                status, output = self.run_scenarios()
+                self.assertEqual(status, 0, output)
 
     def test_configless_and_unknown_operation_results(self) -> None:
         for config, recipe, operation in ((None, None, None), ("opencode", None, None), ("opencode", "opencode_omo_full", "unknown")):

@@ -105,7 +105,7 @@ class ResolutionCliTests(unittest.TestCase):
             self.assertEqual(result["evidence_paths"], ["config.json"])
 
     def test_invalid_config_when_delegation_is_off(self) -> None:
-        self.fixture.config.update(delegation="off", ecosystems=["foreign"])
+        self.fixture.config.update(delegation="off", ecosystems=["omo", "omo"])
         self.cli(self.fixture.arguments(), 2)
 
     def test_unknown_requests_and_missing_arguments_when_parsing_cli(self) -> None:
@@ -241,14 +241,30 @@ class ResolutionCliTests(unittest.TestCase):
         f.loaded["sha256"] = hashlib.sha256(b"tampered").hexdigest()
         self.assertEqual(self.cli(f.arguments())["reason_code"], "source_mismatch")
 
-    def test_model_denial_when_known_key_is_out_of_class_or_unmapped_on_host(self) -> None:
-        for key, slot in (("fable51", "root"), ("sol", "momus"), ("opus48", "oracle")):
-            f = Fixture(self.root)
-            mapping(f.config["classes"])["reviewers"] = "all"
-            model = mapping(mapping(f.catalog["models"])[key])
-            mapping(mapping(f.snapshot["model_bindings"])[slot])["members"] = [
-                {"catalog_key": key, "provider": model["provider"], "model_id": model["model_id"]}]
-            self.assertEqual(self.cli(f.arguments(), 1)["reason_code"], "model_mismatch")
+    def test_model_denial_when_key_is_out_of_class_retired_or_not_the_host_identity(self) -> None:
+        # fable51 is outside the planner class; Bedrock without OpenCode's provider id is not the host's identity;
+        # opus48 left the catalog. Sol through its OpenCode mapping binds.
+        rows: tuple[tuple[str, str, str, str, int], ...] = (
+            ("fable51", "root", "amazon-bedrock", "us.anthropic.claude-fable-5-1", 1),
+            ("opus5", "momus", "bedrock", "us.anthropic.claude-opus-5", 1),
+            ("opus48", "oracle", "anthropic", "claude-opus-4-8", 1),
+            ("sol", "momus", "openai", "gpt-5.6-sol", 0))
+        for key, slot, provider, model_id, code in rows:
+            with self.subTest(key=key, provider=provider):
+                f = Fixture(self.root)
+                mapping(f.config["classes"])["reviewers"] = "all"
+                mapping(mapping(f.snapshot["model_bindings"])[slot])["members"] = [
+                    {"catalog_key": key, "provider": provider, "model_id": model_id}]
+                result = self.cli(f.arguments(), code)
+                self.assertEqual((result["decision"], result["reason_code"]),
+                                 ("delegate", "compatible") if code == 0 else ("blocked", "model_mismatch"))
+
+    def test_retired_model_key_when_configured_names_its_replacement(self) -> None:
+        # Given a project config that still selects a model the catalog retired.
+        mapping(self.fixture.config["classes"])["planner"] = "opus48"
+        # When resolving, then the config is invalid and the detail names the replacement key.
+        result = self.cli(self.fixture.arguments(), 2)
+        self.assertIn("'opus48' was removed from the catalog; choose 'opus5' instead", result["detail"])
 
     def test_home_shape_when_malformed_inputs_must_not_raise_tracebacks(self) -> None:
         f = Fixture(self.root, "opencode", "tk-execute")

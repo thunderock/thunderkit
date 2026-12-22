@@ -315,7 +315,7 @@ class DependencyTests(unittest.TestCase):
         requested = json_object(bindings["requested"])
         checks: dict[str, tuple[JsonValue, JsonValue]] = {
             "schema_version": (record.get("schema_version"), 1),
-            "planner": (requested.get("planner"), "opus48"),
+            "planner": (requested.get("planner"), "opus5"),
             "executors": (requested.get("executors"), ["fable51", "opus5"]),
             "reviewers": (requested.get("reviewers"), ["sol", "opus5"]),
             "observed": (bindings.get("observed"), None),

@@ -10,39 +10,38 @@ from model_config_fixtures import CATALOG, LIVE, REFERENCES, ROOT, SENSITIVE, Js
 
 class ModelConfigCatalogTests(ModelConfigCase):
     def test_all_reviewers_include_models_outside_planner_and_executors(self) -> None:
-        cfg, _ = self.normalize({"classes": {"planner": "opus48", "executors": ["opus48"],
+        cfg, _ = self.normalize({"classes": {"planner": "opus5", "executors": ["opus5"],
                                              "reviewers": "all"}})
         before = deepcopy(cfg)
         selected = self.api.selected_models(cfg, self.catalog)
-        self.assertEqual(selected, {"planner": "opus48", "executors": ["opus48"],
-                                    "reviewers": ["fable51", "opus48", "opus5", "sol"],
-                                    "reviewers_mode": "all", "explicit": ["opus48"],
-                                    "candidates": ["fable51", "opus48", "opus5", "sol"]})
+        self.assertEqual(selected, {"planner": "opus5", "executors": ["opus5"],
+                                    "reviewers": ["fable51", "opus5", "sol"],
+                                    "reviewers_mode": "all", "explicit": ["opus5"],
+                                    "candidates": ["fable51", "opus5", "sol"]})
         self.assertEqual(cfg, before)
         self.assertEqual(self.catalog, CATALOG)
 
     def test_explicit_selections_keep_order_and_deduplicate_required_keys(self) -> None:
-        cfg, _ = self.normalize({"classes": {"planner": "opus5", "executors": ["sol", "opus48"],
+        cfg, _ = self.normalize({"classes": {"planner": "opus5", "executors": ["sol", "fable51"],
                                              "reviewers": ["sol", "opus5"]}})
         selected = self.api.selected_models(cfg, self.catalog)
-        self.assertEqual(selected, {"planner": "opus5", "executors": ["sol", "opus48"],
+        self.assertEqual(selected, {"planner": "opus5", "executors": ["sol", "fable51"],
                                     "reviewers": ["sol", "opus5"], "reviewers_mode": "explicit",
-                                    "explicit": ["opus48", "opus5", "sol"], "candidates": []})
+                                    "explicit": ["fable51", "opus5", "sol"], "candidates": []})
 
     def test_family_lookup_uses_family_not_provider(self) -> None:
-        for key, family in (("opus48", "anthropic"), ("opus5", "anthropic"),
-                            ("fable51", "anthropic"), ("sol", "openai")):
+        for key, family in (("opus5", "anthropic"), ("fable51", "anthropic"), ("sol", "openai")):
             with self.subTest(key=key):
                 self.assertEqual(self.api.family_of(key, self.catalog), family)
 
     def test_distinct_families_deduplicate_and_accept_empty_input(self) -> None:
-        for keys, expected in (([], set()), (["opus48", "opus5", "fable51"], {"anthropic"}),
+        for keys, expected in (([], set()), (["opus5", "fable51"], {"anthropic"}),
                                (["sol", "opus5", "sol"], {"openai", "anthropic"})):
             with self.subTest(keys=keys):
                 self.assertEqual(self.api.distinct_families(iter(keys), self.catalog), expected)
 
     def test_menu_annotates_availability_without_filtering_or_choosing(self) -> None:
-        for availability in (None, {}, {"opus48": "reachable", "sol": "unreachable"}):
+        for availability in (None, {}, {"opus5": "reachable", "sol": "unreachable"}):
             with self.subTest(availability=availability):
                 before = deepcopy(availability)
                 rows = self.api.menu(self.catalog, availability)
@@ -65,23 +64,23 @@ class ModelConfigCatalogTests(ModelConfigCase):
                 catalog = deepcopy(CATALOG)
                 models = catalog["models"]
                 assert isinstance(models, dict)
-                metadata = models["opus48"]
+                metadata = models["opus5"]
                 assert isinstance(metadata, dict)
                 del metadata[field]
                 self.assertIn(field, self.error_detail(lambda: self.api.menu(catalog)))
 
     def test_all_consumers_reject_malformed_unselected_catalog_entries(self) -> None:
-        config: JsonObject = {"classes": {"planner": "opus48", "executors": ["opus48"], "reviewers": ["opus48"]}}
+        config: JsonObject = {"classes": {"planner": "opus5", "executors": ["opus5"], "reviewers": ["opus5"]}}
         duplicate: list[JsonValue] = [
-            {"harness": "codex", "provider": "openai-codex", "model_id": "gpt-5.6-sol"}] * 2
+            {"harness": "opencode", "provider": "openai", "model_id": "gpt-5.6-sol"}] * 2
         invalid: dict[str, list[JsonValue]] = {
             **{field: [None, "", " ", "anthropic ", 1, [], {}]
                for field in ("label", "provider", "model_id", "family")},
-            "harnesses": [None, [], "codex", ["codex"], [{}],
-                          [{"harness": "codex", "provider": "openai-codex"}],
-                          [{"harness": "", "provider": "openai-codex", "model_id": "gpt-5.6-sol"}],
-                          [{"harness": "codex", "provider": "", "model_id": "gpt-5.6-sol"}],
-                          [{"harness": "codex", "provider": "openai-codex", "model_id": None}], duplicate],
+            "harnesses": [None, [], "opencode", ["opencode"], [{}],
+                          [{"harness": "opencode", "provider": "openai"}],
+                          [{"harness": "", "provider": "openai", "model_id": "gpt-5.6-sol"}],
+                          [{"harness": "opencode", "provider": "", "model_id": "gpt-5.6-sol"}],
+                          [{"harness": "opencode", "provider": "openai", "model_id": None}], duplicate],
         }
         for field, values in invalid.items():
             for value in values:
@@ -95,7 +94,7 @@ class ModelConfigCatalogTests(ModelConfigCase):
                 for operation in (lambda: self.api.normalize_config(config, catalog),
                                   lambda: self.api.selected_models(config, catalog),
                                   lambda: self.api.menu(catalog),
-                                  lambda: self.api.family_of("opus48", catalog),
+                                  lambda: self.api.family_of("opus5", catalog),
                                   lambda: self.api.distinct_families([], catalog)):
                     with self.subTest(field=field, value=value):
                         self.assertIn("catalog.models", self.error_detail(operation))
@@ -115,13 +114,38 @@ class ModelConfigCatalogTests(ModelConfigCase):
     def test_added_model_is_selectable_without_code_or_default_changes(self) -> None:
         models = self.catalog["models"]
         assert isinstance(models, dict)
-        models["fixture"] = {"label": "Fixture", "family": "openai", "provider": "openai-codex",
+        models["fixture"] = {"label": "Fixture", "family": "openai", "provider": "openai",
                              "model_id": "fixture-model", "harnesses": [
-                                 {"harness": "codex", "provider": "openai-codex", "model_id": "fixture-model"}]}
+                                 {"harness": "opencode", "provider": "openai", "model_id": "fixture-model"}]}
         cfg, _ = self.normalize({"classes": {"planner": "fixture", "executors": ["fixture"], "reviewers": "all"}})
         self.assertEqual(self.api.selected_models(cfg, self.catalog)["planner"], "fixture")
         self.assertEqual(self.api.menu(self.catalog)[-1]["key"], "fixture")
-        self.assertEqual(self.api.distinct_families(["opus48", "fixture"], self.catalog), {"anthropic", "openai"})
+        self.assertEqual(self.api.distinct_families(["opus5", "fixture"], self.catalog), {"anthropic", "openai"})
+
+    def test_retired_key_when_selected_or_looked_up_names_its_replacement(self) -> None:
+        configs: tuple[tuple[str, JsonObject], ...] = (
+            ("classes.planner", {"classes": {"planner": "opus48", "executors": ["opus5"], "reviewers": "all"}}),
+            ("classes.executors[1]", {"classes": {"planner": "opus5", "executors": ["fable51", "opus48"],
+                                                  "reviewers": "all"}}),
+            ("classes.reviewers[0]", {"classes": {"planner": "opus5", "executors": ["opus5"], "reviewers": ["opus48"]}}),
+            ("models.plan", {"models": {"plan": "opus48", "critical_path": "opus5", "review": "all"}}),
+            ("models.critical_path", {"models": {"plan": "opus5", "critical_path": "opus48", "review": "all"}}),
+        )
+        for field, raw in configs:
+            with self.subTest(field=field):
+                detail = self.error_detail(lambda: self.normalize(raw))
+                self.assertIn(field, detail)
+                self.assertIn("'opus48' was removed from the catalog; choose 'opus5' instead", detail)
+        for lookup in (lambda: self.api.family_of("opus48", self.catalog),
+                       lambda: self.api.distinct_families(["opus48"], self.catalog)):
+            self.assertIn("choose 'opus5'", self.error_detail(lookup))
+        self.assertNotIn("choose 'opus5'", self.error_detail(lambda: self.api.family_of("opus4", self.catalog)))
+
+    def test_retired_map_when_malformed_is_a_catalog_error(self) -> None:
+        for retired in (None, [], {"opus48": "missing"}, {"opus48": 5}, {"opus5": "fable51"}):
+            with self.subTest(retired=retired):
+                catalog = {**deepcopy(CATALOG), "retired": retired}
+                self.assertIn("catalog.retired", self.error_detail(lambda: self.api.menu(catalog)))
 
     def test_load_json_reads_utf8_without_writing(self) -> None:
         path = self.sandbox / "config.json"
@@ -182,9 +206,9 @@ class ModelConfigCatalogTests(ModelConfigCase):
         self.assertEqual(config_path.read_bytes(), before)
         self.assertEqual(catalog_path.read_bytes(), catalog_before)
         selected = self.api.selected_models(normalized, catalog)
-        self.assertEqual(selected["executors"], ["opus48", "opus5", "fable51"])
-        self.assertEqual(len(self.api.menu(catalog)), 4)
-        self.assertEqual(self.api.distinct_families(["opus48", "opus5", "fable51"], catalog), {"anthropic"})
+        self.assertEqual(selected["executors"], ["opus5", "fable51"])
+        self.assertEqual(len(self.api.menu(catalog)), 3)
+        self.assertEqual(self.api.distinct_families(["opus5", "fable51"], catalog), {"anthropic"})
 
 
 if __name__ == "__main__":

@@ -46,7 +46,7 @@ class ConfigSchema(Rule):
 REFERENCES: Final = Path(__file__).resolve().parents[1] / "skills" / "references"
 OPERATIONAL_DEFAULTS: Final[JsonObject] = {
     "schema_version": 2, "review_families_min": 2, "max_layers": 3,
-    "frozen_paths": [], "ecosystems": ["omo", "omh", "gsd"], "delegation": "auto",
+    "frozen_paths": [], "ecosystems": ["omo"], "delegation": "auto",
 }
 
 
@@ -74,11 +74,10 @@ class CatalogSchemaTests(unittest.TestCase):
                 for pairs in objects:
                     self.assertEqual(len(pairs), len({key for key, _ in pairs}))
 
-    def test_model_ids_and_families_match_the_four_documented_keys(self) -> None:
+    def test_model_ids_and_families_match_the_three_documented_keys(self) -> None:
         self.assertEqual(self.catalog["schema_version"], 1)
         rows = menu(self.catalog)
         self.assertEqual({row["key"]: (row["model_id"], row["family"]) for row in rows}, {
-            "opus48": ("claude-opus-4-8", "anthropic"),
             "opus5": ("us.anthropic.claude-opus-5", "anthropic"),
             "fable51": ("us.anthropic.claude-fable-5-1", "anthropic"),
             "sol": ("gpt-5.6-sol", "openai"),
@@ -87,11 +86,11 @@ class CatalogSchemaTests(unittest.TestCase):
     def test_catalog_harnesses_match_only_documented_dispatches(self) -> None:
         models = self.catalog["models"]
         assert isinstance(models, dict)
+        # The provider/model pairs that OpenCode 2.6.6 `opencode models` lists for each model.
         expected = {
-            "opus48": [("claude", "anthropic"), ("hermes", "anthropic")],
-            "opus5": [("hermes", "bedrock"), ("opencode", "amazon-bedrock")],
-            "fable51": [("hermes", "bedrock"), ("opencode", "amazon-bedrock")],
-            "sol": [("codex", "openai-codex")],
+            "opus5": [("opencode", "amazon-bedrock")],
+            "fable51": [("opencode", "amazon-bedrock")],
+            "sol": [("opencode", "openai")],
         }
         for key, dispatches in expected.items():
             with self.subTest(model=key):
@@ -105,7 +104,7 @@ class CatalogSchemaTests(unittest.TestCase):
         roster = (REFERENCES / "model-roster.md").read_text(encoding="utf-8")
         rows = re.findall(r"^\|[^|\n]+\| `([a-z][a-z0-9_-]*)` \| `([^`\n]+)`[^|\n]*\| ([^|\n]+) \|",
                           roster, re.MULTILINE)
-        self.assertEqual(len(rows), 4)
+        self.assertEqual(len(rows), 3)
         models = self.catalog["models"]
         assert isinstance(models, dict)
         for key, model_id, harnesses in rows:
@@ -117,8 +116,14 @@ class CatalogSchemaTests(unittest.TestCase):
             self.assertEqual([item["harness"] for item in mappings if isinstance(item, dict)],
                              harnesses.split(", "))
 
+    def test_retired_keys_point_at_current_keys_and_fail_configs_that_name_them(self) -> None:
+        self.assertEqual(self.catalog["retired"], {"opus48": "opus5"})
+        with self.assertRaises(ConfigError) as caught:
+            normalize_config({"classes": {**self.classes, "planner": "opus48"}}, self.catalog)
+        self.assertIn("choose 'opus5' instead", caught.exception.detail)
+
     def test_anthropic_variants_cannot_meet_two_family_minimum(self) -> None:
-        families = distinct_families(["opus48", "opus5", "fable51"], self.catalog)
+        families = distinct_families(["opus5", "fable51"], self.catalog)
         self.assertEqual(families, {"anthropic"})
         self.assertLess(len(families), 2)
         self.assertEqual(self.catalog["families_min_default"], 2)
@@ -130,33 +135,33 @@ class CatalogSchemaTests(unittest.TestCase):
         extra = deepcopy(models["sol"])
         assert isinstance(extra, dict)
         extra.update(label="Fixture model", model_id="fixture-model", harnesses=[
-            {"harness": "codex", "provider": "openai-codex", "model_id": "fixture-model"}])
+            {"harness": "opencode", "provider": "openai", "model_id": "fixture-model"}])
         models["fixture"] = extra
         config, _ = normalize_config({"classes": {"planner": "fixture",
-            "executors": ["fixture"], "reviewers": ["opus48", "fixture"]}}, catalog)
+            "executors": ["fixture"], "reviewers": ["opus5", "fixture"]}}, catalog)
         self.assertIn(("fixture", "Fixture model"), [(row["key"], row["label"]) for row in menu(catalog)])
         self.assertEqual(selected_models(config, catalog)["planner"], "fixture")
-        self.assertEqual(distinct_families(["opus48", "fixture"], catalog), {"anthropic", "openai"})
+        self.assertEqual(distinct_families(["opus5", "fixture"], catalog), {"anthropic", "openai"})
 
     def test_menu_reports_availability_without_selecting_or_mutating(self) -> None:
         original = deepcopy(self.catalog)
         rows = menu(self.catalog, {"sol": "unavailable", "fable51": "available"})
         self.assertEqual({row["key"]: row["available"] for row in rows}, {
-            "sol": "unavailable", "fable51": "available", "opus48": "unknown", "opus5": "unknown"})
+            "sol": "unavailable", "fable51": "available", "opus5": "unknown"})
         self.assertEqual(self.catalog, original)
         self.assertEqual(selected_models(self.config, self.catalog)["planner"], "sol")
 
     def test_all_reviewers_expand_beyond_planner_and_executors(self) -> None:
         self.classes["reviewers"] = "all"
         result = selected_models(self.config, self.catalog)
-        self.assertEqual(result["candidates"], ["fable51", "opus48", "opus5", "sol"])
+        self.assertEqual(result["candidates"], ["fable51", "opus5", "sol"])
         self.assertEqual(result["reviewers"], result["candidates"])
         self.assertEqual(result["explicit"], ["fable51", "sol"])
 
     def test_missing_family_fails_in_production_menu(self) -> None:
         models = self.catalog["models"]
         assert isinstance(models, dict)
-        model = models["opus48"]
+        model = models["opus5"]
         assert isinstance(model, dict)
         del model["family"]
         with self.assertRaises(ConfigError):
@@ -207,8 +212,8 @@ class CatalogSchemaTests(unittest.TestCase):
 
     def test_production_reader_rejects_invalid_choices_and_counts(self) -> None:
         cases: list[tuple[str, JsonValue]] = [
-            ("planner", "missing"), ("planner", ["opus48"]), ("executors", []),
-            ("executors", ["opus48", "opus48"]), ("executors", ["missing"]),
+            ("planner", "missing"), ("planner", ["opus5"]), ("executors", []),
+            ("executors", ["opus5", "opus5"]), ("executors", ["missing"]),
             ("reviewers", []), ("reviewers", ["sol", "sol"]),
             ("reviewers", ["missing"]), ("reviewers", "sol"),
         ]
@@ -231,7 +236,7 @@ class CatalogSchemaTests(unittest.TestCase):
         self.assertEqual(properties["review_families_min"], {"type": "integer", "minimum": 2})
         self.assertEqual(properties["decided_at"].get("type"), "string")
         self.assertEqual(properties["ecosystems"], {"type": "array", "uniqueItems": True,
-                         "items": {"type": "string", "enum": ["omo", "omh", "gsd"]}})
+                         "items": {"type": "string", "enum": ["omo"]}})
         self.assertEqual(properties["delegation"], {"type": "string", "enum": ["auto", "off"]})
 
     def test_frozen_path_pattern_rejects_escape_and_nonportable_paths(self) -> None:

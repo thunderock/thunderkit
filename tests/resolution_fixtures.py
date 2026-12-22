@@ -25,10 +25,7 @@ CONFIGLESS_ROWS: Final = (("tk-ask", "validate"), ("tk-memory", "view"),
 EXPECTED_HOST_IDENTITIES: Final = (
     ("opencode", "opus5", "amazon-bedrock", "us.anthropic.claude-opus-5"),
     ("opencode", "fable51", "amazon-bedrock", "us.anthropic.claude-fable-5-1"),
-    ("hermes", "opus5", "bedrock", "us.anthropic.claude-opus-5"),
-    ("hermes", "fable51", "bedrock", "us.anthropic.claude-fable-5-1"),
-    ("hermes", "opus48", "anthropic", "claude-opus-4-8"),
-    ("codex", "sol", "openai-codex", "gpt-5.6-sol"),
+    ("opencode", "sol", "openai", "gpt-5.6-sol"),
 )
 PROVENANCE_ROWS: Final = (
     ("package", "foreign", "source_mismatch"), ("source", "foreign", "source_mismatch"),

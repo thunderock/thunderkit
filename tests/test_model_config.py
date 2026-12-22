@@ -11,7 +11,7 @@ class ModelConfigNormalizationTests(ModelConfigCase):
     def test_live_choices_are_retained_when_version_is_absent(self) -> None:
         normalized, warnings = self.normalize(deepcopy(LIVE))
         self.assertEqual(normalized, {**LIVE, "schema_version": 2,
-                                      "ecosystems": ["omo", "omh", "gsd"], "delegation": "auto"})
+                                      "ecosystems": ["omo"], "delegation": "auto"})
         self.assertEqual(warnings, ["schema_version absent; assuming 2"])
 
     def test_defaults_do_not_choose_models_when_only_classes_are_supplied(self) -> None:
@@ -19,7 +19,7 @@ class ModelConfigNormalizationTests(ModelConfigCase):
         normalized, _ = self.normalize({"classes": classes})
         self.assertEqual(normalized, {"schema_version": 2, "classes": classes,
                                       "review_families_min": 2, "max_layers": 3,
-                                      "frozen_paths": [], "ecosystems": ["omo", "omh", "gsd"],
+                                      "frozen_paths": [], "ecosystems": ["omo"],
                                       "delegation": "auto"})
 
     def test_explicit_options_are_retained_when_they_differ_from_defaults(self) -> None:
@@ -58,7 +58,7 @@ class ModelConfigNormalizationTests(ModelConfigCase):
                      "src/~file", "src/\u0080file", "src/\u00a0file"):
             with self.subTest(path=path):
                 raw: JsonObject = {**deepcopy(LIVE), "schema_version": 2,
-                                   "ecosystems": ["omh"], "delegation": "off", "frozen_paths": [path]}
+                                   "ecosystems": ["omo"], "delegation": "off", "frozen_paths": [path]}
 
                 normalized, warnings = self.normalize(raw)
 
@@ -71,7 +71,7 @@ class ModelConfigNormalizationTests(ModelConfigCase):
             with self.subTest(review=review, version=version, date=date):
                 raw = {key: value for key, value in deepcopy(LIVE).items()
                        if key not in ("classes", "decided_at")}
-                raw["models"] = {"plan": "opus48", "critical_path": "opus5", "review": review}
+                raw["models"] = {"plan": "opus5", "critical_path": "fable51", "review": review}
                 if version is not None:
                     raw["schema_version"] = version
                 if date is not None:
@@ -79,8 +79,8 @@ class ModelConfigNormalizationTests(ModelConfigCase):
                 normalized, warnings = self.normalize(raw)
                 expected = {key: value for key, value in raw.items() if key != "models"}
                 self.assertEqual(normalized, {**expected, "schema_version": 2,
-                    "classes": {"planner": "opus48", "executors": ["opus5"], "reviewers": review},
-                    "ecosystems": ["omo", "omh", "gsd"], "delegation": "auto"})
+                    "classes": {"planner": "opus5", "executors": ["fable51"], "reviewers": review},
+                    "ecosystems": ["omo"], "delegation": "auto"})
                 self.assertEqual(warnings, ["legacy models schema converted (preview only; not saved)"])
 
     def test_invalid_fields_report_the_key_without_side_effects(self) -> None:
@@ -88,16 +88,15 @@ class ModelConfigNormalizationTests(ModelConfigCase):
             "schema_version": [1, 3, "2", 2.0, True, None],
             "classes": [None, [], {}],
             "classes.planner": [None, [], {}, 42, "", "missing", SENSITIVE],
-            "classes.executors": [None, "opus48", [], ["opus48", "opus48"], [1], [[]], ["missing"]],
-            "classes.reviewers": [None, "opus48", [], ["sol", "sol"], [True], ["all"], ["missing"]],
+            "classes.executors": [None, "opus5", [], ["opus5", "opus5"], [1], [[]], ["missing"]],
+            "classes.reviewers": [None, "opus5", [], ["sol", "sol"], [True], ["all"], ["missing"]],
             "review_families_min": [1, "2", 2.0, True, None, float("nan"), float("inf")],
             "max_layers": [0, "1", 1.0, True, None, float("nan"), float("-inf")],
             "frozen_paths": ["LICENSE", ["../x"], ["a/../x"], ["/abs"], ["a\\..\\x"],
                              ["C:\\x"], ["C:x"], [""], ["\u0000"], [2], [None],
                              ["src\\x.py"], ["folder\\file"], ["a/.."], [".."],
                              ["//server/share"], ["C:/x"], ["src/" + SENSITIVE + "/../x"]],
-            "ecosystems": ["omo", ["unsupported"], [False], None,
-                           ["omo", "omo"], ["omh", "omo", "omh"], [SENSITIVE]],
+            "ecosystems": ["omo", [False], None, ["omo", "omo"], ["retired", "omo", "retired"]],
             "delegation": ["maybe", None, True, []],
             "decided_at": [20260904, None],
         }
@@ -110,8 +109,26 @@ class ModelConfigNormalizationTests(ModelConfigCase):
                     parent[field.split(".")[-1]] = value
                     self.assertIn(field, self.error_detail(lambda: self.normalize(raw)))
 
+    def test_ecosystems_other_than_omo_are_dropped_with_one_warning(self) -> None:
+        warning = ("ecosystems: entries other than 'omo' dropped; oh-my-openagent is the only ecosystem "
+                   "(preview only; not saved)")
+        cases: tuple[tuple[list[JsonValue], list[JsonValue]], ...] = (
+            (["omo", "retired-peer", "another-peer"], ["omo"]), (["retired-peer"], []), ([SENSITIVE, "omo"], ["omo"]))
+        for ecosystems, kept in cases:
+            with self.subTest(ecosystems=ecosystems):
+                # Given a canonical config that still lists ecosystems Thunderkit no longer has.
+                raw: JsonObject = {**deepcopy(LIVE), "schema_version": 2, "ecosystems": ecosystems}
+                # When reading it.
+                normalized, warnings = self.normalize(raw)
+                # Then only omo stays, with one warning that echoes no entry, and the source is unchanged.
+                self.assertEqual(normalized["ecosystems"], kept)
+                self.assertEqual(warnings, [warning])
+                self.assertNotIn(SENSITIVE, " ".join(warnings))
+        normalized, warnings = self.normalize({**deepcopy(LIVE), "schema_version": 2, "ecosystems": ["omo"]})
+        self.assertEqual((normalized["ecosystems"], warnings), (["omo"], []))
+
     def test_mixed_or_incomplete_legacy_schema_is_rejected(self) -> None:
-        complete: JsonObject = {"plan": "opus48", "critical_path": "opus5", "review": ["sol"]}
+        complete: JsonObject = {"plan": "opus5", "critical_path": "fable51", "review": ["sol"]}
         cases: list[JsonObject] = [{**deepcopy(LIVE), "models": complete}, {"models": None}]
         cases.extend({"models": {key: value for key, value in complete.items() if key != absent}}
                      for absent in complete)
@@ -135,7 +152,7 @@ class ModelConfigNormalizationTests(ModelConfigCase):
             ("plan", "missing"), ("critical_path", ["opus5"]), ("review", []))
         for key, value in cases:
             with self.subTest(key=key):
-                models: JsonObject = {"plan": "opus48", "critical_path": "opus5", "review": "all"}
+                models: JsonObject = {"plan": "opus5", "critical_path": "fable51", "review": "all"}
                 models[key] = value
                 self.assertIn(f"models.{key}", self.error_detail(lambda: self.normalize({"models": models})))
 
@@ -146,7 +163,7 @@ class ModelConfigNormalizationTests(ModelConfigCase):
             del classes[absent]
             with self.subTest(absent=absent):
                 self.assertIn("classes." + absent, self.error_detail(lambda: self.normalize({"classes": classes})))
-        invalid_models: tuple[JsonValue, ...] = (None, [], "opus48")
+        invalid_models: tuple[JsonValue, ...] = (None, [], "opus5")
         for models in invalid_models:
             with self.subTest(models=models):
                 self.catalog = {"models": models}
