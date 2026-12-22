@@ -59,6 +59,25 @@
             "reviewers": ["sol", "opus5"]
           }
         }
+      },
+      {
+        "name": "the documented discuss call needs no capability snapshot",
+        "operation": "discuss",
+        "config": "opencode",
+        "capabilities": null,
+        "expect": {
+          "decision": "owned",
+          "reason_code": "owned_policy",
+          "target_ecosystem": null,
+          "target_selector": null,
+          "exit": 0,
+          "requested_bindings": {
+            "planner": "opus5",
+            "executors": ["fable51", "opus5"],
+            "reviewers": ["fable51", "opus5"]
+          }
+        },
+        "sections": ["Delegation", "Fallback"]
       }
     ],
     "failure": [
