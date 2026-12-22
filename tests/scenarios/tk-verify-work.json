@@ -3,7 +3,7 @@
   "cases": {
     "happy": [
       {
-        "name": "opencode visual selects one source qualified component",
+        "name": "opencode visual resolved with the project lock selects one source qualified component",
         "operation": "visual",
         "config": "opencode",
         "capabilities": "opencode_omo_full",
@@ -20,7 +20,7 @@
             "reviewers": ["fable51", "opus5"]
           }
         },
-        "sections": ["Delegation", "Procedure", "Output contract", "Fallback", "Boundary"],
+        "sections": ["Delegation", "OMO lock", "Procedure", "Output contract", "Fallback", "Boundary"],
         "frontmatter": {
           "thunderkit-role": "uat",
           "thunderkit-tier": "verify",
@@ -29,15 +29,16 @@
         }
       },
       {
-        "name": "Codex host falls back from the OpenCode-only OMO visual-qa target",
+        "name": "Sol reviewers bind the visual component on OpenCode",
         "operation": "visual",
         "config": "sol",
-        "capabilities": "codex_omo_full",
+        "capabilities": "opencode_omo_sol",
         "expect": {
-          "decision": "fallback",
-          "reason_code": "unsupported_host",
-          "target_ecosystem": null,
-          "target_selector": null,
+          "decision": "delegate",
+          "reason_code": "compatible",
+          "target_ecosystem": "omo",
+          "target_selector": "visual-qa",
+          "target_mode": "component",
           "exit": 0,
           "requested_bindings": {
             "planner": "sol",
@@ -169,18 +170,19 @@
         }
       },
       {
-        "name": "reviewer provider mapping from another host is not a binding",
+        "name": "visual component without OMO's look_at tool falls back to the owned assessment",
         "operation": "visual",
         "config": "opencode",
-        "capabilities": "wrong_host_bindings",
+        "capabilities": "omo_tools_present",
         "expect": {
           "decision": "fallback",
-          "reason_code": "model_mismatch",
+          "reason_code": "capability_missing",
           "target_ecosystem": "omo",
           "target_selector": "visual-qa",
           "target_mode": "component",
           "exit": 0
-        }
+        },
+        "sections": ["Delegation", "Fallback"]
       },
       {
         "name": "modified visual assessor bytes fail source qualification",
