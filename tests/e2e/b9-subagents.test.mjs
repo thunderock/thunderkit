@@ -3,7 +3,7 @@
 // session of oh-my-openagent's default agent (Sisyphus):
 // - the scripted model calls oh-my-openagent's `task` for `explore` in the background (offered beside OpenCode's own
 //   `subagent`); a child session whose parent is the Sisyphus session runs explore's scripted reply, with explore's
-//   prompt and without the tools oh-my-openagent switches off for it;
+//   prompt, the skill the task loads as system text, and without the tools oh-my-openagent switches off for it;
 // - when the child finishes, oh-my-openagent wakes the parent, whose `background_output` call returns the child's text;
 // - a second background task whose model request stalls is cancelled with `background_cancel`: the child's work ends
 //   interrupted and its model request is dropped;
@@ -11,7 +11,7 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { globSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -150,6 +150,7 @@ before(async () => {
   await until(() => (run.stalled.aborted === true ? true : undefined), "the stalled model request is dropped", 30_000);
   await quiet(parent, "the parent's cancelling turn");
   run.childInfo = (await run.client.request("GET", `/api/session/${run.child}`)).data;
+  [run.skillFile] = globSync(join(run.sandbox.cache, "opencode/npm/**/node_modules/oh-my-opencode/packages/shared-skills/skills", scenario.tasks.find.load_skills[0], "SKILL.md"));
   run.slowInfo = (await run.client.request("GET", `/api/session/${run.slow}`)).data;
   await run.stream.close();
   run.omoLog = readFileSync(join(run.sandbox.tmp, "oh-my-opencode.log"), "utf8");
@@ -199,6 +200,10 @@ test("a child session under the Sisyphus session runs explore's scripted reply, 
   assert.ok(lastOf(chat.body, "user").includes(scenario.marker), "as oh-my-openagent's internal prompt");
   const explore = run.agents.find((/** @type {any} */ agent) => agent.id === "explore");
   assert.ok(lastOf(chat.body, "system").includes(explore.system.split("\n")[0]), "the child's request carries explore's prompt");
+  // The skill the task loads (`load_skills`) reaches the child as the prompt's system text.
+  const heading = readFileSync(run.skillFile, "utf8").split("\n").find((line) => line.startsWith("# "));
+  t.diagnostic(`loaded skill heading: ${JSON.stringify(heading)}`);
+  assert.ok(heading !== undefined && lastOf(chat.body, "system").includes(heading), "the child's request carries the loaded skill as system text");
   const tools = offered(chat);
   t.diagnostic(`the child's request offers: ${tools.join(", ")}`);
   for (const name of ["task", "subagent", "call_omo_agent", "question", "write", "edit"]) assert.ok(!tools.includes(name), `${name} is switched off in the child`);

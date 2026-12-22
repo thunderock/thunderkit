@@ -8,7 +8,7 @@
     "cancel": "The slow search is not needed any more; cancel it."
   },
   "tasks": {
-    "find": { "subagent_type": "explore", "run_in_background": true, "load_skills": [], "description": "Find heron notes", "prompt": "EXPLORE-FIND: where do the heron notes live?" },
+    "find": { "subagent_type": "explore", "run_in_background": true, "load_skills": ["git"], "description": "Find heron notes", "prompt": "EXPLORE-FIND: where do the heron notes live?" },
     "slow": { "subagent_type": "explore", "run_in_background": true, "load_skills": [], "description": "Search the archive", "prompt": "EXPLORE-STALL: search the whole archive." }
   },
   "replies": {
