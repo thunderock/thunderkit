@@ -150,7 +150,7 @@ test("a prompt's file parts go to OpenCode as attachments under their names, fil
   assert.deepEqual(await control.promptAsync({ path: { id: "ses_parent" }, body: { parts } }), { data: {} });
   assert.deepEqual(calls, [["prompt", { sessionID: "ses_parent", text: "Analyze these files/images.", files: [{ uri: "file:///work/pixel.png", name: "pixel.png" }, { uri: pasted, name: "clipboard-image.png" }] }]]);
   assert.deepEqual(logged, ["oh-my-openagent's promptAsync reaches OpenCode as a prompt with attachments"]);
-  assert.deepEqual(v2Prompt([{ type: "text", text: "x", synthetic: true }, { type: "file", url: pasted }]), { text: "x", files: [{ uri: pasted }], synthetic: false }, "a prompt with files never goes as a synthetic message, which takes none");
+  assert.deepEqual(v2Prompt([{ type: "text", text: "x", synthetic: true }, { type: "file", url: pasted, synthetic: true }]), { text: "x", files: [{ uri: pasted }], synthetic: false }, "a prompt with files never goes as a synthetic message, which takes none");
   assert.equal(v2Prompt([{ type: "file", url: pasted }, { type: "subtask", agent: "explore" }]), undefined);
 });
 
