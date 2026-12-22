@@ -23,6 +23,16 @@
         }
       },
       {
+        "name": "preparation on OpenCode needs no capability snapshot or OMO lock",
+        "operation": "prepare", "config": "opencode", "capabilities": null,
+        "expect": {
+          "decision": "owned", "reason_code": "owned_policy",
+          "target_ecosystem": null, "target_selector": null, "target_mode": null, "exit": 0,
+          "requested_bindings": {"planner": "opus5", "executors": ["fable51", "opus5"], "reviewers": ["fable51", "opus5"]}
+        },
+        "sections": ["Delegation", "Boundary — preparation only"]
+      },
+      {
         "name": "empty ecosystems retains owned preparation and selected classes",
         "operation": "prepare", "config": "owned", "capabilities": null,
         "expect": {
@@ -55,6 +65,15 @@
       {
         "name": "preparation without config is blocked before model work",
         "operation": "prepare", "config": null, "capabilities": null,
+        "expect": {
+          "decision": "blocked", "reason_code": "invalid_config",
+          "target_ecosystem": null, "target_selector": null, "target_mode": null, "exit": 2,
+          "requested_bindings": {}
+        }
+      },
+      {
+        "name": "OMO ulw-execute is not a preparation operation alias",
+        "operation": "ulw-execute", "config": "opencode", "capabilities": null,
         "expect": {
           "decision": "blocked", "reason_code": "invalid_config",
           "target_ecosystem": null, "target_selector": null, "target_mode": null, "exit": 2,
