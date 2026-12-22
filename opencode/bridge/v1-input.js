@@ -202,9 +202,9 @@ export function messagePage(messages, query = {}) {
  * @param {any} ctx the OpenCode 2 plugin context
  * @param {import("./transcript.js").Transcript} transcript
  * @param {(message: string) => void} log
- * @param {{ todos?: import("./todos.js").TodoStore, sessions?: import("./subagents.js").SessionControl, toasts?: import("./toasts.js").Toasts, compaction?: import("./compaction.js").Compaction }} [options]
+ * @param {{ todos?: import("./todos.js").TodoStore, sessions?: import("./subagents.js").SessionControl, toasts?: import("./toasts.js").Toasts, compaction?: import("./compaction.js").Compaction, quiet?: { active: boolean } }} [options]
  */
-export function v1Client(ctx, transcript, log, { todos, sessions = createSessionControl(ctx, transcript, log), toasts, compaction } = {}) {
+export function v1Client(ctx, transcript, log, { todos, sessions = createSessionControl(ctx, transcript, log), toasts, compaction, quiet } = {}) {
   /** @type {Map<string, string>} the last transcript served per session, so each one is logged once */
   const served = new Map();
   /** @param {string} sessionID @param {readonly { info: Record<string, any> }[]} messages */
@@ -323,7 +323,17 @@ export function v1Client(ctx, transcript, log, { todos, sessions = createSession
         return { data: models.map((model) => ({ ...model, provider: model.providerID })) };
       },
     },
-    ...(toasts === undefined ? {} : { tui: { showToast: toasts.showToast } }),
+    ...(toasts === undefined ? {} : {
+      tui: {
+        // While oh-my-openagent's `config` hook runs again (`followHostConfig`), the notices it sends repeat the ones its
+        // first run showed about the same configuration and skill folders: logged, not shown again.
+        showToast: async (/** @type {any} */ input) => {
+          if (quiet?.active !== true) return toasts.showToast(input);
+          log(`oh-my-openagent toast repeated while its configuration hook ran again, not shown: ${JSON.stringify(input?.body ?? {})}`);
+          return { data: true };
+        },
+      },
+    }),
   };
   const fallback = unmappedClient(log);
   return new Proxy(/** @type {Record<string, any>} */ (methods), {
@@ -362,17 +372,17 @@ export function hostSkills(ctx) {
 /**
  * @param {{ location: { directory: string, project?: { id: string, directory: string } }, skill: { list: () => Promise<{ data: readonly SkillInfo[] }> } }} ctx
  * @param {(message: string) => void} log
- * @param {{ transcript?: import("./transcript.js").Transcript, serverUrl?: URL, todos?: import("./todos.js").TodoStore, sessions?: import("./subagents.js").SessionControl, toasts?: import("./toasts.js").Toasts, compaction?: import("./compaction.js").Compaction }} [options] with a
+ * @param {{ transcript?: import("./transcript.js").Transcript, serverUrl?: URL, todos?: import("./todos.js").TodoStore, sessions?: import("./subagents.js").SessionControl, toasts?: import("./toasts.js").Toasts, compaction?: import("./compaction.js").Compaction, quiet?: { active: boolean } }} [options] with a
  *   transcript, the client serves session reads from it and agent, model and provider reads from OpenCode's domains,
  *   with a todo store too, `session.todo` from it, with a session control, the sessions oh-my-openagent creates,
  *   prompts and stops, with toasts, its `tui.showToast`, and with compactions, its `session.summarize`; `serverUrl` is
  *   where oh-my-openagent's own HTTP clients go (`startResponder`), by default `SERVER_URL`
  */
-export function v1Input(ctx, log, { transcript, serverUrl = new URL(SERVER_URL), todos, sessions, toasts, compaction } = {}) {
+export function v1Input(ctx, log, { transcript, serverUrl = new URL(SERVER_URL), todos, sessions, toasts, compaction, quiet } = {}) {
   const directory = ctx.location.directory;
   const worktree = ctx.location.project?.directory ?? directory;
   return {
-    client: transcript === undefined ? unmappedClient(log) : v1Client(ctx, transcript, log, { todos, toasts, compaction, ...(sessions === undefined ? {} : { sessions }) }),
+    client: transcript === undefined ? unmappedClient(log) : v1Client(ctx, transcript, log, { todos, toasts, compaction, quiet, ...(sessions === undefined ? {} : { sessions }) }),
     project: { id: ctx.location.project?.id ?? "global", worktree, time: { created: Date.now() } },
     directory,
     worktree,

@@ -58,7 +58,8 @@ export default {
       const toasts = await registerToasts(ctx, log);
       // oh-my-openagent's tmux panes would show child sessions through OpenCode 1.x's `opencode attach`, which OpenCode
       // 2 lacks: it loads without the pane it would split, so it opens none.
-      const omo = await withoutTmuxPane(() => loadOmo(v1Input(ctx, log, { transcript, serverUrl: responder.url, todos, sessions, toasts, compaction }), log), log);
+      const quiet = { active: false };
+      const omo = await withoutTmuxPane(() => loadOmo(v1Input(ctx, log, { transcript, serverUrl: responder.url, todos, sessions, toasts, compaction, quiet }), log), log);
       const location = { directory: ctx.location.directory, worktree: ctx.location.project?.directory ?? ctx.location.directory };
       stopEvents = registerEvents(ctx, compaction.events(forgetDeletedSessions(forgetDeletedTodos(omo.hooks.event, todos, log), sessions)), transcript, location, log);
       // OpenCode 1.x handed each plugin's `config` hook its configuration to extend; oh-my-openagent's writes into an
@@ -72,7 +73,7 @@ export default {
       const agents = await registerAgents(ctx, config, log);
       // OpenCode lists its default model and the providers of the user's configuration once this setup has returned;
       // oh-my-openagent's `config` hook then runs again with them, and its agents are applied again.
-      if (omo.hooks.config !== undefined) stopHostConfig = followHostConfig(ctx, omo.hooks.config, agents, log);
+      if (omo.hooks.config !== undefined) stopHostConfig = followHostConfig(ctx, omo.hooks.config, agents, log, { quiet });
       // A prompt's system prompt joins its session's requests before oh-my-openagent's request hooks see them.
       await registerPromptSystems(ctx, sessions);
       await registerSessionHooks(ctx, agents.settings, omo.hooks, log);

@@ -159,16 +159,33 @@ async function until(condition, what) {
   assert.fail(`timed out waiting until ${what}`);
 }
 
+test("while the config hook runs again its toasts are logged and not shown; otherwise they are shown", async () => {
+  /** @type {any[]} */ const shown = [];
+  /** @type {string[]} */ const logged = [];
+  const quiet = { active: true };
+  const client = v1Client(domains(rows()), createTranscript(), (line) => logged.push(line), { toasts: { showToast: async (input) => { shown.push(input); return { data: true }; } }, quiet });
+  const body = { title: "Skill load error", message: "Failed to load skill ~/.claude/skills", variant: "warning" };
+  assert.deepEqual(await client.tui.showToast({ body }), { data: true });
+  assert.deepEqual(shown, []);
+  assert.deepEqual(logged, [`oh-my-openagent toast repeated while its configuration hook ran again, not shown: ${JSON.stringify(body)}`]);
+  quiet.active = false;
+  await client.tui.showToast({ body });
+  assert.deepEqual(shown, [{ body }]);
+});
+
 test("once OpenCode lists its providers, the config hook runs again with the configured default model and the providers' limits, and the agents are applied again", async () => {
   const { ctx, push, modelTransforms, agentTransforms } = host(rows(), { providerID: "scripted", modelID: "m1" });
   /** @type {any[]} */ const seen = [];
   /** @type {any[]} */ const applied = [];
   /** @type {string[]} */ const logged = [];
+  const quiet = { active: false };
+  /** @type {boolean[]} */ const quietDuringRun = [];
   const configure = async (/** @type {any} */ config) => {
     seen.push(structuredClone(config));
+    quietDuringRun.push(quiet.active);
     config.agent.oracle = { model: config.model };
   };
-  const stop = followHostConfig(ctx, configure, { replace: async (config) => { applied.push(config); } }, (line) => logged.push(line));
+  const stop = followHostConfig(ctx, configure, { replace: async (config) => { applied.push(config); } }, (line) => logged.push(line), { quiet });
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.equal(modelTransforms.length + agentTransforms.length, 0, "nothing is registered before OpenCode reports a change, so the model transform runs after OpenCode's own configuration");
   push({ type: "model.updated", data: {} });
@@ -183,6 +200,8 @@ test("once OpenCode lists its providers, the config hook runs again with the con
   assert.deepEqual(seen[0].provider.scripted.models.m1.limit, { context: 50000, output: 8000 });
   assert.deepEqual(Object.keys(seen[0]).sort(), ["agent", "command", "mcp", "model", "provider"]);
   assert.deepEqual(applied[0].agent, { oracle: { model: "scripted/m1" } });
+  assert.deepEqual(quietDuringRun, [true], "the toasts a run repeats are kept from being shown while it runs");
+  assert.equal(quiet.active, false, "and shown again once it is done");
   assert.deepEqual(logged, ["oh-my-openagent's configuration hook ran again with OpenCode's default model scripted/m1 and providers deepseek, scripted; its agents were applied again"]);
   // The same default model and providers again: nothing runs.
   push({ type: "provider.updated", data: {} });

@@ -225,10 +225,11 @@ const RESUBSCRIBE_MS = 1000;
  * @param {(config: Record<string, any>) => Promise<void>} configure oh-my-openagent's `config` hook
  * @param {{ replace: (config: Config) => Promise<void> }} agents what `registerAgents` returned
  * @param {(message: string) => void} log
- * @param {{ initial?: Record<string, unknown> }} [options] the host configuration the hook saw during setup
+ * @param {{ initial?: Record<string, unknown>, quiet?: { active: boolean } }} [options] the host configuration the hook saw
+ *   during setup, and the switch that keeps the toasts a run repeats from being shown (`v1Client`)
  * @returns {() => Promise<void>} what stops following OpenCode's changes
  */
-export function followHostConfig(ctx, configure, agents, log, { initial = { provider: {} } } = {}) {
+export function followHostConfig(ctx, configure, agents, log, { initial = { provider: {} }, quiet = { active: false } } = {}) {
   /** @type {string | undefined} the default model as OpenCode's configuration names it, "provider/model" */
   let configured;
   let registered = false;
@@ -255,7 +256,12 @@ export function followHostConfig(ctx, configure, agents, log, { initial = { prov
     if (key === last) return;
     /** @type {Record<string, any>} */
     const next = { agent: {}, command: {}, mcp: {}, ...host };
-    await configure(next);
+    quiet.active = true;
+    try {
+      await configure(next);
+    } finally {
+      quiet.active = false;
+    }
     await agents.replace(next);
     last = key;
     log(`oh-my-openagent's configuration hook ran again with OpenCode's default model ${host.model ?? "(none)"} and providers ${Object.keys(host.provider).join(", ") || "(none)"}; its agents were applied again`);

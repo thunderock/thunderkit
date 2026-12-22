@@ -17,6 +17,7 @@ import { createSandbox, opencodeBinary, sandboxEnv, startServer, waitForLog } fr
 import { startRegistry } from "./harness/registry.mjs";
 import { SCRIPTED_MODELS, startScriptedProvider } from "./harness/scripted-provider.mjs";
 import { connect } from "./harness/session.mjs";
+import { hostConfig, v1Providers } from "../../opencode/bridge/v1-input.js";
 
 const repo = fileURLToPath(new URL("../../", import.meta.url));
 const manifest = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"));
@@ -25,6 +26,8 @@ const goldenPath = join(repo, "tests/e2e/scenarios/b1-default-agent.golden.json"
 const base = Number(process.env.THUNDERKIT_E2E_PORT_BASE ?? "47010");
 const LOADED = /\[thunderkit\] oh-my-openagent \S+ loaded/;
 const REGISTERED = /\[thunderkit\] registered \d+ oh-my-openagent agents/;
+/** The bridge ran oh-my-openagent's `config` hook again once OpenCode listed its default model and providers. */
+const RERUN = /\[thunderkit\] oh-my-openagent's configuration hook ran again/;
 
 /** oh-my-openagent's user configuration: every agent and category on the scripted model, plus the scenario's. */
 const userConfig = {
@@ -34,19 +37,23 @@ const userConfig = {
 };
 
 /**
- * The scripted model with an output limit above every agent's `maxTokens`. oh-my-openagent's request hook lowers an
- * agent's `maxTokens` to the model's output limit, which it reads from its provider cache. OpenCode 2 gives a model
- * without a configured limit an output limit of 32000 where OpenCode 1.x gave it none, so without this limit the hook
- * would lower the default agent's 64000 and the request would not show what the config hook returned.
+ * The scripted model with an output limit above every agent's `maxTokens`, and taking a temperature. oh-my-openagent's
+ * request hook lowers an agent's `maxTokens` to the model's output limit and drops its temperature when the model
+ * takes none, as its provider cache says. OpenCode 2 gives a model without a configured limit an output limit of
+ * 32000 where OpenCode 1.x gave it none, and a model without configured capabilities no temperature (as OpenCode 1.x
+ * did), so without these the hook would change what the config hook returned before the request shows it.
  */
-const models = { ...SCRIPTED_MODELS, m1: { ...SCRIPTED_MODELS.m1, limit: { context: 200000, output: 128000 } } };
+const models = { ...SCRIPTED_MODELS, m1: { ...SCRIPTED_MODELS.m1, limit: { context: 200000, output: 128000 }, capabilities: { temperature: true } } };
 
-/** Runs oh-my-openagent's `config` hook through the installed bridge's loader and writes the result to OUT. */
+/**
+ * Runs oh-my-openagent's `config` hook through the installed bridge's loader, on the host configuration the bridge
+ * hands it once OpenCode lists its providers (HOST), and writes the result to OUT.
+ */
 const DRIVER = `
 const { loadOmo } = await import(process.env.BRIDGE + "/load-omo.js");
 const { v1Input } = await import(process.env.BRIDGE + "/v1-input.js");
 const omo = await loadOmo(v1Input({ location: { directory: process.env.WORK } }, () => {}), () => {});
-const config = { agent: {}, command: {}, mcp: {}, provider: {} };
+const config = { agent: {}, command: {}, mcp: {}, ...JSON.parse(await Bun.file(process.env.HOST).text()) };
 await omo.hooks.config(config);
 await Bun.write(process.env.OUT, JSON.stringify({ default_agent: config.default_agent, agent: config.agent }));
 await omo.dispose();
@@ -91,9 +98,15 @@ async function observe(label, prompts) {
   const driver = join(run.scratch, "omo-config.mjs");
   writeFileSync(driver, DRIVER);
   const out = join(run.scratch, `${label}-omo-config.json`);
+  // The host configuration the bridge handed the hook: the configured default model and OpenCode's providers.
+  const client = connect(run.server);
+  const rows = async (/** @type {string} */ route) => ({ data: (await client.request("GET", route)).data });
+  const host = hostConfig("scripted/m1", await v1Providers({ provider: { list: () => rows("/api/provider") }, model: { list: () => rows("/api/model"), default: () => rows("/api/model/default") } }));
+  const hostPath = join(run.scratch, `${label}-host.json`);
+  writeFileSync(hostPath, JSON.stringify(host));
   const reference = spawnSync(opencodeBinary(), [driver], {
     cwd: run.sandbox.work, encoding: "utf8", timeout: 120_000,
-    env: { ...sandboxEnv({ ...run.sandbox, ...dirs }, "unused"), BUN_BE_BUN: "1", BRIDGE: join(dirname(entry), "bridge"), WORK: run.sandbox.work, OUT: out },
+    env: { ...sandboxEnv({ ...run.sandbox, ...dirs }, "unused"), BUN_BE_BUN: "1", BRIDGE: join(dirname(entry), "bridge"), WORK: run.sandbox.work, OUT: out, HOST: hostPath },
   });
   assert.equal(reference.status, 0, reference.stderr);
   const omo = JSON.parse(readFileSync(out, "utf8"));
@@ -101,7 +114,6 @@ async function observe(label, prompts) {
   assert.equal(listing.status, 0, listing.stderr);
   /** @type {any[]} */
   const listed = JSON.parse(listing.stdout.slice(listing.stdout.indexOf("[")));
-  const client = connect(run.server);
   const stream = client.events();
   run.stream = stream;
   await stream.waitFor((event) => event.type === "server.connected");
@@ -127,6 +139,7 @@ before(async () => {
   // The bridge registers the agents right after oh-my-openagent's load line, which ends the package install.
   await waitForLog(run.server.log, LOADED, 600_000);
   await waitForLog(run.server.log, REGISTERED, 30_000);
+  await waitForLog(run.server.log, RERUN, 60_000);
   run.user = await observe("user", [{ text: scenario.prompts.default }, { agent: "oracle", text: scenario.prompts.oracle }]);
   await run.server.stop();
   // oh-my-openagent reads its project configuration from the session directory's .omo/omo.jsonc.
@@ -136,6 +149,7 @@ before(async () => {
   run.server = await startServer(run.sandbox, { port: base + 2 });
   await waitForLog(() => run.server.log().slice(offset), LOADED, 600_000);
   await waitForLog(() => run.server.log().slice(offset), REGISTERED, 30_000);
+  await waitForLog(() => run.server.log().slice(offset), RERUN, 60_000);
   run.project = await observe("project", [{ agent: "explore", text: scenario.prompts.explore }]);
 });
 
@@ -158,7 +172,8 @@ test("OpenCode lists every agent oh-my-openagent's config hook returns, with its
     const agent = agents.get(id);
     assert.ok(agent, `${id} is listed`);
     assert.equal(agent.mode, entry.mode, `${id} mode`);
-    if (entry.prompt !== undefined) assert.equal(agent.system, entry.prompt, `${id} prompt`);
+    // Frames by their opening line: their reference and tool list are rendered by the run that produced them.
+    if (entry.prompt !== undefined) assert.equal(framed(agent.system), framed(entry.prompt), `${id} prompt`);
     if (entry.model !== undefined) assert.deepEqual(agent.model, { providerID: "scripted", id: "m1" }, `${id} model`);
   }
   assert.ok(!ids.some((id) => id.toLowerCase().startsWith("momus")), "the user configuration disables momus");
