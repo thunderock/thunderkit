@@ -58,6 +58,17 @@ function systemText(body) {
 /** @param {any} body */
 const toolNames = (body) => (body.tools ?? []).map((/** @type {any} */ tool) => tool.function?.name);
 
+/** An oh-my-openagent prompt frame: its reference, its opening line, and the rest, which lists the host's tools. */
+const FRAME = /<omo-model-core ref="[0-9a-f]{16}">\n([^\n]*)[\s\S]*?<\/omo-model-core>/g;
+
+/**
+ * Text with each oh-my-openagent prompt frame cut to its opening line. Its system transform renders the frames again
+ * for each request from the tools OpenCode lists, as it did from OpenCode 1.x's, so frames are compared by that line
+ * and the text around them as it is.
+ * @param {string} text
+ */
+const framed = (text) => text.replace(FRAME, (_frame, first) => `<omo-model-core>\n${first}</omo-model-core>`);
+
 /**
  * What one server run shows: oh-my-openagent's configuration, the agents OpenCode lists, and the chat request
  * each prompt sends (sessions run one after another).
@@ -153,11 +164,11 @@ test("a prompt without an agent goes to oh-my-openagent's default agent, whose p
   const { body } = request.chats[0];
   const system = systemText(body);
   if (process.env.THUNDERKIT_E2E_RECORD !== undefined) {
-    const following = system.slice(entry.prompt.length).split("\n").slice(0, 5).join("\n");
+    const following = framed(system).slice(framed(entry.prompt).length).split("\n").slice(0, 5).join("\n");
     writeFileSync(goldenPath, `${JSON.stringify({ systemStart: `{prompt}${following}\n` }, null, 2)}\n`);
   }
   const [head, tail] = JSON.parse(readFileSync(goldenPath, "utf8")).systemStart.split("{prompt}");
-  assert.ok(system.startsWith(`${head}${entry.prompt}${tail}`), `the system text starts with ${omo.default_agent}'s prompt and then OpenCode's model section:\n${system.slice(0, 300)}`);
+  assert.ok(framed(system).startsWith(framed(`${head}${entry.prompt}${tail}`)), `the system text starts with ${omo.default_agent}'s prompt and then OpenCode's model section:\n${system.slice(0, 300)}`);
   assert.equal(body.max_completion_tokens, entry.maxTokens, "the default agent's output limit reaches the request");
 });
 
@@ -168,7 +179,7 @@ test("an oracle request offers no write, edit, patch or subagent tool and runs a
   assert.equal(request.ended, "session.execution.succeeded");
   assert.equal(request.chats.length, 1);
   const { body } = request.chats[0];
-  assert.ok(systemText(body).startsWith(omo.agent.oracle.prompt), "the request runs the oracle's prompt");
+  assert.ok(framed(systemText(body)).startsWith(framed(omo.agent.oracle.prompt)), "the request runs the oracle's prompt");
   const tools = toolNames(body);
   assert.ok(tools.includes("read"), `the oracle keeps its read tool: ${tools.join(", ")}`);
   for (const denied of ["write", "edit", "patch", "subagent"]) assert.ok(!tools.includes(denied), `${denied} is not offered: ${tools.join(", ")}`);
