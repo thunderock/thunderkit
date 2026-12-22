@@ -3,6 +3,7 @@
 // global permission and a `tools` map into the host configuration. The bridge reads them the way OpenCode 1.x read
 // a configuration file and turns them into OpenCode 2 agents through the agent editor; the settings OpenCode 2
 // takes per model request (temperature, output limit, reasoning) are returned for the session hooks.
+import { v2Actions } from "./names.js";
 
 /** @typedef {{ action: string, resource: string, effect: string }} Rule */
 /** @typedef {{ id: string, model?: { providerID: string, id: string, variant?: string }, system?: string, description?: string, mode: string, hidden: boolean, color?: string, steps?: number, name: string, permissions: Rule[] }} Agent */
@@ -10,13 +11,6 @@
 /** @typedef {Record<string, string | Record<string, string>>} Permission */
 /** @typedef {Record<string, any>} Entry an agent entry of the 1.x configuration */
 /** @typedef {{ agent?: Record<string, Entry>, default_agent?: string, permission?: Permission, tools?: Record<string, boolean> }} Config */
-
-/**
- * OpenCode 1.x permission names whose tools OpenCode 2 checks under other actions: 1.x `bash` is `shell`, 1.x
- * `task` is `subagent` (oh-my-openagent's own `task` tool keeps its name) and 1.x `apply_patch` is `patch`.
- * @type {Record<string, readonly string[]>}
- */
-const RENAMED = { bash: ["shell"], task: ["subagent", "task"], apply_patch: ["patch"] };
 
 /** Agent settings OpenCode 2 takes per request: typed generation settings, else provider options by name. */
 const SETTINGS = { temperature: "temperature", top_p: "topP", maxTokens: "maxTokens", reasoningEffort: "reasoningEffort", textVerbosity: "textVerbosity", thinking: "thinking" };
@@ -26,7 +20,8 @@ const FIELDS = new Set(["name", "model", "variant", "prompt", "description", "mo
 
 /**
  * OpenCode 1.x permission configuration as OpenCode 2 rules, in order: on both hosts the last rule matching an
- * action and a resource decides. A string covers every resource; an object maps resource patterns to effects.
+ * action and a resource decides. A string covers every resource; an object maps resource patterns to effects. A 1.x
+ * name OpenCode 2 checks under other actions (`names.js`) becomes a rule for each.
  * @param {Permission | undefined} permission
  * @returns {Rule[]}
  */
@@ -35,7 +30,7 @@ export function permissionRules(permission) {
   const rules = [];
   for (const [name, value] of Object.entries(permission ?? {})) {
     for (const [resource, effect] of Object.entries(typeof value === "string" ? { "*": value } : value)) {
-      for (const action of RENAMED[name] ?? [name]) rules.push({ action, resource, effect });
+      for (const action of v2Actions(name)) rules.push({ action, resource, effect });
     }
   }
   return rules;

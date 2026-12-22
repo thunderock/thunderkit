@@ -6,6 +6,7 @@
 // (OpenCode 2 keeps plugin tools from the model behind it otherwise), the call gets an OpenCode 1.x tool context,
 // and the result takes OpenCode 2's shape.
 import { createHash } from "node:crypto";
+import { v2Action } from "./names.js";
 
 /** @typedef {{ message: string, path?: readonly (PropertyKey | { key: PropertyKey })[] }} Issue */
 /** @typedef {{ value?: unknown, issues?: readonly Issue[] }} Checked */
@@ -20,9 +21,6 @@ import { createHash } from "node:crypto";
 /** @typedef {{ list: () => Promise<readonly Listed[]>, transform: (edit: (editor: ToolEditor) => void) => Promise<unknown> }} ToolDomain */
 /** @typedef {(input: { sessionID: string, agent?: string, action: string, resources: string[], save?: string[], metadata?: Record<string, unknown>, source?: { type: "tool", messageID: string, id: string } }) => Promise<void>} Assert */
 /** @typedef {{ directory: string, worktree: string }} Location */
-
-/** OpenCode 1.x permission names whose tools OpenCode 2 checks under other actions. */
-const ACTIONS = /** @type {Record<string, string>} */ ({ bash: "shell", apply_patch: "patch" });
 
 /** @param {unknown} error */
 const reason = (error) => (error instanceof Error ? error.message : String(error));
@@ -112,7 +110,7 @@ export function v1Context(context, location, assert, log) {
       return assert({
         sessionID: context.sessionID,
         agent: context.agent,
-        action: ACTIONS[request.permission] ?? request.permission,
+        action: v2Action(request.permission),
         resources: request.patterns,
         ...(request.always === undefined ? {} : { save: request.always }),
         ...(request.metadata === undefined ? {} : { metadata: request.metadata }),
