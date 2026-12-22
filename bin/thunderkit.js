@@ -9,7 +9,7 @@ const REPO = "thunderock/thunderkit";
 const DISTRIBUTION_CLI = "skills@1.7.0";
 const LIST_NODE = ">=22.20.0";
 const PLUGIN_ADD = ["plugin", "add", "thunderkit@latest"];
-const DEPS_NOTE = "Thunderkit never runs these ecosystem install or doctor commands; hints are informational only.";
+const DEPS_NOTE = "deps and peers only print these hints; thunderkit install runs opencode plugin add thunderkit@latest.";
 
 /** @param {string} version @param {string} min @returns {boolean} */
 export function nodeSatisfies(version, min) {
@@ -111,8 +111,8 @@ export function resolveChannel(channel, versions, distTags) {
 
 /** @param {DependencyManifest} manifest @param {string} host @returns {string} */
 export function peerForHost(manifest, host) {
-  const peer = manifest.hosts[host] ?? manifest.hosts.default;
-  if (peer === undefined || !(peer in manifest.ecosystems)) throw new RangeError(`no required peer for host ${host}`);
+  const peer = Object.hasOwn(manifest.hosts, host) ? manifest.hosts[host] : undefined;
+  if (peer === undefined || !Object.hasOwn(manifest.ecosystems, peer)) throw new RangeError(`no required peer for host ${host}`);
   return peer;
 }
 
@@ -130,11 +130,9 @@ export function registryFacts(value) {
 export function installPlan(manifest, host, version) {
   if (!/^[a-z][a-z0-9-]*$/.test(host)) throw new RangeError(`invalid host: ${host}`);
   const peer = peerForHost(manifest, host);
-  const record = manifest.ecosystems[/** @type {"omo" | "omh" | "gsd"} */ (peer)];
+  const record = manifest.ecosystems[peer];
   const escaped = record.package.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const command = record.install_hint
-    .replace(new RegExp(`${escaped}@(?:latest|<[^>]*>)`, "g"), `${record.package}@${version}`)
-    .replace(/--<runtime>/g, `--${host}`);
+  const command = record.install_hint.replace(new RegExp(`${escaped}@(?:latest|<[^>]*>)`, "g"), `${record.package}@${version}`);
   return { host, peer, package: record.package, channel: record.channel, version, command };
 }
 
@@ -274,7 +272,7 @@ function main() {
         const facts = registryFacts(output);
         const plan = installPlan(manifest, options.host, resolveChannel(record.channel, facts.versions, facts["dist-tags"]));
         process.stdout.write(options.json ? JSON.stringify(plan, null, 2) + "\n"
-          : `${plan.host}: ${plan.peer} ${plan.package}@${plan.version} (channel ${plan.channel})\n  run: ${plan.command}\n  Thunderkit never runs this command.\n`);
+          : `${plan.host}: ${plan.peer} ${plan.package}@${plan.version} (channel ${plan.channel})\n  run: ${plan.command}\n  thunderkit install runs this command; peers only prints it.\n`);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         process.stderr.write(`thunderkit: peers: ${message.replace(/[\r\n]+/g, " ")}\n`);

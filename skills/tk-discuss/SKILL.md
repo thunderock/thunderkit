@@ -5,7 +5,7 @@ compatibility: "Requires Python 3.11+, project model configuration and a channel
 metadata:
   thunderkit-role: "discuss"
   thunderkit-tier: "pre-plan"
-  thunderkit-delegates: "omh:ultrawork/ulw-interview"
+  thunderkit-delegates: "none"
   thunderkit-contract: "1"
 ---
 

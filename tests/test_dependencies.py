@@ -15,12 +15,12 @@ from dependency_contract import (
     validate_manifest, validate_provenance, validate_role,
 )
 from dependency_expectations import (
-    CHANNELS, COMPANIONS, HOST_PEERS, NATIVE_ROLES, OMH_CANONICAL, OMH_RAIL,
-    ROOT_KINDS, SINGLE_CLASS, STATIC_PIN_FIELDS,
+    CHANNELS, COMPANIONS, HOST_PEERS, NATIVE_ROLES, ROOT_KINDS, SINGLE_CLASS, STATIC_PIN_FIELDS,
 )
 
 ROOT: Final = Path(__file__).resolve().parents[1]
 MANIFEST: Final = ROOT / "skills/references/dependencies.json"
+SKILLS: Final = "packages/shared-skills/skills"
 
 
 class DependencyTests(unittest.TestCase):
@@ -63,11 +63,15 @@ class DependencyTests(unittest.TestCase):
                 text = (ROOT / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
                 validate_role(text, json_string(json_object(skill)["role"]))
 
-    def test_same_name_planners_resolve_to_distinct_packages(self) -> None:
-        targets = self._targets("tk-plan")
-        packages = {json_string(json_object(self.peers[json_string(t["ecosystem"])])["package"]) for t in targets}
-        self.assertEqual([target["skill_name"] for target in targets], ["ulw-plan", "ulw-plan"])
-        self.assertEqual(packages, {"oh-my-openagent", "oh-my-hermes"})
+    def test_single_pin_follows_latest_and_reads_skills_from_its_identity_package(self) -> None:
+        self.assertEqual(self.doc["hosts"], {"opencode": "omo"})
+        self.assertEqual(list(self.peers), ["omo"])
+        pin = json_object(self.peers["omo"])
+        self.assertEqual((pin["package"], pin["channel"], pin["hosts"]), ("oh-my-openagent", "dist-tag:latest", ["opencode"]))
+        root = json_object(pin["provenance_root"])
+        self.assertEqual((root["identity_root"], root["identity_fields"]), ("node_modules/oh-my-opencode", {"name": "oh-my-opencode"}))
+        self.assertEqual(root["entrypoint_pattern"], f"{SKILLS}/<skill_name>/SKILL.md")
+        self.assertEqual(self.entrypoint, f"{SKILLS}/ulw-plan/SKILL.md")
 
     def test_every_native_target_lists_lockable_provenance_paths(self) -> None:
         seen: set[tuple[str, str]] = set()
@@ -81,11 +85,6 @@ class DependencyTests(unittest.TestCase):
                     seen.add(key)
         self.assertEqual(seen, set(COMPANIONS))
 
-    def test_omh_targets_all_list_the_shared_rail(self) -> None:
-        listed = [OMH_RAIL in json_array(json_object(t["provenance"])["files"])
-                  for name in self.skills for t in self._targets(name) if t["ecosystem"] == "omh"]
-        self.assertTrue(listed and all(listed))
-
     def test_same_selector_targets_share_identical_provenance(self) -> None:
         by_selector: dict[tuple[str, str], set[str]] = {}
         for name in self.skills:
@@ -96,41 +95,31 @@ class DependencyTests(unittest.TestCase):
             with self.subTest(target=key):
                 self.assertEqual(len(records), 1)
 
-    def test_same_name_ulw_plan_targets_have_distinct_entrypoints(self) -> None:
-        omh = self._first_target("tk-plan", 1)
-        provenance = json_object(omh["provenance"])
-        self.assertEqual((self.provenance["root_kind"], provenance["root_kind"]), ("package", "omh"))
-        self.assertNotEqual(self.entrypoint, provenance["entrypoint"])
-        self.assertEqual(omh.get("canonical_name"), "ralplan")
-
     def test_rejects_missing_provenance(self) -> None:
         del self.plan["provenance"]
         self.assert_invalid("unqualified target")
-
-    def test_rejects_missing_shared_rail(self) -> None:
-        json_array(json_object(self._first_target("tk-plan", 1)["provenance"])["files"]).remove(OMH_RAIL)
-        self.assert_invalid("omh shared rail missing")
 
     def test_rejects_missing_entrypoint_path(self) -> None:
         self.files.remove(self.entrypoint)
         self.assert_invalid("provenance entrypoint missing")
 
     def test_rejects_relocated_entrypoint(self) -> None:
-        self.provenance["entrypoint"] = "dist/skills/ulw-plan/README.md"
-        self.assert_invalid("provenance entrypoint location")
+        for path in (f"{SKILLS}/ulw-plan/README.md", "dist/skills/ulw-plan/SKILL.md"):
+            with self.subTest(path=path), patch.dict(self.provenance, entrypoint=path):
+                self.assert_invalid("provenance entrypoint location")
 
     def test_rejects_missing_companion(self) -> None:
-        self.files.remove("dist/skills/ulw-plan/references/full-workflow.md")
+        self.files.remove(f"{SKILLS}/ulw-plan/references/full-workflow.md")
         self.assert_invalid("frozen companion set mismatch")
 
     def test_rejects_escaping_paths(self) -> None:
-        for path in ("../dist/skills/ulw-plan/x.md", "/dist/skills/ulw-plan/x.md", "dist/skills/ulw-plan/./x.md",
-                     "dist\\skills\\ulw-plan\\x.md", "dist/skills/ulw-plan/x:y.md", "dist/skills/ulw-plan/\x01.md"):
+        for path in (f"../{SKILLS}/ulw-plan/x.md", f"/{SKILLS}/ulw-plan/x.md", f"{SKILLS}/ulw-plan/./x.md",
+                     f"{SKILLS}/ulw-plan/x.md".replace("/", "\\"), f"{SKILLS}/ulw-plan/x:y.md", f"{SKILLS}/ulw-plan/\x01.md"):
             with self.subTest(path=path), self._extra_file(path):
                 self.assert_invalid("escaping provenance path")
 
     def test_rejects_unknown_companion(self) -> None:
-        for path in ("dist/skills/ulw-research/SKILL.md", "dist/skills/ulw-plan/unknown.md"):
+        for path in (f"{SKILLS}/ulw-research/SKILL.md", f"{SKILLS}/ulw-plan/unknown.md", "dist/skills/ulw-plan/agents/openai.yaml"):
             with self.subTest(path=path), self._extra_file(path):
                 self.assert_invalid("frozen companion set mismatch")
 
@@ -144,25 +133,27 @@ class DependencyTests(unittest.TestCase):
         self.assert_invalid("expected JSON array")
 
     def test_rejects_swapped_root_kind(self) -> None:
-        self.provenance["root_kind"] = "omh"
+        self.provenance["root_kind"] = "manifest"
         self.assert_invalid("provenance root_kind mismatch")
 
-    def test_rejects_omo_target_with_omh_canonical_name(self) -> None:
+    def test_rejects_canonical_names_on_package_targets(self) -> None:
         for container in (self.provenance, self.plan):
             with self.subTest(container=list(container)), patch.dict(container, canonical_name="ralplan"):
-                self.assert_invalid("provenance shape|canonical name mismatch")
+                self.assert_invalid("provenance shape|unqualified target")
 
-    def test_rejects_omh_display_label_as_canonical_name(self) -> None:
-        self._first_target("tk-plan", 1)["canonical_name"] = "ulw-plan"
-        self.assert_invalid("omh canonical name mismatch")
+    def test_rejects_peers_beyond_the_single_pin(self) -> None:
+        with patch.dict(self.peers, other=copy.deepcopy(self.peers["omo"])):
+            self.assert_invalid("ecosystems must be exactly omo")
+        with patch.dict(self.peers, clear=True):
+            self.assert_invalid("ecosystems must be exactly omo")
 
-    def test_rejects_swapped_peer_records(self) -> None:
-        self.peers["omo"], self.peers["omh"] = self.peers["omh"], self.peers["omo"]
-        self.assert_invalid("peer channel mismatch")
+    def test_rejects_target_on_an_unpinned_ecosystem(self) -> None:
+        self.plan["ecosystem"] = "other"
+        self.assert_invalid("ineligible target ecosystem")
 
-    def test_rejects_swapped_target_ecosystem(self) -> None:
-        self.plan["ecosystem"] = "omh"
-        self.assert_invalid("selector ecosystem mismatch")
+    def test_rejects_categorized_selectors(self) -> None:
+        self.plan["selector"] = "planner/ulw-plan"
+        self.assert_invalid("selector must be the skill name")
 
     def test_rejects_static_peer_pins(self) -> None:
         for ecosystem in CHANNELS:
@@ -170,16 +161,17 @@ class DependencyTests(unittest.TestCase):
                 with self.subTest(ecosystem=ecosystem, field=field), patch.dict(json_object(self.peers[ecosystem]), {field: "1.0.0"}):
                     self.assert_invalid("static peer pin")
 
-    def test_host_map_routes_each_host_to_its_required_peer(self) -> None:
+    def test_host_map_routes_only_opencode_to_its_peer(self) -> None:
         self.assertEqual(self.doc["hosts"], HOST_PEERS)
         self.assertEqual(self.doc["excluded"], ["omc"])
-        for host, peer in (("hermes", "omo"), ("opencode", "gsd"), ("default", "omc")):
+        for host, peer in (("opencode", "other"), ("default", "omo"), ("other-host", "omo")):
             with self.subTest(host=host), patch.dict(json_object(self.doc["hosts"]), {host: peer}):
                 self.assert_invalid("host peer map mismatch")
 
     def test_rejects_wrong_peer_channel(self) -> None:
-        with patch.dict(json_object(self.peers["omo"]), channel="dist-tag:latest"):
-            self.assert_invalid("peer channel mismatch")
+        for channel in ("max-prerelease:5.x:beta", "dist-tag:beta"):
+            with self.subTest(channel=channel), patch.dict(json_object(self.peers["omo"]), channel=channel):
+                self.assert_invalid("peer channel mismatch")
 
     def test_rejects_duplicate_target(self) -> None:
         json_array(json_object(self.skills["tk-plan"])["targets"]).append(copy.deepcopy(self.plan))
@@ -208,31 +200,20 @@ class DependencyTests(unittest.TestCase):
                 self.assert_invalid("excluded reference")
 
     def test_rejects_peer_root_drift(self) -> None:
-        root = json_object(json_object(self.peers["omh"])["provenance_root"])
-        for key, value in (("root_kind", "skills_root"), ("identity_file", "../manifest.json"),
-                           ("entrypoint_pattern", "<category>/<skill_name>/SKILL.md")):
-            with self.subTest(field=key), patch.dict(root, {key: value}):
+        root = json_object(json_object(self.peers["omo"])["provenance_root"])
+        for key, value in (("root_kind", "skills_root"), ("identity_root", "."), ("identity_root", "node_modules/oh-my-openagent"),
+                           ("identity_file", "../package.json"), ("identity_fields", {"name": "oh-my-openagent"}),
+                           ("entrypoint_pattern", "dist/skills/<skill_name>/SKILL.md")):
+            with self.subTest(field=key, value=value), patch.dict(root, {key: value}):
                 self.assert_invalid("peer provenance root mismatch")
 
-    def test_omh_canonical_identity_is_target_metadata(self) -> None:
+    def test_targets_name_skills_by_their_bare_selector(self) -> None:
         for name in self.skills:
             for target in self._targets(name):
                 with self.subTest(skill=name, selector=target["selector"]):
-                    self.assertEqual(target.get("canonical_name"), OMH_CANONICAL.get(json_string(target["selector"])))
+                    self.assertNotIn("canonical_name", target)
+                    self.assertEqual(target["skill_name"], target["selector"])
                     self.assertEqual(set(json_object(target["provenance"])), {"root_kind", "entrypoint", "files"})
-
-    def test_rejects_missing_or_misplaced_canonical_names(self) -> None:
-        target = self._first_target("tk-plan", 1)
-        for at_target, at_provenance in ((False, False), (False, True), (True, True)):
-            with self.subTest(target=at_target, provenance=at_provenance), patch.dict(target, copy.deepcopy(target), clear=True):
-                target.pop("canonical_name", None)
-                provenance = json_object(target["provenance"])
-                provenance.pop("canonical_name", None)
-                if at_target:
-                    target["canonical_name"] = "ralplan"
-                if at_provenance:
-                    provenance["canonical_name"] = "ralplan"
-                self.assert_invalid("canonical|provenance shape")
 
     def test_native_roles_and_binding_classes_are_exact(self) -> None:
         for name in self.skills:
@@ -273,7 +254,7 @@ class DependencyTests(unittest.TestCase):
 
     def test_accepts_declared_peer_root_relative_companion(self) -> None:
         provenance = json_object(self._first_target("tk-execute")["provenance"])
-        companion = "dist/skills/ulw-research/SKILL.md"
+        companion = f"{SKILLS}/ulw-research/SKILL.md"
         json_array(provenance["files"]).append(companion)
         with patch.dict(COMPANIONS, {("omo", "ulw-execute"): frozenset({companion})}):
             validate_provenance("omo", "ulw-execute", provenance)

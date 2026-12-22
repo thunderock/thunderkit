@@ -4,7 +4,7 @@
     "happy": [
       {
         "name": "opencode selects only the qualified OMO research owner",
-        "operation": "research", "config": "opencode", "capabilities": "opencode_both_peers",
+        "operation": "research", "config": "opencode", "capabilities": "opencode_omo_full",
         "expect": {
           "decision": "delegate", "reason_code": "compatible",
           "target_ecosystem": "omo", "target_selector": "ulw-research",
@@ -14,20 +14,9 @@
         "sections": ["Delegation", "Fallback", "Source limits", "Output contract"],
         "frontmatter": {
           "thunderkit-role": "research", "thunderkit-tier": "pre-plan",
-          "thunderkit-delegates": "omo:ulw-research omh:ultrawork/ulw-research",
+          "thunderkit-delegates": "omo:ulw-research",
           "thunderkit-contract": "1"
         }
-      },
-      {
-        "name": "hermes selects only the qualified OMH research owner",
-        "operation": null, "config": "hermes", "capabilities": "hermes_both_peers",
-        "expect": {
-          "decision": "delegate", "reason_code": "compatible",
-          "target_ecosystem": "omh", "target_selector": "ultrawork/ulw-research",
-          "target_mode": "handoff", "exit": 0,
-          "requested_bindings": {"planner": "opus48", "executors": ["fable51", "opus5"], "reviewers": ["opus48", "opus5"]}
-        },
-        "sections": ["Delegation", "Fallback", "Source limits", "Output contract"]
       },
       {
         "name": "Codex host falls back from the OpenCode-only OMO ulw-research target",
@@ -69,16 +58,6 @@
           "target_mode": "handoff", "exit": 0,
           "requested_bindings": {"planner": "opus5", "executors": ["fable51", "opus5"], "reviewers": "all"}
         }
-      },
-      {
-        "name": "configured OMH research bindings do not imply a home mutation",
-        "operation": "research", "config": "hermes", "capabilities": "hermes_omh_shared_home",
-        "expect": {
-          "decision": "delegate", "reason_code": "compatible",
-          "target_ecosystem": "omh", "target_selector": "ultrawork/ulw-research",
-          "target_mode": "handoff", "exit": 0,
-          "requested_bindings": {"planner": "opus48", "executors": ["fable51", "opus5"], "reviewers": ["opus48", "opus5"]}
-        }
       }
     ],
     "failure": [
@@ -94,16 +73,6 @@
         "sections": ["Fallback", "Source limits", "Output contract"]
       },
       {
-        "name": "OMO bytes cannot satisfy the same named OMH research target",
-        "operation": "research", "config": "hermes", "capabilities": "mixed_same_name",
-        "expect": {
-          "decision": "fallback", "reason_code": "source_mismatch",
-          "target_ecosystem": "omh", "target_selector": "ultrawork/ulw-research",
-          "target_mode": "handoff", "exit": 0,
-          "requested_bindings": {"planner": "opus48", "executors": ["fable51", "opus5"], "reviewers": ["opus48", "opus5"]}
-        }
-      },
-      {
         "name": "missing OMO executor binding blocks the research handoff",
         "operation": "research", "config": "opencode", "capabilities": "missing_role",
         "expect": {
@@ -111,16 +80,6 @@
           "target_ecosystem": "omo", "target_selector": "ulw-research",
           "target_mode": "handoff", "exit": 1,
           "requested_bindings": {"planner": "opus5", "executors": ["fable51", "opus5"], "reviewers": ["fable51", "opus5"]}
-        }
-      },
-      {
-        "name": "missing OMH executor binding blocks the research handoff",
-        "operation": "research", "config": "hermes", "capabilities": "hermes_missing_role",
-        "expect": {
-          "decision": "blocked", "reason_code": "missing_evidence",
-          "target_ecosystem": "omh", "target_selector": "ultrawork/ulw-research",
-          "target_mode": "handoff", "exit": 1,
-          "requested_bindings": {"planner": "opus48", "executors": ["fable51", "opus5"], "reviewers": ["opus48", "opus5"]}
         }
       },
       {
@@ -171,16 +130,6 @@
           "target_ecosystem": null, "target_selector": null,
           "target_mode": null, "exit": 0,
           "requested_bindings": {"planner": "opus5", "executors": ["fable51", "opus5"], "reviewers": ["fable51", "opus5"]}
-        }
-      },
-      {
-        "name": "missing declared OMH research companion leaves native capability unavailable",
-        "operation": "research", "config": "hermes", "capabilities": "hermes_missing_companion",
-        "expect": {
-          "decision": "fallback", "reason_code": "source_mismatch",
-          "target_ecosystem": "omh", "target_selector": "ultrawork/ulw-research",
-          "target_mode": "handoff", "exit": 0,
-          "requested_bindings": {"planner": "opus48", "executors": ["fable51", "opus5"], "reviewers": ["opus48", "opus5"]}
         }
       }
     ]

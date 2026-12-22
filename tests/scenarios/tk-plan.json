@@ -23,7 +23,7 @@
         "frontmatter": {
           "thunderkit-role": "planner",
           "thunderkit-tier": "plan",
-          "thunderkit-delegates": "omo:ulw-plan omh:ultrawork/ulw-plan",
+          "thunderkit-delegates": "omo:ulw-plan",
           "thunderkit-contract": "1"
         },
         "sections": [
@@ -37,54 +37,6 @@
           "Record unresolved tradeoffs",
           "Plan review and execution approval"
         ]
-      },
-      {
-        "name": "OMH planner-bound root admission preserves later-stage selections",
-        "operation": "plan",
-        "config": "hermes",
-        "capabilities": "hermes_omh_full",
-        "expect": {
-          "decision": "delegate",
-          "reason_code": "compatible",
-          "target_ecosystem": "omh",
-          "target_selector": "ultrawork/ulw-plan",
-          "target_mode": "handoff",
-          "exit": 0,
-          "requested_bindings": {
-            "planner": "opus48",
-            "executors": ["fable51", "opus5"],
-            "reviewers": ["opus48", "opus5"]
-          }
-        },
-        "sections": ["Delegation", "Native ownership and return", "Plan review and execution approval"]
-      },
-      {
-        "name": "OpenCode chooses OMO when both same-name peers are present",
-        "operation": null,
-        "config": "opencode",
-        "capabilities": "opencode_both_peers",
-        "expect": {
-          "decision": "delegate",
-          "reason_code": "compatible",
-          "target_ecosystem": "omo",
-          "target_selector": "ulw-plan",
-          "target_mode": "handoff",
-          "exit": 0
-        }
-      },
-      {
-        "name": "Hermes chooses the categorized OMH selector when both peers are present",
-        "operation": null,
-        "config": "hermes",
-        "capabilities": "hermes_both_peers",
-        "expect": {
-          "decision": "delegate",
-          "reason_code": "compatible",
-          "target_ecosystem": "omh",
-          "target_selector": "ultrawork/ulw-plan",
-          "target_mode": "handoff",
-          "exit": 0
-        }
       },
       {
         "name": "all reviewers survives native subset admission without family-gate proof",
@@ -139,21 +91,6 @@
             "reviewers": ["fable51", "opus5"]
           }
         }
-      },
-      {
-        "name": "OMH configured planning needs no mutating delegation route",
-        "operation": "plan",
-        "config": "hermes",
-        "capabilities": "hermes_omh_shared_home",
-        "expect": {
-          "decision": "delegate",
-          "reason_code": "compatible",
-          "target_ecosystem": "omh",
-          "target_selector": "ultrawork/ulw-plan",
-          "target_mode": "handoff",
-          "exit": 0
-        },
-        "sections": ["Delegation", "Native ownership and return"]
       },
       {
         "name": "disabled delegation computes an owned route without native evidence",
@@ -249,45 +186,6 @@
         }
       },
       {
-        "name": "tampered OMH entrypoint is denied independently",
-        "operation": "plan",
-        "config": "hermes",
-        "capabilities": "hermes_tampered_peer",
-        "expect": {
-          "decision": "fallback",
-          "reason_code": "source_mismatch",
-          "target_ecosystem": "omh",
-          "target_selector": "ultrawork/ulw-plan",
-          "exit": 0
-        }
-      },
-      {
-        "name": "missing OMH shared rail is denied",
-        "operation": "plan",
-        "config": "hermes",
-        "capabilities": "hermes_missing_companion",
-        "expect": {
-          "decision": "fallback",
-          "reason_code": "source_mismatch",
-          "target_ecosystem": "omh",
-          "target_selector": "ultrawork/ulw-plan",
-          "exit": 0
-        }
-      },
-      {
-        "name": "OMO bytes cannot satisfy the same-name OMH planner",
-        "operation": "plan",
-        "config": "hermes",
-        "capabilities": "mixed_same_name",
-        "expect": {
-          "decision": "fallback",
-          "reason_code": "source_mismatch",
-          "target_ecosystem": "omh",
-          "target_selector": "ultrawork/ulw-plan",
-          "exit": 0
-        }
-      },
-      {
         "name": "missing OMO root role evidence blocks the handoff",
         "operation": "plan",
         "config": "opencode",
@@ -297,20 +195,6 @@
           "reason_code": "missing_evidence",
           "target_ecosystem": "omo",
           "target_selector": "ulw-plan",
-          "exit": 1
-        },
-        "sections": ["Delegation", "Fallback"]
-      },
-      {
-        "name": "missing OMH root role evidence blocks the handoff",
-        "operation": "plan",
-        "config": "hermes",
-        "capabilities": "hermes_missing_role",
-        "expect": {
-          "decision": "blocked",
-          "reason_code": "missing_evidence",
-          "target_ecosystem": "omh",
-          "target_selector": "ultrawork/ulw-plan",
           "exit": 1
         },
         "sections": ["Delegation", "Fallback"]
@@ -370,33 +254,6 @@
           "target_ecosystem": "omo",
           "target_selector": "ulw-plan",
           "exit": 1
-        }
-      },
-      {
-        "name": "OMH cannot substitute its configured root for the selected planner",
-        "operation": "plan",
-        "config": "opencode",
-        "capabilities": "hermes_omh_full",
-        "expect": {
-          "decision": "blocked",
-          "reason_code": "model_mismatch",
-          "target_ecosystem": "omh",
-          "target_selector": "ultrawork/ulw-plan",
-          "exit": 1
-        }
-      },
-      {
-        "name": "OMH cannot replace a selected planner unsupported by its catalog mapping",
-        "operation": "plan",
-        "config": "sol",
-        "capabilities": "hermes_omh_full",
-        "expect": {
-          "decision": "blocked",
-          "reason_code": "model_mismatch",
-          "target_ecosystem": "omh",
-          "target_selector": "ultrawork/ulw-plan",
-          "exit": 1,
-          "requested_bindings": {"planner": "sol", "executors": ["sol"], "reviewers": ["sol"]}
         }
       },
       {

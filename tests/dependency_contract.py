@@ -7,9 +7,8 @@ from pathlib import Path
 from typing import TypeAlias
 
 from dependency_expectations import (
-    CHANNELS, COMPANIONS, HOST_PEERS, NATIVE_ROLES, OMH_CANONICAL, OPERATIONS, PEER_ROOTS,
-    ROOT_KINDS, SHARED_PATHS, SINGLE_CLASS, SKILL_PREFIXES, STATIC_PIN_FIELDS, TARGET_ECOSYSTEMS,
-    TARGET_KEYS, TARGETS,
+    CHANNELS, COMPANIONS, HOST_PEERS, NATIVE_ROLES, OPERATIONS, PEER_ROOTS, ROOT_KINDS, SINGLE_CLASS,
+    SKILL_PREFIXES, STATIC_PIN_FIELDS, TARGET_ECOSYSTEMS, TARGET_KEYS, TARGETS,
 )
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -58,11 +57,7 @@ def validate_provenance(ecosystem: str, selector: str, raw: JsonValue) -> None:
     entrypoint = f"{SKILL_PREFIXES[ecosystem]}/{selector}/SKILL.md"
     assert provenance["entrypoint"] == entrypoint, "provenance entrypoint location"
     assert entrypoint in files, "provenance entrypoint missing"
-    companions = set(files) - {entrypoint}
-    for path in SHARED_PATHS.get(ecosystem, frozenset()):
-        assert path in files, "omh shared rail missing"
-        companions.discard(path)
-    assert companions == COMPANIONS[(ecosystem, selector)], "frozen companion set mismatch"
+    assert set(files) - {entrypoint} == COMPANIONS[(ecosystem, selector)], "frozen companion set mismatch"
 
 
 def validate_manifest(raw: JsonValue, skill_dirs: set[str]) -> None:
@@ -73,7 +68,7 @@ def validate_manifest(raw: JsonValue, skill_dirs: set[str]) -> None:
     assert doc.get("hosts") == HOST_PEERS, "host peer map mismatch"
     peers = json_object(doc.get("ecosystems"))
     skills = json_object(doc.get("skills"))
-    assert set(peers) == set(CHANNELS), "ecosystems must be exactly omo, omh and gsd"
+    assert set(peers) == set(CHANNELS), "ecosystems must be exactly omo"
     assert set(skills) == skill_dirs == set(OPERATIONS), "skill inventory mismatch"
     assert len(skill_dirs) == 22
     assert doc.get("excluded") == ["omc"]
@@ -85,9 +80,9 @@ def validate_manifest(raw: JsonValue, skill_dirs: set[str]) -> None:
         assert (peer.get("package"), peer.get("channel")) == (package, channel), "peer channel mismatch"
         assert not any(field in peer for field in STATIC_PIN_FIELDS), "static peer pin"
         assert json_string(peer.get("install_hint")).strip(), "install hint missing"
-        if ecosystem in PEER_ROOTS:
-            root = json_object(peer.get("provenance_root"))
-            assert tuple(root.get(key) for key in ("root_kind", "identity_file", "entrypoint_pattern")) == PEER_ROOTS[ecosystem], "peer provenance root mismatch"
+        root = json_object(peer.get("provenance_root"))
+        keys = ("root_kind", "identity_root", "identity_file", "identity_fields", "entrypoint_pattern")
+        assert tuple(root.get(key) for key in keys) == PEER_ROOTS[ecosystem], "peer provenance root mismatch"
         restricted.append(json_string(peer.get("install_hint")))
     for name, raw_skill in skills.items():
         skill = json_object(raw_skill)
@@ -104,9 +99,8 @@ def validate_manifest(raw: JsonValue, skill_dirs: set[str]) -> None:
             assert TARGET_KEYS <= target.keys(), "unqualified target"
             ecosystem, selector = json_string(target["ecosystem"]), json_string(target["selector"])
             assert ecosystem in TARGET_ECOSYSTEMS, "ineligible target ecosystem"
-            assert (ecosystem == "omh") == ("/" in selector), "selector ecosystem mismatch"
-            assert re.fullmatch(r"[a-z0-9-]+(?:/[a-z0-9-]+)?", selector)
-            assert target["skill_name"] == selector.rsplit("/", 1)[-1]
+            assert re.fullmatch(r"[a-z0-9-]+", selector), "selector must be the skill name"
+            assert target["skill_name"] == selector
             mode = json_string(target["mode"])
             assert mode in {"handoff", "component"}, "invalid target mode"
             target_ops = _strings(target["operations"])
@@ -116,12 +110,9 @@ def validate_manifest(raw: JsonValue, skill_dirs: set[str]) -> None:
             assert key not in seen, "duplicate qualified target"
             seen.add(key)
             assert key in COMPANIONS, "unqualified target"
-            canonical = OMH_CANONICAL.get(selector)
-            assert target.get("canonical_name") == canonical, "omh canonical name mismatch"
             roles = NATIVE_ROLES.get(key)
             assert target.get("native_roles") == roles, "native role map mismatch"
-            expected_keys = TARGET_KEYS | ({"canonical_name"} if canonical is not None else set())
-            expected_keys |= {"native_roles"} if roles is not None else set()
+            expected_keys = TARGET_KEYS | ({"native_roles"} if roles is not None else set())
             assert set(target) == expected_keys, "unqualified target"
             requires = _strings(target["requires"])
             assert len(requires) == len(set(requires)), "duplicate capability"

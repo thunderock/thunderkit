@@ -29,25 +29,6 @@
         }
       },
       {
-        "name": "hermes profile defaults to owned docs operation",
-        "operation": null,
-        "config": "hermes",
-        "capabilities": "hermes_omh_full",
-        "expect": {
-          "decision": "owned",
-          "reason_code": "owned_policy",
-          "target_ecosystem": null,
-          "target_selector": null,
-          "target_mode": null,
-          "exit": 0,
-          "requested_bindings": {
-            "planner": "opus48",
-            "executors": ["fable51", "opus5"],
-            "reviewers": ["opus48", "opus5"]
-          }
-        }
-      },
-      {
         "name": "codex profile computes owned route without certifying review",
         "operation": "docs",
         "config": "sol",
@@ -63,25 +44,6 @@
             "planner": "sol",
             "executors": ["sol"],
             "reviewers": ["sol"]
-          }
-        }
-      },
-      {
-        "name": "both peer recipe cannot introduce an undeclared docs target",
-        "operation": "docs",
-        "config": "hermes",
-        "capabilities": "hermes_both_peers",
-        "expect": {
-          "decision": "owned",
-          "reason_code": "owned_policy",
-          "target_ecosystem": null,
-          "target_selector": null,
-          "target_mode": null,
-          "exit": 0,
-          "requested_bindings": {
-            "planner": "opus48",
-            "executors": ["fable51", "opus5"],
-            "reviewers": ["opus48", "opus5"]
           }
         }
       },
@@ -149,21 +111,6 @@
         "operation": "docs",
         "config": null,
         "capabilities": null,
-        "expect": {
-          "decision": "blocked",
-          "reason_code": "invalid_config",
-          "target_ecosystem": null,
-          "target_selector": null,
-          "target_mode": null,
-          "exit": 2,
-          "requested_bindings": {}
-        }
-      },
-      {
-        "name": "unknown operation cannot select product documentation alias",
-        "operation": "product-docs",
-        "config": "hermes",
-        "capabilities": "hermes_both_peers",
         "expect": {
           "decision": "blocked",
           "reason_code": "invalid_config",

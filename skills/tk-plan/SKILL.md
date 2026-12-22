@@ -5,7 +5,7 @@ compatibility: "Python 3.11+ standard library for the bundled resolver. Optional
 metadata:
   thunderkit-role: "planner"
   thunderkit-tier: "plan"
-  thunderkit-delegates: "omo:ulw-plan omh:ultrawork/ulw-plan"
+  thunderkit-delegates: "omo:ulw-plan"
   thunderkit-contract: "1"
 ---
 

@@ -5,7 +5,7 @@ compatibility: "Any host with a skill loader, a shell and git; Python 3.11+ for 
 metadata:
   thunderkit-role: "fast"
   thunderkit-tier: "execute"
-  thunderkit-delegates: "gsd:gsd-fast"
+  thunderkit-delegates: "none"
   thunderkit-contract: "1"
 ---
 

@@ -38,33 +38,31 @@ class UpstreamCoverageTests(unittest.TestCase):
             argv += ["--inventory", item]
         return subprocess.run(argv, capture_output=True, text=True, timeout=30, check=False)
 
-    def test_reports_present_missing_and_unwrapped_per_layout(self) -> None:
+    def test_reports_present_missing_and_unwrapped_in_the_package_layout(self) -> None:
         for name in ("ulw-plan", "ulw-execute", "ulw-research", "visual-qa", "debugging", "refactor"):
-            self.skill(f"omo/dist/skills/{name}")
-        self.skill("omh/skills/ultrawork/ulw-plan")
-        commands = self.root / "gsd/commands/gsd"
-        commands.mkdir(parents=True)
-        for name in ("fast", "debug", "explore", "quick"):
-            (commands / f"{name}.md").write_text("x\n", encoding="utf-8")
-        result = self.run_tool(*(f"{peer}={self.root / peer}" for peer in ("omo", "omh", "gsd")))
+            self.skill(f"omo/packages/shared-skills/skills/{name}")
+        result = self.run_tool(f"omo={self.root / 'omo'}")
         self.assertEqual(result.returncode, 1, result.stderr)
-        report = json.loads(result.stdout)
-        self.assertEqual(report["omo"]["wrapped_missing"], ["coding-agent-sessions"])
-        self.assertEqual(report["omo"]["unwrapped"], ["refactor"])
-        self.assertIn("ultrawork/ulw-plan", report["omh"]["wrapped_present"])
-        self.assertIn("reviewer/omh-code-review", report["omh"]["wrapped_missing"])
-        self.assertEqual(report["gsd"], {"wrapped_present": ["gsd-debug", "gsd-explore", "gsd-fast"],
-                                         "wrapped_missing": [], "unwrapped": ["gsd-quick"]})
+        self.assertEqual(json.loads(result.stdout), {"omo": {
+            "wrapped_present": ["debugging", "ulw-execute", "ulw-plan", "ulw-research", "visual-qa"],
+            "wrapped_missing": ["coding-agent-sessions"], "unwrapped": ["refactor"]}})
 
     def test_complete_inventory_exits_zero(self) -> None:
-        for name in ("gsd-fast", "gsd-debug", "gsd-explore"):
-            self.skill(f"gsd/skills/{name}")
-        result = self.run_tool(f"gsd={self.root / 'gsd'}")
+        for name in ("ulw-plan", "ulw-execute", "ulw-research", "visual-qa", "debugging", "coding-agent-sessions"):
+            self.skill(f"omo/packages/shared-skills/skills/{name}")
+        result = self.run_tool(f"omo={self.root / 'omo'}")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout)["gsd"]["wrapped_missing"], [])
+        self.assertEqual(json.loads(result.stdout)["omo"]["wrapped_missing"], [])
+
+    def test_old_dist_layout_reports_every_wrapped_skill_missing(self) -> None:
+        for name in ("ulw-plan", "ulw-execute", "ulw-research", "visual-qa", "debugging", "coding-agent-sessions"):
+            self.skill(f"omo/dist/skills/{name}")
+        result = self.run_tool(f"omo={self.root / 'omo'}")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["omo"]["wrapped_present"], [])
 
     def test_invalid_inventories_exit_two(self) -> None:
-        for item in ("omo", f"unknown={self.root}", f"omo={self.root / 'absent'}"):
+        for item in ("omo", f"unknown={self.root}", f"omo={self.root / 'absent'}", f"other={self.root}"):
             with self.subTest(item=item):
                 self.assertEqual(self.run_tool(item).returncode, 2)
 

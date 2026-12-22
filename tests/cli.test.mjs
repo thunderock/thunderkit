@@ -67,28 +67,24 @@ test("renderDeps returns only the dependency JSON contract", () => {
   const output = JSON.parse(cli.renderDeps(manifest, { json: true }));
   assert.deepEqual(Object.keys(output).sort(), ["distribution_cli", "ecosystems", "hosts", "note", "schema_version"]);
   assert.equal(output.schema_version, 2);
-  assert.deepEqual(output.hosts, { hermes: "omh", opencode: "omo", default: "gsd" });
-  assert.deepEqual(Object.keys(output.ecosystems), ["omo", "omh", "gsd"]);
-  assert.deepEqual(Object.values(output.ecosystems).map(({ package: name, channel }) => `${name} ${channel}`), [
-    "oh-my-openagent max-prerelease:5.x:beta", "oh-my-hermes dist-tag:latest", "get-shit-done-cc dist-tag:latest",
-  ]);
-  assert.ok(Object.values(output.ecosystems).every((peer) => !("version" in peer) && !("integrity" in peer)));
+  assert.deepEqual(output.hosts, { opencode: "omo" });
+  assert.deepEqual(Object.keys(output.ecosystems), ["omo"]);
+  assert.equal(`${output.ecosystems.omo.package} ${output.ecosystems.omo.channel}`, "oh-my-openagent dist-tag:latest");
+  for (const field of ["version", "integrity", "source_commit", "license_url"]) assert.ok(!(field in output.ecosystems.omo), field);
   assert.deepEqual(output.ecosystems, manifest.ecosystems);
   assert.deepEqual(output.distribution_cli, manifest.distribution_cli);
-  assert.match(output.note, /Thunderkit never runs/);
+  assert.match(output.note, /thunderkit install runs opencode plugin add thunderkit@latest/);
 });
 
-test("renderDeps describes requirements and hints without executing them", () => {
+test("renderDeps describes the dependency and its hints", () => {
   const output = cli.renderDeps(manifest, { json: false });
-  for (const peer of Object.values(manifest.ecosystems)) {
-    for (const value of [`${peer.package} (channel ${peer.channel})`, peer.license, ...peer.hosts, peer.install_hint, peer.doctor_hint ?? "none"]) {
-      assert.ok(output.includes(value), `missing dependency detail: ${value}`);
-    }
+  const omo = manifest.ecosystems.omo;
+  for (const value of [`omo: ${omo.package} (channel ${omo.channel})`, `license: ${omo.license}`, "hosts: opencode",
+    "install_hint: opencode plugin add thunderkit@latest", "doctor_hint: none"]) {
+    assert.ok(output.includes(value), `missing dependency detail: ${value}`);
   }
   assert.match(output, /runtime:.*host-managed/i);
-  assert.match(output, /node >=18/i);
-  assert.match(output, /python >=3\.11/i);
-  assert.match(output, /Thunderkit never runs[^\n]+\n(?:\n)?distribution_cli: skills@1\.7\.0.*Node >=22\.20\.0/);
+  assert.match(output, /thunderkit install runs[^\n]+\n(?:\n)?distribution_cli: skills@1\.7\.0.*Node >=22\.20\.0/);
 });
 
 test("parseArgs accepts deps and rejects every option except --json", () => {
@@ -114,20 +110,17 @@ test("deps --json emits exactly one object from outside the package directory", 
   const output = JSON.parse(result.stdout);
   assert.deepEqual(Object.keys(output).sort(), ["distribution_cli", "ecosystems", "hosts", "note", "schema_version"]);
   assert.equal(output.schema_version, 2);
-  assert.deepEqual(Object.keys(output.ecosystems), ["omo", "omh", "gsd"]);
-  assert.equal(output.ecosystems.omo.channel, "max-prerelease:5.x:beta");
-  assert.equal(output.ecosystems.omh.channel, "dist-tag:latest");
-  assert.equal(output.ecosystems.gsd.channel, "dist-tag:latest");
+  assert.deepEqual(output.hosts, { opencode: "omo" });
+  assert.deepEqual(Object.keys(output.ecosystems), ["omo"]);
+  assert.equal(output.ecosystems.omo.channel, "dist-tag:latest");
   assert.equal(output.distribution_cli.version, "1.7.0");
 });
 
-test("deps prints every host peer with its release channel", () => {
+test("deps prints the one peer with its release channel", () => {
   const result = runCli(["deps"]);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stderr, "");
-  assert.match(result.stdout, /oh-my-openagent \(channel max-prerelease:5\.x:beta\)/);
-  assert.match(result.stdout, /oh-my-hermes \(channel dist-tag:latest\)/);
-  assert.match(result.stdout, /get-shit-done-cc \(channel dist-tag:latest\)/);
+  assert.deepEqual(result.stdout.match(/^\S+: \S+ \(channel [^)]+\)$/gm), ["omo: oh-my-openagent (channel dist-tag:latest)"]);
 });
 
 test("deps rejects unknown options before reading the manifest", () => {
@@ -250,9 +243,7 @@ test("an install terminated by a signal cannot report success", () => {
 
 
 const registry = {
-  "oh-my-openagent": { versions: ["4.5.12", "5.0.0-beta.9", "5.0.0-beta.10", "5.0.0-beta.90", "5.0.0", "5.0.1", "6.0.0-beta.1"], "dist-tags": { latest: "5.0.1", beta: "5.0.0" } },
-  "oh-my-hermes": { versions: ["1.0.7", "2.0.3", "2.0.5"], "dist-tags": { latest: "2.0.5", beta: "1.0.7" } },
-  "get-shit-done-cc": { versions: ["1.42.3", "1.43.0-rc2"], "dist-tags": { latest: "1.42.3", next: "1.43.0-rc2" } },
+  "oh-my-openagent": { versions: ["4.5.12", "5.0.0-beta.9", "5.0.0-beta.10", "5.0.0-beta.90", "5.0.0", "5.0.1", "6.0.0-beta.1"], "dist-tags": { latest: "5.0.1", beta: "6.0.0-beta.1" } },
 };
 const registryFile = join(sandbox, "registry.json");
 writeFileSync(registryFile, JSON.stringify(registry));
@@ -276,37 +267,40 @@ test("resolveChannel follows a dist-tag only when it names a published version",
   assert.throws(() => cli.resolveChannel("range:^2", ["2.0.5"], {}), RangeError);
 });
 
-test("installPlan maps each host to its required peer and a concrete command", () => {
-  const cases = [["hermes", "omh", "2.0.5", "npm install -g oh-my-hermes@2.0.5 "], ["opencode", "omo", "5.0.0-beta.90", "oh-my-openagent@5.0.0-beta.90"],
-    ["claude", "gsd", "1.42.3", "npx get-shit-done-cc@1.42.3 --claude --global"], ["copilot", "gsd", "1.42.3", "--copilot --global"]];
-  for (const [host, peer, version, fragment] of cases) {
-    const plan = cli.installPlan(manifest, host, version);
-    assert.equal(plan.peer, peer);
-    assert.equal(plan.version, version);
-    assert.ok(plan.command.includes(fragment), plan.command);
-    assert.ok(!/@latest|<[^>]*>|--<runtime>/.test(plan.command), plan.command);
+test("installPlan maps opencode to oh-my-openagent installed through the plugin", () => {
+  const plan = cli.installPlan(manifest, "opencode", "5.1.164");
+  assert.deepEqual(plan, { host: "opencode", peer: "omo", package: "oh-my-openagent", channel: "dist-tag:latest",
+    version: "5.1.164", command: "opencode plugin add thunderkit@latest" });
+  for (const host of ["Bad Host", "default", "other-host", "constructor"]) {
+    assert.throws(() => cli.installPlan(manifest, host, "1.0.0"), RangeError, host);
   }
-  assert.throws(() => cli.installPlan(manifest, "Bad Host", "1.0.0"), RangeError);
 });
 
 test("peers resolves offline, never prompts and never runs the install", () => {
-  const stub = npxStub();
-  for (const [host, fragment] of [["opencode", "oh-my-openagent@5.0.0-beta.90"], ["hermes", "oh-my-hermes@2.0.5"], ["codex", "get-shit-done-cc@1.42.3 --codex --global"]]) {
-    const result = spawnSync(process.execPath, [bin, "peers", "--host", host, "--json"], {
-      cwd: sandbox, input: "", encoding: "utf8", timeout: 10_000,
-      env: { ...process.env, ...stub.env, THUNDERKIT_DEPS_MANIFEST: "", THUNDERKIT_PEER_REGISTRY: registryFile },
-    });
-    assert.equal(result.status, 0, result.stderr);
-    assert.equal(result.stderr, "");
-    const plan = JSON.parse(result.stdout);
-    assert.deepEqual(Object.keys(plan).sort(), ["channel", "command", "host", "package", "peer", "version"]);
-    assert.ok(plan.command.includes(fragment), plan.command);
-    assert.equal(existsSync(stub.log), false, "peers must not spawn npx");
+  const npx = npxStub(), opencode = opencodeStub();
+  const result = spawnSync(process.execPath, [bin, "peers", "--host", "opencode", "--json"], {
+    cwd: sandbox, input: "", encoding: "utf8", timeout: 10_000,
+    env: { ...process.env, PATH: `${npx.env.PATH}:${opencode.env.PATH}`, THUNDERKIT_ARGV_LOG: npx.log,
+      THUNDERKIT_DEPS_MANIFEST: "", THUNDERKIT_PEER_REGISTRY: registryFile },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, "");
+  assert.deepEqual(JSON.parse(result.stdout), { host: "opencode", peer: "omo", package: "oh-my-openagent", channel: "dist-tag:latest",
+    version: "5.0.1", command: "opencode plugin add thunderkit@latest" });
+  assert.equal(existsSync(npx.log), false, "peers must not spawn npx or opencode");
+});
+
+test("peers refuses every host but opencode with exit 2", () => {
+  for (const host of ["default", "other-host", "constructor"]) {
+    const result = runCli(["peers", "--host", host], { THUNDERKIT_PEER_REGISTRY: registryFile });
+    assert.equal(result.status, 2, host);
+    assert.equal(result.stdout, "");
+    assert.equal(result.stderr, `thunderkit: peers: no required peer for host ${host}\n`);
   }
 });
 
 test("peers rejects missing or unknown options with exit 2", () => {
-  for (const args of [["peers"], ["peers", "--host"], ["peers", "--host", "claude", "--bogus"], ["peers", "--host", "BAD"]]) {
+  for (const args of [["peers"], ["peers", "--host"], ["peers", "--host", "opencode", "--bogus"], ["peers", "--host", "BAD"]]) {
     const result = runCli(args, { THUNDERKIT_PEER_REGISTRY: registryFile });
     assert.equal(result.status, 2, args.join(" "));
     assert.equal(result.stdout, "");
@@ -315,8 +309,8 @@ test("peers rejects missing or unknown options with exit 2", () => {
 
 test("peers fails closed on malformed registry facts", () => {
   const bad = join(sandbox, "bad-registry.json");
-  writeFileSync(bad, JSON.stringify({ "get-shit-done-cc": { versions: "1.42.3" } }));
-  const result = runCli(["peers", "--host", "claude"], { THUNDERKIT_PEER_REGISTRY: bad });
+  writeFileSync(bad, JSON.stringify({ "oh-my-openagent": { versions: "5.1.164" } }));
+  const result = runCli(["peers", "--host", "opencode"], { THUNDERKIT_PEER_REGISTRY: bad });
   assert.equal(result.status, 1);
   assert.equal(result.stdout, "");
 });

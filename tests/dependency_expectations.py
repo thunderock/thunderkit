@@ -3,14 +3,10 @@
 import re
 from typing import Final
 
-CHANNELS: Final = {
-    "omo": ("oh-my-openagent", "max-prerelease:5.x:beta"),
-    "omh": ("oh-my-hermes", "dist-tag:latest"),
-    "gsd": ("get-shit-done-cc", "dist-tag:latest"),
-}
-HOST_PEERS: Final = {"hermes": "omh", "opencode": "omo", "default": "gsd"}
-TARGET_ECOSYSTEMS: Final = frozenset({"omo", "omh", "gsd"})
-STATIC_PIN_FIELDS: Final = ("version", "integrity", "registry")
+CHANNELS: Final = {"omo": ("oh-my-openagent", "dist-tag:latest")}
+HOST_PEERS: Final = {"opencode": "omo"}
+TARGET_ECOSYSTEMS: Final = frozenset({"omo"})
+STATIC_PIN_FIELDS: Final = ("version", "integrity", "registry", "source_commit", "license_url")
 OPERATIONS: Final = {
     "tk-router": ("route", ("bootstrap", "route")),
     "tk-test": ("preflight", ("preflight",)),
@@ -35,12 +31,11 @@ OPERATIONS: Final = {
     "tk-fast": ("edit", ("edit",)),
     "tk-quick": ("quick", ("quick",)),
 }
-ROOT_KINDS: Final = {"omo": "package", "omh": "omh", "gsd": "gsd"}
-SKILL_PREFIXES: Final = {"omo": "dist/skills", "omh": "skills", "gsd": "skills"}
+ROOT_KINDS: Final = {"omo": "package"}
+SKILL_PREFIXES: Final = {"omo": "packages/shared-skills/skills"}
 PEER_ROOTS: Final = {
-    "omo": ("package", "package.json", "dist/skills/<skill_name>/SKILL.md"),
-    "omh": ("omh", "manifest.json", "skills/<category>/<skill_name>/SKILL.md"),
-    "gsd": ("gsd", "gsd-file-manifest.json", "skills/gsd-<name>/SKILL.md"),
+    "omo": ("package", "node_modules/oh-my-opencode", "package.json", {"name": "oh-my-opencode"},
+            "packages/shared-skills/skills/<skill_name>/SKILL.md"),
 }
 TARGET_KEYS: Final = frozenset({
     "ecosystem", "skill_name", "selector", "mode", "operations", "requires", "notes", "provenance",
@@ -50,118 +45,100 @@ NATIVE_ROLES: Final = {
         "root": "planner", "explore": "executors", "librarian": "executors", "metis": "executors",
         "momus": "reviewers", "oracle": "reviewers",
     },
-    ("omh", "ultrawork/ulw-plan"): {"root": "planner"},
     ("omo", "ulw-execute"): {
         "root": "executors", "worker": "executors", "explore": "executors", "librarian": "executors",
         "gate-reviewer": "reviewers",
     },
-    ("omh", "ultrawork/ulw-work"): {
-        "root": "executors", "lane": "executors", "verification": "executors", "code-review-gate": "reviewers",
-    },
 }
 SINGLE_CLASS: Final = {
-    "tk-grill": "planner", "tk-spec": "planner", "tk-map": "executors", "tk-discuss": "planner",
-    "tk-research": "executors", "tk-learn": "executors", "tk-review": "reviewers", "tk-verify-work": "reviewers",
-    "tk-debug": "planner", "tk-ship": "reviewers", "tk-audit": "reviewers",
+    "tk-map": "executors", "tk-research": "executors", "tk-learn": "executors", "tk-verify-work": "reviewers",
+    "tk-debug": "planner",
 }
-OMH_RAIL: Final = "skills/guide/omh-routing/references/skill-common-rail.md"
 SHA256: Final = re.compile(r"[0-9a-f]{64}")
-SHARED_PATHS: Final = {"omh": frozenset({OMH_RAIL})}
-# Skill-local inventory entries are expanded to peer-root-relative paths below.
+# Skill-local files of oh-my-opencode 5.1.164, listed by tools/omo_files.py from the pinned package and
+# expanded to identity-root-relative paths below.
 _LOCAL_COMPANIONS: Final[dict[tuple[str, str], frozenset[str]]] = {
-    ("omo", "ulw-research"): frozenset({"ATTRIBUTION.md"}),
-    ("omo", "ulw-plan"): frozenset({"agents/openai.yaml", "references/full-workflow.md", "references/intent-clear.md",
-                                    "references/intent-unclear.md", "scripts/scaffold-plan.mjs"}),
+    ("omo", "ulw-research"): frozenset({
+        "AGENTS.md", "ATTRIBUTION.md", "references/deliverable-phase.md", "references/fact-ledger-grammar.md",
+        "references/fact-ledger.md", "references/fidelity-claim-kinds.md", "references/markdown-blocks.md",
+        "references/report-gates.md", "references/report-visualization.md", "references/research-collection.md",
+        "references/research-delivery.md", "references/unit-rules.md", "scripts/claim-kinds.mjs",
+        "scripts/claims-index.mjs", "scripts/cli-support.mjs", "scripts/contracts.mjs",
+        "scripts/conversion-probe.mjs", "scripts/css-hiding.mjs", "scripts/css-lite.mjs", "scripts/design-spec.mjs",
+        "scripts/entities.mjs", "scripts/entry-guard.mjs", "scripts/fact-commands-fill.mjs",
+        "scripts/fact-commands-meaning.mjs", "scripts/fact-commands-polish.mjs", "scripts/fact-commands-verify.mjs",
+        "scripts/fact-commands.mjs", "scripts/fact-derive.mjs", "scripts/fact-expr.mjs", "scripts/fact-fill.mjs",
+        "scripts/fact-ledger-kinds.mjs", "scripts/fact-ledger-schema.mjs", "scripts/fact-ledger.mjs",
+        "scripts/fact-locate.mjs", "scripts/fact-pairs.mjs", "scripts/fact-recompute.mjs",
+        "scripts/fidelity-binding.mjs", "scripts/fidelity-brief.mjs", "scripts/fidelity-claims.mjs",
+        "scripts/fidelity-csv.mjs", "scripts/fidelity-lexicon.mjs", "scripts/fidelity-originals.mjs",
+        "scripts/fidelity-policy.mjs", "scripts/fidelity-records.mjs", "scripts/fidelity-snapshot-readability.mjs",
+        "scripts/fidelity-sources.mjs", "scripts/fidelity-state.mjs", "scripts/fidelity-trace.mjs",
+        "scripts/fidelity-value-unit.mjs", "scripts/fidelity-values.mjs", "scripts/format-extract-css.mjs",
+        "scripts/format-extract.mjs", "scripts/gates-fidelity.mjs", "scripts/gates-figures.mjs",
+        "scripts/gates-layout.mjs", "scripts/gates-static.mjs", "scripts/gates-structure.mjs",
+        "scripts/gates-text.mjs", "scripts/html-foreign-object.mjs", "scripts/html-lite.mjs",
+        "scripts/html-markup.mjs", "scripts/html-text-map.mjs", "scripts/layout-probe.mjs", "scripts/lexicon.mjs",
+        "scripts/markdown-closers.mjs", "scripts/md-lite.mjs", "scripts/meaning-check.mjs",
+        "scripts/number-grammar.mjs", "scripts/numerals.mjs", "scripts/outcome-start.mjs", "scripts/outcome.mjs",
+        "scripts/particles-ko.mjs", "scripts/placeholder.mjs", "scripts/polish-apply.mjs", "scripts/polish-diff.mjs",
+        "scripts/polish-project.mjs", "scripts/polish-rules.mjs", "scripts/rational.mjs", "scripts/raw-decode.mjs",
+        "scripts/raw-locator.mjs", "scripts/repair-tracker.mjs", "scripts/report-tools-commands.mjs",
+        "scripts/report-tools.mjs", "scripts/sentence-split.mjs", "scripts/source-commands.mjs",
+        "scripts/source-refresh.mjs", "scripts/source-snapshot.mjs", "scripts/source-view.mjs",
+        "scripts/sources-citation.mjs", "scripts/text-normalize.mjs", "scripts/text-similarity.mjs",
+        "scripts/unit-algebra.mjs", "scripts/unit-errors.mjs", "scripts/unit-metadata.mjs", "scripts/unit-pairs.mjs",
+        "scripts/unit-precision.mjs", "scripts/unit-rules-shapes.mjs", "scripts/unit-rules.mjs", "scripts/units.mjs"}),
+    ("omo", "ulw-plan"): frozenset({
+        "agents/openai.yaml", "references/full-workflow.md", "references/intent-clear.md",
+        "references/intent-unclear.md", "scripts/plan-templates.mjs", "scripts/scaffold-plan.mjs"}),
     ("omo", "ulw-execute"): frozenset(),
-    ("omo", "visual-qa"): frozenset({"AGENTS.md", "references/browser-setup.md", "scripts/visual-qa.mjs", "scripts/cli.ts",
-                                     "scripts/ansi.ts", "scripts/east-asian-width.ts", "scripts/image-diff.ts",
-                                     "scripts/png-crc.ts", "scripts/png-decode.ts", "scripts/png-synth.ts",
-                                     "scripts/tui-grid.ts", "scripts/types.ts", "scripts/ansi.test.ts", "scripts/cli.test.ts",
-                                     "scripts/east-asian-width.test.ts", "scripts/image-diff.test.ts",
-                                     "scripts/png-decode.test.ts", "scripts/tui-grid.test.ts"}),
+    ("omo", "visual-qa"): frozenset({
+        "AGENTS.md", "references/behaviour-evidence.md", "references/browser-setup.md", "scripts/ansi.ts",
+        "scripts/cli.ts", "scripts/east-asian-width.ts", "scripts/image-diff.ts", "scripts/png-crc.ts",
+        "scripts/png-decode.ts", "scripts/png-synth.ts", "scripts/tui-grid.ts", "scripts/types.ts",
+        "scripts/visual-qa.mjs"}),
     ("omo", "debugging"): frozenset({
-        *(f"references/methodology/{name}.md" for name in ("00-setup", "02-investigate", "03-flaky-triage",
-                                                             "04-oracle-triple", "05-escalate", "06-fix", "08-qa",
-                                                             "09-cleanup", "partial-runtime-evidence")),
-        *(f"references/runtimes/{name}.md" for name in ("bundled-js-binary", "go", "native-binary", "node", "python", "rust")),
-        *(f"references/tools/{name}.md" for name in ("dap", "frida", "ghidra", "playwright-cli", "pwndbg", "pwntools")),
-        "references/scripts/dap.mjs", "references/scripts/dap.test.ts", "references/scripts/fixture-adapter.mjs"}),
+        "references/methodology/00-setup.md", "references/methodology/02-investigate.md",
+        "references/methodology/03-flaky-triage.md", "references/methodology/04-oracle-triple.md",
+        "references/methodology/05-escalate.md", "references/methodology/06-fix.md",
+        "references/methodology/08-qa.md", "references/methodology/09-cleanup.md",
+        "references/methodology/partial-runtime-evidence.md", "references/runtimes/bundled-js-binary.md",
+        "references/runtimes/go.md", "references/runtimes/native-binary.md", "references/runtimes/node.md",
+        "references/runtimes/python.md", "references/runtimes/rust.md", "references/scripts/dap.mjs",
+        "references/scripts/fixture-adapter.mjs", "references/tools/browser-qa.md", "references/tools/dap.md",
+        "references/tools/frida.md", "references/tools/ghidra.md", "references/tools/pwndbg.md",
+        "references/tools/pwntools.md"}),
     ("omo", "coding-agent-sessions"): frozenset({
-        "AGENTS.md", "agents/openai.yaml", "scripts/find-agent-sessions.py",
-        *(f"references/{name}.md" for name in ("all-platforms", "claude", "codex", "opencode", "senpi")),
-        *(f"scripts/agent_sessions/{name}.py" for name in (
-            "__init__", "aside_scanner", "claude", "cli", "codex", "file_scanners", "jsonio", "kiro_scanner",
-            "opencode", "pi_family", "scanners", "sqlite_optional_scanners", "sqlite_scanners", "timeparse",
-            "transcript", "types"))}),
-    ("omh", "ultrawork/ulw-interview"): frozenset(),
-    ("omh", "planner/omh-codebase-onboarding"): frozenset(),
-    ("omh", "ultrawork/ulw-research"): frozenset({"references/briefing-format.md"}),
-    ("omh", "operator/omh-skill-scout"): frozenset(),
-    ("omh", "ultrawork/ulw-plan"): frozenset(),
-    ("omh", "ultrawork/ulw-work"): frozenset({"references/campaign-orchestrator.md", "references/dependency-topology.md",
-                                              "references/tdd-red-green.md"}),
-    ("omh", "reviewer/omh-code-review"): frozenset({"references/review-dispatch.md", "references/review-response.md",
-                                                    "references/smell-baseline.md"}),
-    ("omh", "operator/omh-visual-qa"): frozenset({"references/visual-verdict-contract.md"}),
-    ("omh", "reviewer/omh-native-debugging"): frozenset({"references/native-debug-loop.md"}),
-    ("omh", "reviewer/omh-verification-gate"): frozenset(),
-    ("gsd", "gsd-debug"): frozenset(),
-    ("gsd", "gsd-explore"): frozenset(),
-    ("gsd", "gsd-fast"): frozenset(),
+        "AGENTS.md", "agents/openai.yaml", "references/agy.md", "references/all-platforms.md", "references/claude.md",
+        "references/codex.md", "references/omo-harness.md", "references/opencode.md", "references/senpi.md",
+        "scripts/cli.ts", "scripts/package.json", "scripts/sdk.ts", "scripts/src/finder.ts", "scripts/src/fsx.ts",
+        "scripts/src/json.ts", "scripts/src/ops.ts", "scripts/src/results.ts", "scripts/src/rows.ts",
+        "scripts/src/runtime.ts", "scripts/src/scanners.ts", "scripts/src/sources/agy.ts",
+        "scripts/src/sources/aider-kiro.ts", "scripts/src/sources/aside.ts", "scripts/src/sources/claude.ts",
+        "scripts/src/sources/codex.ts", "scripts/src/sources/common.ts", "scripts/src/sources/json-stores.ts",
+        "scripts/src/sources/jsonl-stores.ts", "scripts/src/sources/message-stores.ts",
+        "scripts/src/sources/omo-harness.ts", "scripts/src/sources/opencode-files.ts",
+        "scripts/src/sources/opencode.ts", "scripts/src/sources/pi-family.ts", "scripts/src/sources/sqlite-stores.ts",
+        "scripts/src/sqlite.ts", "scripts/src/time.ts", "scripts/src/transcript-fold.ts",
+        "scripts/src/transcript-read.ts", "scripts/src/transcript.ts", "scripts/src/types.ts", "scripts/surface.ts",
+        "scripts/tsconfig.json", "scripts/vendor/surface/SOURCE.json", "scripts/vendor/surface/cli.ts",
+        "scripts/vendor/surface/flags.ts", "scripts/vendor/surface/help.ts", "scripts/vendor/surface/http.ts",
+        "scripts/vendor/surface/index.ts", "scripts/vendor/surface/mcp.ts", "scripts/vendor/surface/pick.ts",
+        "scripts/vendor/surface/schema.ts", "scripts/vendor/surface/stdio.ts", "scripts/vendor/surface/surface.ts",
+        "scripts/vendor/surface/tools.ts"}),
 }
 COMPANIONS: Final = {
     (ecosystem, selector): frozenset(f"{SKILL_PREFIXES[ecosystem]}/{selector}/{path}" for path in paths)
     for (ecosystem, selector), paths in _LOCAL_COMPANIONS.items()
 }
-OMH_CANONICAL: Final = {
-    "ultrawork/ulw-interview": "deep-interview",
-    "planner/omh-codebase-onboarding": "codebase-onboarding",
-    "ultrawork/ulw-research": "research",
-    "operator/omh-skill-scout": "skill-scout",
-    "ultrawork/ulw-plan": "ralplan",
-    "ultrawork/ulw-work": "ultrawork",
-    "reviewer/omh-code-review": "code-review",
-    "operator/omh-visual-qa": "visual-qa",
-    "reviewer/omh-native-debugging": "native-debugging",
-    "reviewer/omh-verification-gate": "verification-gate",
-}
 TARGETS: Final = {
-    "tk-grill": {("omh", "ultrawork/ulw-interview", "component", ("interview",)), ("gsd", "gsd-explore", "component", ("interview",))},
-    "tk-spec": {("omh", "ultrawork/ulw-interview", "component", ("clarify",))},
-    "tk-map": {
-        ("omo", "ulw-research", "component", ("map",)),
-        ("omh", "planner/omh-codebase-onboarding", "component", ("map",)),
-    },
-    "tk-discuss": {("omh", "ultrawork/ulw-interview", "component", ("discuss",))},
-    "tk-research": {
-        ("omo", "ulw-research", "handoff", ("research",)),
-        ("omh", "ultrawork/ulw-research", "handoff", ("research",)),
-    },
-    "tk-learn": {
-        ("omo", "ulw-research", "component", ("research",)),
-        ("omh", "ultrawork/ulw-research", "component", ("research",)),
-        ("omh", "operator/omh-skill-scout", "component", ("discover",)),
-    },
-    "tk-plan": {
-        ("omo", "ulw-plan", "handoff", ("plan",)),
-        ("omh", "ultrawork/ulw-plan", "handoff", ("plan",)),
-    },
-    "tk-execute": {
-        ("omo", "ulw-execute", "handoff", ("execute",)),
-        ("omh", "ultrawork/ulw-work", "handoff", ("execute",)),
-    },
-    "tk-review": {("omh", "reviewer/omh-code-review", "component", ("diff",))},
-    "tk-verify-work": {
-        ("omo", "visual-qa", "component", ("visual",)),
-        ("omh", "operator/omh-visual-qa", "component", ("visual",)),
-    },
-    "tk-debug": {
-        ("omo", "debugging", "handoff", ("general", "native-fault")),
-        ("omh", "reviewer/omh-native-debugging", "component", ("native-fault",)),
-        ("gsd", "gsd-debug", "handoff", ("general", "native-fault")),
-    },
-    "tk-ship": {("omh", "reviewer/omh-verification-gate", "component", ("prepare",))},
-    "tk-audit": {("omh", "reviewer/omh-verification-gate", "component", ("audit",))},
+    "tk-map": {("omo", "ulw-research", "component", ("map",))},
+    "tk-research": {("omo", "ulw-research", "handoff", ("research",))},
+    "tk-learn": {("omo", "ulw-research", "component", ("research",))},
+    "tk-plan": {("omo", "ulw-plan", "handoff", ("plan",))},
+    "tk-execute": {("omo", "ulw-execute", "handoff", ("execute",))},
+    "tk-verify-work": {("omo", "visual-qa", "component", ("visual",))},
+    "tk-debug": {("omo", "debugging", "handoff", ("general", "native-fault"))},
     "tk-handoff": {("omo", "coding-agent-sessions", "component", ("lookup",))},
-    "tk-fast": {("gsd", "gsd-fast", "handoff", ("edit",))},
 }

@@ -50,7 +50,7 @@ class ResolutionCliTests(unittest.TestCase):
 
     def test_missing_evidence_when_native_descriptor_is_blank(self) -> None:
         for host, skill, slot, decision, code in (("opencode", "tk-plan", "root", "blocked", 1),
-                                                 ("hermes", "tk-review", "reviewers", "fallback", 0)):
+                                                 ("opencode", "tk-map", "executors", "fallback", 0)):
             for descriptor in (" \t ", "", " ", "\t", "\r\n", "\u2003"):
                 with self.subTest(host=host, skill=skill, descriptor=descriptor):
                     f = Fixture(self.root, host, skill)
@@ -60,7 +60,7 @@ class ResolutionCliTests(unittest.TestCase):
 
     def test_descriptor_preserved_when_nonblank_text_has_surrounding_whitespace(self) -> None:
         descriptor = " \tfixture:custom descriptor\t "
-        for host, skill, slot in (("opencode", "tk-plan", "root"), ("hermes", "tk-review", "reviewers")):
+        for host, skill, slot in (("opencode", "tk-plan", "root"), ("opencode", "tk-map", "executors")):
             with self.subTest(host=host, skill=skill):
                 f = Fixture(self.root, host, skill)
                 mapping(mapping(f.snapshot["model_bindings"])[slot])["descriptor"] = descriptor
@@ -154,8 +154,9 @@ class ResolutionCliTests(unittest.TestCase):
         bindings = mapping(self.fixture.snapshot["model_bindings"])
         original = deepcopy(mapping(bindings["root"]))
         cases: tuple[tuple[str, JsonValue], ...] = (
-            ("descriptor", []), ("method", "invented"), ("method", None), ("members", {}),
-            ("members", [None]), ("members", [{"catalog_key": [], "provider": "x", "model_id": "y"}]))
+            ("descriptor", []), ("method", "invented"), ("method", None), ("method", "delegate_route"),
+            ("method", "explicit_dispatch"), ("members", {}), ("members", [None]),
+            ("members", [{"catalog_key": [], "provider": "x", "model_id": "y"}]))
         for field, value in cases:
             bindings["root"] = {**original, field: value}
             self.cli(self.fixture.arguments(), 2)
@@ -167,12 +168,12 @@ class ResolutionCliTests(unittest.TestCase):
         identity = mapping(pin["provenance_root"])
         original = deepcopy(provenance)
         for path in BAD_PATHS:
-            for location in ("entrypoint", "files", "identity_file"):
+            for location in ("entrypoint", "files", "identity_file", "identity_root"):
                 with self.subTest(path=path, location=location):
                     provenance.clear()
                     provenance.update(deepcopy(original))
-                    identity["identity_file"] = "package.json"
-                    if location == "identity_file":
+                    identity.update(identity_file="package.json", identity_root="node_modules/oh-my-opencode")
+                    if location in ("identity_file", "identity_root"):
                         identity[location] = path
                     elif location == "files":
                         sequence(provenance["files"]).append(path)
@@ -191,8 +192,22 @@ class ResolutionCliTests(unittest.TestCase):
             self.fixture.target.update({**original, field: value})
             self.cli(self.fixture.arguments(), 2)
 
+    def test_pin_identity_when_root_name_or_entrypoint_pattern_disagree(self) -> None:
+        identity = mapping(mapping(mapping(self.fixture.manifest["ecosystems"])["omo"])["provenance_root"])
+        original = deepcopy(identity)
+        cases: tuple[tuple[str, JsonValue], ...] = (
+            ("identity_root", "oh-my-opencode"), ("identity_root", "node_modules/oh-my-openagent"),
+            ("identity_root", "node_modules/oh-my-opencode/dist"), ("identity_fields", {"name": "oh-my-openagent"}),
+            ("identity_fields", {"name": "oh-my-opencode", "version": "1.0.0"}),
+            ("entrypoint_pattern", "dist/skills/<skill_name>/SKILL.md"), ("entrypoint_pattern", "packages/shared-skills/skills/SKILL.md"))
+        for field, value in cases:
+            with self.subTest(field=field, value=value):
+                identity.clear()
+                identity.update({**deepcopy(original), field: value})
+                self.cli(self.fixture.arguments(), 2)
+
     def test_unavailable_targets_when_flags_or_other_hosts_claim_readiness(self) -> None:
-        for host, reason in (("claude", "unsupported_host"), ("opencode", "peer_missing")):
+        for host, reason in (("other-host", "unsupported_host"), ("opencode", "peer_missing")):
             self.fixture.snapshot.update(host=host, peers={}, ready=True)
             result = self.cli(self.fixture.arguments())
             self.assertEqual((result["decision"], result["reason_code"]), ("fallback", reason))
@@ -221,7 +236,8 @@ class ResolutionCliTests(unittest.TestCase):
             self.assertEqual(self.cli(f.arguments(), 1)["reason_code"], "model_mismatch")
 
     def test_home_shape_when_malformed_inputs_must_not_raise_tracebacks(self) -> None:
-        f = Fixture(self.root, "hermes", "tk-execute")
+        f = Fixture(self.root, "opencode", "tk-execute")
+        sequence(f.target["requires"]).append("runtime_home:isolated")
         cases: tuple[JsonValue, ...] = (True, [], {"path": 1, "parent_home": "a", "dispatcher_home": "a"},
                                         {"path": "a\x00b", "parent_home": "a", "dispatcher_home": "a"})
         for value in cases:

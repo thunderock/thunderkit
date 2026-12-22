@@ -5,7 +5,7 @@ compatibility: "Python 3.11+ for bundled read-only routing; explicit project mod
 metadata:
   thunderkit-role: "ship"
   thunderkit-tier: "deliver"
-  thunderkit-delegates: "omh:reviewer/omh-verification-gate"
+  thunderkit-delegates: "none"
   thunderkit-contract: "1"
 ---
 

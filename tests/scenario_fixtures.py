@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 import hashlib
 from pathlib import Path
+import re
 import sys
 from typing import Final, assert_never
 
@@ -14,8 +15,8 @@ REFERENCES: Final = ROOT / "skills/references"
 sys.path.insert(0, str(ROOT))
 from skills.references.model_config import (ConfigError as ConfigError, JsonObject as JsonObject, JsonValue as JsonValue,
                                             load_json as load_json, normalize_config, selected_models)
-from resolution_fixtures import (FIXTURE_VERSION, fixture_lock, make_home, mapping, materialize_peer, sequence,
-                                 slot_bindings, text, write_json)
+from resolution_fixtures import (FIXTURE_VERSION, fixture_lock, make_home, mapping, materialize_peer, package_root,
+                                 sequence, slot_bindings, text, write_json)
 
 SAMPLE_SKILL: Final = '''---
 name: tk-plan
@@ -23,7 +24,7 @@ description: "Use when checking frontmatter contracts for local skills."
 metadata:
   thunderkit-role: "planner"
   thunderkit-tier: "workflow"
-  thunderkit-delegates: "omo:ulw-plan omh:ultrawork/ulw-plan"
+  thunderkit-delegates: "omo:ulw-plan"
   thunderkit-contract: "1"
 ---
 ## Delegation
@@ -58,7 +59,6 @@ class Fault(StrEnum):
     MISSING_COMPANION = "missing_companion"
     MISSING_ROLE = "missing_role"
     BINDING_MISMATCH = "binding_mismatch"
-    MIXED_SAME_NAME = "mixed_same_name"
 
 
 class Home(StrEnum):
@@ -97,10 +97,11 @@ class Recipe:
             raise ConfigError("unknown capabilities recipe field")
         host = text_value(raw.get("host"), "host")
         peers = tuple(text_value(item, "peers") for item in items(raw.get("peers"), "peers"))
-        if len(set(peers)) != len(peers) or set(peers) - {"omo", "omh", "gsd"}:
-            raise ConfigError("peers must contain unique omo/omh identities")
+        # A recipe may name a peer the registry no longer pins; it has no targets, so nothing of it is installed.
+        if len(set(peers)) != len(peers) or any(re.fullmatch(r"[a-z][a-z0-9-]*", peer) is None for peer in peers):
+            raise ConfigError("peers must contain unique peer names")
         method = text_value(raw.get("method", "configured"), "method")
-        if method not in ("configured", "delegate_route", "explicit_dispatch"):
+        if method != "configured":
             raise ConfigError("unknown binding method")
         try:
             home = Home(text_value(raw.get("home", "none"), "home"))
@@ -111,7 +112,7 @@ class Recipe:
                    text_value(raw.get("binding_host", host), "binding_host"), method, home, fault)
 
 
-def _mutate(fault: Fault, targets: list[JsonObject], snapshot: JsonObject) -> None:
+def _mutate(fault: Fault, targets: list[JsonObject], snapshot: JsonObject, pins: JsonObject) -> None:
     peers, bindings = mapping(snapshot["peers"]), mapping(snapshot["model_bindings"])
     match fault:
         case Fault.NONE:
@@ -136,15 +137,16 @@ def _mutate(fault: Fault, targets: list[JsonObject], snapshot: JsonObject) -> No
                 raise ConfigError("file mutation requires an installed target for this host/operation")
             target = targets[0]
             peer = mapping(peers[text(target["ecosystem"])])
+            package = package_root(Path(text(peer["root"])), mapping(pins[text(target["ecosystem"])]))
             provenance = mapping(target["provenance"])
             entry = text(provenance["entrypoint"])
-            path = Path(text(peer["root"])) / entry
+            path = package / entry
             match fault:
                 case Fault.MISSING_COMPANION:
                     companions = sorted(set(sequence(provenance["files"])) - {entry})
                     if not companions:
                         raise ConfigError("missing_companion requires a mandatory companion")
-                    (Path(text(peer["root"])) / companions[0]).unlink()
+                    (package / companions[0]).unlink()
                 case Fault.TAMPER:
                     path.write_bytes(b"modified fixture bytes\n")
                 case Fault.SELF_HASHED_TAMPER:
@@ -153,14 +155,6 @@ def _mutate(fault: Fault, targets: list[JsonObject], snapshot: JsonObject) -> No
                     loaded["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
                 case unknown_file_fault:
                     assert_never(unknown_file_fault)
-        case Fault.MIXED_SAME_NAME:
-            omo = mapping(object_value(peers.get("omo"), "omo peer")["loaded_skills"])
-            omh = mapping(object_value(peers.get("omh"), "omh peer")["loaded_skills"])
-            matches = [target for target in targets if target["ecosystem"] == "omh" and target["skill_name"] in omo]
-            if not matches:
-                raise ConfigError("mixed_same_name requires both source-qualified names")
-            target = matches[0]
-            omh[text(target["selector"])] = dict(mapping(omo[text(target["skill_name"])]))
         case unreachable:
             assert_never(unreachable)
 
@@ -210,13 +204,12 @@ class FixtureLibrary:
                 pin = mapping(pins[ecosystem])
                 peer_root = root / "peers" / ecosystem
                 digests = materialize_peer(peer_root, pin, matching)
-                host_peers = mapping(self.manifest["hosts"])
-                if host_peers.get(recipe.host, host_peers["default"]) == ecosystem:
+                if mapping(self.manifest["hosts"]).get(recipe.host) == ecosystem:
                     lock = fixture_lock(recipe.host, ecosystem, pin, peer_root, digests)
                 loaded: JsonObject = {}
                 for target in matching:
                     selector, entry = text(target["selector"]), text(mapping(target["provenance"])["entrypoint"])
-                    loaded[selector] = {"path": str(peer_root / entry), "sha256": digests[selector][entry]}
+                    loaded[selector] = {"path": str(package_root(peer_root, pin) / entry), "sha256": digests[selector][entry]}
                 peers[ecosystem] = {"package": pin["package"], "version": FIXTURE_VERSION, "source": pin["source"],
                                     "root": str(peer_root), "loaded_skills": loaded}
             active = [target for target in targets if target["ecosystem"] in peers
@@ -250,7 +243,7 @@ class FixtureLibrary:
                         case Home.TASK:
                             pass
                         case Home.SHARED:
-                            shared = root / "shared-hermes-home"
+                            shared = root / "shared-home"
                             shared.mkdir()
                             path = str(shared)
                         case unreachable:
@@ -260,9 +253,8 @@ class FixtureLibrary:
                 case unreachable:
                     assert_never(unreachable)
             snapshot = {"schema_version": 1, "host": recipe.host, "peers": peers, "model_bindings": bindings,
-                        "tools": ["skill", "delegate_task", "omh_delegate_route"], "consents": ["dispatch", "delivery:disabled", "lookup"],
-                        "runtime_home": home}
-            _mutate(recipe.fault, active, snapshot)
+                        "tools": ["skill"], "consents": ["delivery:disabled", "lookup"], "runtime_home": home}
+            _mutate(recipe.fault, active, snapshot, pins)
         argv = ["--skill", request.skill, "--project-root", str(root), "--catalog", str(REFERENCES / "models.json")]
         if request.operation is not None:
             argv.extend(["--operation", request.operation])

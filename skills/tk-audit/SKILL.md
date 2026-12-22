@@ -5,7 +5,7 @@ compatibility: "Python 3.11+ for the bundled read-only resolver; explicit projec
 metadata:
   thunderkit-role: "audit"
   thunderkit-tier: "deliver"
-  thunderkit-delegates: "omh:reviewer/omh-verification-gate"
+  thunderkit-delegates: "none"
   thunderkit-contract: "1"
 ---
 

@@ -5,7 +5,7 @@ compatibility: "Python 3.11+ (stdlib) for local routing; a supported channel bou
 metadata:
   thunderkit-role: "uat"
   thunderkit-tier: "verify"
-  thunderkit-delegates: "omo:visual-qa omh:operator/omh-visual-qa"
+  thunderkit-delegates: "omo:visual-qa"
   thunderkit-contract: "1"
 ---
 

@@ -5,7 +5,7 @@ compatibility: "Python 3.11+ for bundled read-only helpers. Optional pinned peer
 metadata:
   thunderkit-role: "learner"
   thunderkit-tier: "knowledge"
-  thunderkit-delegates: "omo:ulw-research omh:ultrawork/ulw-research omh:operator/omh-skill-scout"
+  thunderkit-delegates: "omo:ulw-research"
   thunderkit-contract: "1"
 ---
 

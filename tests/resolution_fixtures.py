@@ -33,12 +33,9 @@ EXPECTED_HOST_IDENTITIES: Final = (
 PROVENANCE_ROWS: Final = (
     ("package", "foreign", "source_mismatch"), ("source", "foreign", "source_mismatch"),
     ("version", "0.0.0", "version_mismatch"), ("root", "relative", "source_mismatch"),
-    ("source_commit", "foreign", "source_mismatch"),
 )
 ROLE_ROWS: Final[tuple[tuple[str, JsonValue, str], ...]] = (
     ("descriptor", "", "missing_evidence"), ("members", [], "missing_evidence"),
-    ("method", "delegate_route", "capability_missing"),
-    ("method", "explicit_dispatch", "capability_missing"),
 )
 HOME_ROWS: Final = ("missing", "booleans", "mismatch", "relative", "outside", "substring",
                     "traversal", "double-slash", "contained-link", "escaping-link", "prefix-link", "file")
@@ -75,30 +72,29 @@ def write_json(path: Path, value: JsonObject) -> None:
     path.write_text(json.dumps(value), encoding="utf-8")
 
 
+def package_root(root: Path, pin: JsonObject) -> Path:
+    """Return the directory of the pin's identity package under a peer root."""
+    return root / text(mapping(pin["provenance_root"])["identity_root"])
+
+
 def materialize_peer(root: Path, pin: JsonObject, targets: Sequence[JsonObject]) -> dict[str, dict[str, str]]:
     hashes: dict[str, dict[str, str]] = {}
-    records: dict[str, JsonValue] = {}
-    root.mkdir(parents=True, exist_ok=True)
+    package = package_root(root, pin)
+    package.mkdir(parents=True, exist_ok=True)
     for target in targets:
         selector = text(target["selector"])
         provenance = mapping(target["provenance"])
         digests: dict[str, str] = {}
         for relative in sequence(provenance["files"]):
-            path = root / relative
+            path = package / relative
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(f"thunderkit fixture {relative}\n".encode())
             digests[relative] = hashlib.sha256(path.read_bytes()).hexdigest()
         hashes[selector] = digests
-        entrypoint = text(provenance["entrypoint"])
-        records[selector] = {"name": target.get("canonical_name", selector),
-                             "path": entrypoint.removeprefix("skills/"),
-                             "sha256": digests[entrypoint], "source": "builtin"}
     identity = mapping(pin["provenance_root"])
     document = deepcopy(mapping(identity["identity_fields"]))
     document["version"] = FIXTURE_VERSION
-    if identity["root_kind"] == "omh":
-        document.update(skills_dir=str(root / "skills"), source="builtin", skills=list(records.values()))
-    write_json(root / text(identity["identity_file"]), document)
+    write_json(package / text(identity["identity_file"]), document)
     return hashes
 
 
@@ -137,12 +133,11 @@ def slot_bindings(catalog: JsonObject, host: str, selection: JsonObject,
 
 def snapshot(host: str, peers: JsonObject, bindings: JsonObject, home: JsonObject | None = None) -> JsonObject:
     return {"schema_version": 1, "host": host, "peers": peers, "model_bindings": bindings,
-            "tools": ["skill", "delegate_task", "omh_delegate_route"], "runtime_home": home,
-            "consents": ["dispatch", "delivery:disabled", "lookup"]}
+            "tools": ["skill"], "runtime_home": home, "consents": ["delivery:disabled", "lookup"]}
 
 
 def make_home(project_root: Path, run_id: str) -> str:
-    path = project_root / ".thunderkit" / "runs" / run_id / "hermes-home"
+    path = project_root / ".thunderkit" / "runs" / run_id / "home"
     path.mkdir(parents=True)
     return str(path)
 
@@ -187,26 +182,23 @@ class Fixture:
         self.root, self.skill = root, skill
         self.catalog = read_json(REFERENCES / "models.json")
         base = read_json(REFERENCES / "dependencies.json")
-        self.ecosystem = "omh" if host == "hermes" else "omo"
+        self.ecosystem = "omo"
         pin = mapping(mapping(base["ecosystems"])[self.ecosystem])
         target = next(mapping(value) for value in sequence(mapping(mapping(base["skills"])[skill])["targets"])
                       if mapping(value)["ecosystem"] == self.ecosystem)
-        self.peer_root = root / text(pin["package"])
+        self.peer_root = root / "install"
+        self.package_root = package_root(self.peer_root, pin)
         hashes = materialize_peer(self.peer_root, pin, [target])
         self.manifest = base
         self.lock = fixture_lock(host, self.ecosystem, pin, self.peer_root, hashes)
         self.target = next(mapping(value) for value in sequence(mapping(mapping(self.manifest["skills"])[skill])["targets"])
                            if mapping(value)["ecosystem"] == self.ecosystem)
         classes: JsonObject = {"planner": "opus5", "executors": ["fable51"], "reviewers": ["fable51", "opus5"]}
-        if host == "codex":
-            classes = {"planner": "sol", "executors": ["sol"], "reviewers": ["sol"]}
-        if host == "hermes":
-            classes["reviewers"] = ["opus48", "opus5"]
         self.config: JsonObject = {"schema_version": 2, "classes": classes}
         self.slots = mapping(target.get("native_roles", {text(req).partition(":")[2]: text(req).partition(":")[2]
                              for req in sequence(target["requires"]) if text(req).startswith("model-binding:")}))
         entrypoint = text(mapping(target["provenance"])["entrypoint"])
-        self.loaded: JsonObject = {"path": str(self.peer_root / entrypoint),
+        self.loaded: JsonObject = {"path": str(self.package_root / entrypoint),
                                    "sha256": hashes[text(target["selector"])][entrypoint]}
         self.peer: JsonObject = {"package": pin["package"], "version": FIXTURE_VERSION, "source": pin["source"]}
         self.peer.update(root=str(self.peer_root), loaded_skills={text(target["selector"]): self.loaded})

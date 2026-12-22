@@ -5,7 +5,7 @@ compatibility: "Python 3.11+ standard library for the bundled resolver. Native c
 metadata:
   thunderkit-role: "spec"
   thunderkit-tier: "pre-plan"
-  thunderkit-delegates: "omh:ultrawork/ulw-interview"
+  thunderkit-delegates: "none"
   thunderkit-contract: "1"
 ---
 

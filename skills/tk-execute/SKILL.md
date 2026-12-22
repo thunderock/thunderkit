@@ -5,7 +5,7 @@ compatibility: "Python 3.11+ standard library for the bundled resolver. Optional
 metadata:
   thunderkit-role: "executor"
   thunderkit-tier: "execute"
-  thunderkit-delegates: "omo:ulw-execute omh:ultrawork/ulw-work"
+  thunderkit-delegates: "omo:ulw-execute"
   thunderkit-contract: "1"
 ---
 

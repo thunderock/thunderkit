@@ -24,61 +24,8 @@
         "frontmatter": {
           "thunderkit-role": "debug",
           "thunderkit-tier": "verify",
-          "thunderkit-delegates": "omo:debugging omh:reviewer/omh-native-debugging gsd:gsd-debug",
+          "thunderkit-delegates": "omo:debugging",
           "thunderkit-contract": "1"
-        }
-      },
-      {
-        "name": "explicit native fault selects OMO on OpenCode with both peers present",
-        "operation": "native-fault",
-        "config": "opencode",
-        "capabilities": "opencode_both_peers",
-        "expect": {
-          "decision": "delegate",
-          "reason_code": "compatible",
-          "target_ecosystem": "omo",
-          "target_selector": "debugging",
-          "target_mode": "handoff",
-          "exit": 0
-        },
-        "sections": ["Native handoff", "Output contract"]
-      },
-      {
-        "name": "native fault on Hermes selects the categorized investigation component",
-        "operation": "native-fault",
-        "config": "hermes",
-        "capabilities": "hermes_omh_full",
-        "expect": {
-          "decision": "delegate",
-          "reason_code": "compatible",
-          "target_ecosystem": "omh",
-          "target_selector": "reviewer/omh-native-debugging",
-          "target_mode": "component",
-          "exit": 0,
-          "requested_bindings": {
-            "planner": "opus48",
-            "executors": ["fable51", "opus5"],
-            "reviewers": ["opus48", "opus5"]
-          }
-        },
-        "sections": ["Investigation component", "The loop", "Output contract"]
-      },
-      {
-        "name": "Codex host without GSD reports the missing debugging peer",
-        "operation": "general",
-        "config": "sol",
-        "capabilities": "codex_omo_full",
-        "expect": {
-          "decision": "fallback",
-          "reason_code": "peer_missing",
-          "target_ecosystem": "gsd",
-          "target_selector": "gsd-debug",
-          "exit": 0,
-          "requested_bindings": {
-            "planner": "sol",
-            "executors": ["sol"],
-            "reviewers": ["sol"]
-          }
         }
       },
       {
@@ -142,35 +89,6 @@
       }
     ],
     "failure": [
-      {
-        "name": "general on Hermes has no qualified native target even with both peers",
-        "operation": "general",
-        "config": "hermes",
-        "capabilities": "hermes_both_peers",
-        "expect": {
-          "decision": "fallback",
-          "reason_code": "unsupported_host",
-          "target_ecosystem": null,
-          "target_selector": null,
-          "target_mode": null,
-          "exit": 0
-        },
-        "sections": ["Fallback", "The loop"]
-      },
-      {
-        "name": "Claude host without GSD reports the missing debugging peer",
-        "operation": "native-fault",
-        "config": "opencode",
-        "capabilities": "unsupported_host",
-        "expect": {
-          "decision": "fallback",
-          "reason_code": "peer_missing",
-          "target_ecosystem": "gsd",
-          "target_selector": "gsd-debug",
-          "target_mode": "handoff",
-          "exit": 0
-        }
-      },
       {
         "name": "missing debugging peer is not rescued by a ready claim",
         "operation": "general",
@@ -318,49 +236,6 @@
           "target_mode": "handoff",
           "exit": 0
         }
-      },
-      {
-        "name": "modified native investigation component bytes fail provenance",
-        "operation": "native-fault",
-        "config": "hermes",
-        "capabilities": "hermes_tampered_peer",
-        "expect": {
-          "decision": "fallback",
-          "reason_code": "source_mismatch",
-          "target_ecosystem": "omh",
-          "target_selector": "reviewer/omh-native-debugging",
-          "target_mode": "component",
-          "exit": 0
-        }
-      },
-      {
-        "name": "native investigation component requires its shared rail",
-        "operation": "native-fault",
-        "config": "hermes",
-        "capabilities": "hermes_missing_companion",
-        "expect": {
-          "decision": "fallback",
-          "reason_code": "source_mismatch",
-          "target_ecosystem": "omh",
-          "target_selector": "reviewer/omh-native-debugging",
-          "target_mode": "component",
-          "exit": 0
-        }
-      },
-      {
-        "name": "component without planner evidence returns fallback not handoff permission",
-        "operation": "native-fault",
-        "config": "hermes",
-        "capabilities": "hermes_missing_role",
-        "expect": {
-          "decision": "fallback",
-          "reason_code": "missing_evidence",
-          "target_ecosystem": "omh",
-          "target_selector": "reviewer/omh-native-debugging",
-          "target_mode": "component",
-          "exit": 0
-        },
-        "sections": ["Investigation component", "Fallback"]
       }
     ]
   }

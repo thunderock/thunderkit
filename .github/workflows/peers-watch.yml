@@ -17,12 +17,10 @@ jobs:
         with:
           node-version: "24"
           package-manager-cache: false
-      - name: Resolve each host's required peer channel
+      - name: Resolve the oh-my-openagent latest that OpenCode installs
         run: |
           set -eu
           {
-            echo "## Peer channels"
-            for host in hermes opencode claude codex copilot; do
-              node bin/thunderkit.js peers --host "$host"
-            done
+            echo "## Peer channel"
+            node bin/thunderkit.js peers --host opencode
           } >> "$GITHUB_STEP_SUMMARY"

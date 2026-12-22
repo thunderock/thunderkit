@@ -3,59 +3,24 @@
   "cases": {
     "happy": [
       {
-        "name": "compatible hermes planner component",
-        "operation": "clarify",
-        "config": "hermes",
-        "capabilities": "hermes_omh_full",
+        "name": "default clarification has no native target and stays owned on OpenCode",
+        "operation": null,
+        "config": "opencode",
+        "capabilities": "opencode_omo_full",
         "expect": {
-          "decision": "delegate",
-          "reason_code": "compatible",
-          "target_ecosystem": "omh",
-          "target_selector": "ultrawork/ulw-interview",
-          "target_mode": "component",
-          "exit": 0,
-          "requested_bindings": {
-            "planner": "opus48",
-            "executors": [
-              "fable51",
-              "opus5"
-            ],
-            "reviewers": [
-              "opus48",
-              "opus5"
-            ]
-          }
+          "decision": "owned",
+          "reason_code": "owned_policy",
+          "target_ecosystem": null,
+          "target_selector": null,
+          "exit": 0
         },
-        "sections": [
-          "Ambiguity gate",
-          "Delegation",
-          "Fallback",
-          "Output contract"
-        ],
+        "sections": ["Ambiguity gate", "Delegation", "Fallback", "Output contract"],
         "frontmatter": {
           "thunderkit-role": "spec",
           "thunderkit-tier": "pre-plan",
-          "thunderkit-delegates": "omh:ultrawork/ulw-interview",
+          "thunderkit-delegates": "none",
           "thunderkit-contract": "1"
         }
-      },
-      {
-        "name": "default operation with both peers present",
-        "operation": null,
-        "config": "hermes",
-        "capabilities": "hermes_both_peers",
-        "expect": {
-          "decision": "delegate",
-          "reason_code": "compatible",
-          "target_ecosystem": "omh",
-          "target_selector": "ultrawork/ulw-interview",
-          "target_mode": "component",
-          "exit": 0
-        },
-        "sections": [
-          "Delegation",
-          "Output contract"
-        ]
       },
       {
         "name": "delegation disabled keeps the owned clarification",
@@ -91,74 +56,6 @@
       }
     ],
     "failure": [
-      {
-        "name": "unsupported host falls back to owned clarification",
-        "operation": "clarify",
-        "config": "opencode",
-        "capabilities": "unsupported_host",
-        "expect": {
-          "decision": "fallback",
-          "reason_code": "unsupported_host",
-          "target_ecosystem": null,
-          "target_selector": null,
-          "exit": 0
-        },
-        "sections": [
-          "Fallback"
-        ]
-      },
-      {
-        "name": "tampered interview bytes are a source mismatch",
-        "operation": "clarify",
-        "config": "hermes",
-        "capabilities": "hermes_tampered_peer",
-        "expect": {
-          "decision": "fallback",
-          "reason_code": "source_mismatch",
-          "target_ecosystem": "omh",
-          "target_selector": "ultrawork/ulw-interview",
-          "exit": 0
-        }
-      },
-      {
-        "name": "missing shared rail companion",
-        "operation": "clarify",
-        "config": "hermes",
-        "capabilities": "hermes_missing_companion",
-        "expect": {
-          "decision": "fallback",
-          "reason_code": "source_mismatch",
-          "target_ecosystem": "omh",
-          "target_selector": "ultrawork/ulw-interview",
-          "exit": 0
-        }
-      },
-      {
-        "name": "requested planner disagrees with the reported planner",
-        "operation": "clarify",
-        "config": "opencode",
-        "capabilities": "hermes_omh_full",
-        "expect": {
-          "decision": "fallback",
-          "reason_code": "model_mismatch",
-          "target_ecosystem": "omh",
-          "target_selector": "ultrawork/ulw-interview",
-          "exit": 0
-        }
-      },
-      {
-        "name": "planner slot not reported by the host",
-        "operation": "clarify",
-        "config": "hermes",
-        "capabilities": "hermes_missing_role",
-        "expect": {
-          "decision": "fallback",
-          "reason_code": "missing_evidence",
-          "target_ecosystem": "omh",
-          "target_selector": "ultrawork/ulw-interview",
-          "exit": 0
-        }
-      },
       {
         "name": "clarify without project configuration is blocked",
         "operation": "clarify",

@@ -5,7 +5,7 @@ compatibility: "Python 3.11+ (stdlib) for local routing; repository inspection a
 metadata:
   thunderkit-role: "recon"
   thunderkit-tier: "prep"
-  thunderkit-delegates: "omo:ulw-research omh:planner/omh-codebase-onboarding"
+  thunderkit-delegates: "omo:ulw-research"
   thunderkit-contract: "1"
 ---
 

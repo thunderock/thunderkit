@@ -32,6 +32,12 @@ class ResolutionTests(unittest.TestCase):
         result: JsonObject = self.api.resolve(fixture.arguments())
         return result
 
+    def isolated(self, skill: str = "tk-execute") -> Fixture:
+        """A fixture whose target also requires a task-owned home."""
+        f = self.fixture("opencode", skill)
+        sequence(f.target["requires"]).append("runtime_home:isolated")
+        return f
+
     def expect(self, result: JsonObject, outcome: tuple[str, str]) -> None:
         self.assertEqual(set(result), KEYS)
         self.assertEqual((result["decision"], result["reason_code"]), outcome, result["detail"])
@@ -41,8 +47,8 @@ class ResolutionTests(unittest.TestCase):
             self.assertIsNone(result["runtime_home"])
 
     def test_delegate_when_host_models_and_real_peer_bytes_match(self) -> None:
-        for host, skill in (("opencode", "tk-plan"),
-                           ("hermes", "tk-plan"), ("hermes", "tk-grill"), ("opencode", "tk-execute")):
+        for host, skill in (("opencode", "tk-plan"), ("opencode", "tk-execute"), ("opencode", "tk-map"),
+                           ("opencode", "tk-debug")):
             with self.subTest(host=host, skill=skill):
                 f = self.fixture(host, skill)
                 result = self.resolve(f)
@@ -69,7 +75,7 @@ class ResolutionTests(unittest.TestCase):
     def test_denial_when_legacy_ready_claims_hide_real_defects(self) -> None:
         for defect, reason in (("bytes", "source_mismatch"), ("model", "model_mismatch"), ("home", "unsafe_runtime_home")):
             with self.subTest(defect=defect):
-                f = self.fixture("hermes" if defect == "home" else "opencode", "tk-execute" if defect == "home" else "tk-plan")
+                f = self.isolated() if defect == "home" else self.fixture()
                 bindings = mapping(f.snapshot["model_bindings"])
                 for cls, chosen in mapping(f.config["classes"]).items():
                     effective: JsonValue = "claimed" if isinstance(chosen, str) else ["claimed" for _ in sequence(chosen)]
@@ -86,14 +92,11 @@ class ResolutionTests(unittest.TestCase):
                 self.expect(result, ("fallback" if defect == "bytes" else "blocked", reason))
 
     def test_provenance_denied_when_peer_identity_drifts(self) -> None:
-        for host in ("opencode", "hermes"):
-            for field, value, reason in PROVENANCE_ROWS:
-                if host == "hermes" and field == "source_commit":
-                    continue
-                with self.subTest(host=host, field=field):
-                    f = self.fixture(host)
-                    f.peer[field] = value
-                    self.expect(self.resolve(f), ("fallback", reason))
+        for field, value, reason in PROVENANCE_ROWS:
+            with self.subTest(field=field):
+                f = self.fixture()
+                f.peer[field] = value
+                self.expect(self.resolve(f), ("fallback", reason))
 
     def test_provenance_denied_when_optional_evidence_is_missing(self) -> None:
         for field in ("package", "version", "source", "root"):
@@ -112,64 +115,66 @@ class ResolutionTests(unittest.TestCase):
             self.expect(self.resolve(f), ("fallback", reason))
 
     def test_metadata_denied_when_identity_fields_are_wrong(self) -> None:
-        for host, field, value in (("opencode", "name", "other"), ("opencode", "version", "other"),
-                                   ("hermes", "schema_version", True), ("hermes", "package", "other")):
-            f = self.fixture(host)
-            identity = f.peer_root / ("manifest.json" if host == "hermes" else "package.json")
-            document = read_json(identity)
-            document[field] = value
-            write_json(identity, document)
-            self.expect(self.resolve(f), ("fallback", "source_mismatch"))
-
-    def test_install_records_when_contradictory_or_unregistered(self) -> None:
-        for defect in ("name", "source", "sha256", "duplicate-name", "duplicate-path", "skills_dir", "missing", "malformed"):
-            with self.subTest(defect=defect):
-                f = self.fixture("hermes")
-                identity = f.peer_root / "manifest.json"
+        for field, value in (("name", "other"), ("name", "oh-my-openagent"), ("version", "other")):
+            with self.subTest(field=field, value=value):
+                f = self.fixture()
+                identity = f.package_root / "package.json"
                 document = read_json(identity)
-                records = sequence(document["skills"])
-                record = mapping(records[0])
-                match defect:
-                    case "name" | "source" | "sha256":
-                        record[defect] = "0" * 64
-                    case "duplicate-name" | "duplicate-path":
-                        records.append({**record, "path" if defect == "duplicate-name" else "name": "other"})
-                    case "skills_dir":
-                        document["skills_dir"] = str(f.root)
-                    case "missing":
-                        record["path"] = "other/SKILL.md"
-                    case "malformed":
-                        records.append(None)
+                document[field] = value
                 write_json(identity, document)
-                self.expect(self.resolve(f), ("fallback", "peer_missing" if defect == "missing" else "source_mismatch"))
+                self.expect(self.resolve(f), ("fallback", "source_mismatch"))
+
+    def test_identity_root_when_the_package_sits_elsewhere_under_the_peer_root(self) -> None:
+        # The pin installs its identity package at node_modules/<name>; the peer root itself is not that package.
+        for layout in ("peer-root", "nested", "symlink"):
+            with self.subTest(layout=layout):
+                f = self.fixture()
+                moved = f.root / "moved"
+                f.package_root.rename(moved)
+                match layout:
+                    case "peer-root":
+                        for child in moved.iterdir():
+                            child.rename(f.peer_root / child.name)
+                    case "nested":
+                        nested = f.peer_root / "node_modules/oh-my-openagent/node_modules/oh-my-opencode"
+                        nested.parent.mkdir(parents=True)
+                        moved.rename(nested)
+                    case "symlink":
+                        f.package_root.symlink_to(moved, target_is_directory=True)
+                self.expect(self.resolve(f), ("fallback", "source_mismatch"))
+
+    def test_identity_version_when_the_lock_records_another_pin_version(self) -> None:
+        f = self.fixture()
+        f.lock["version"] = f.peer["version"] = "5.1.164"
+        self.expect(self.resolve(f), ("fallback", "source_mismatch"))
+        write_json(f.package_root / "package.json", {"name": "oh-my-opencode", "version": "5.1.164"})
+        self.expect(self.resolve(f), ("delegate", "compatible"))
 
     def test_required_files_when_missing_tampered_or_symlinked(self) -> None:
-        for host in ("opencode", "hermes"):
-            for kind in ("tamper", "missing", "symlink", "directory"):
-                f = self.fixture(host)
-                identity = "manifest.json" if host == "hermes" else "package.json"
-                for relative in (*sequence(mapping(f.target["provenance"])["files"]), identity):
-                    with self.subTest(host=host, kind=kind, file=relative):
-                        path = f.peer_root / relative
-                        original = path.read_bytes()
+        for kind in ("tamper", "missing", "symlink", "directory"):
+            f = self.fixture()
+            for relative in (*sequence(mapping(f.target["provenance"])["files"]), "package.json"):
+                with self.subTest(kind=kind, file=relative):
+                    path = f.package_root / relative
+                    original = path.read_bytes()
+                    path.unlink()
+                    if kind == "tamper":
+                        path.write_bytes(b"tampered")
+                    if kind == "symlink":
+                        twin = f.root / "identical"
+                        twin.write_bytes(original)
+                        path.symlink_to(twin)
+                    if kind == "directory":
+                        path.mkdir()
+                    self.expect(self.resolve(f), ("fallback", "source_mismatch"))
+                    if path.is_dir():
+                        path.rmdir()
+                    elif path.is_symlink() or path.exists():
                         path.unlink()
-                        if kind == "tamper":
-                            path.write_bytes(b"tampered")
-                        if kind == "symlink":
-                            twin = f.root / "identical"
-                            twin.write_bytes(original)
-                            path.symlink_to(twin)
-                        if kind == "directory":
-                            path.mkdir()
-                        self.expect(self.resolve(f), ("fallback", "source_mismatch"))
-                        if path.is_dir():
-                            path.rmdir()
-                        elif path.is_symlink() or path.exists():
-                            path.unlink()
-                        path.write_bytes(original)
+                    path.write_bytes(original)
 
     def test_roles_when_missing_out_of_class_or_wrong_host(self) -> None:
-        for host, skill in (("opencode", "tk-plan"), ("opencode", "tk-execute"), ("hermes", "tk-execute")):
+        for host, skill in (("opencode", "tk-plan"), ("opencode", "tk-execute")):
             f = self.fixture(host, skill)
             original = deepcopy(mapping(f.snapshot["model_bindings"]))
             for slot in f.slots:
@@ -213,33 +218,34 @@ class ResolutionTests(unittest.TestCase):
             f = self.fixture()
             mapping(mapping(f.snapshot["model_bindings"])["root"])[field] = value
             self.expect(self.resolve(f), ("blocked", reason))
-        f = self.fixture("hermes", "tk-review")
-        mapping(mapping(f.snapshot["model_bindings"])["reviewers"])["method"] = "explicit_dispatch"
-        f.snapshot["consents"] = []
-        self.expect(self.resolve(f), ("fallback", "capability_missing"))
 
-    def test_component_methods_when_home_proof_is_required(self) -> None:
-        for method, home, outcome in (("configured", False, "delegate"), ("explicit_dispatch", False, "delegate"),
-                                     ("delegate_route", False, "fallback"), ("delegate_route", True, "delegate")):
-            f = self.fixture("hermes", "tk-review")
-            mapping(mapping(f.snapshot["model_bindings"])["reviewers"])["method"] = method
+    def test_methods_when_a_binding_is_not_configured_on_opencode(self) -> None:
+        for method in ("delegate_route", "explicit_dispatch"):
+            with self.subTest(method=method):
+                f = self.fixture()
+                mapping(mapping(f.snapshot["model_bindings"])["root"])["method"] = method
+                self.expect(self.resolve(f), ("blocked", "invalid_config"))
+
+    def test_isolated_home_when_home_proof_is_present_or_absent(self) -> None:
+        for home, outcome in ((False, ("blocked", "unsafe_runtime_home")), (True, ("delegate", "compatible"))):
+            f = self.isolated()
             path = make_home(f.root, "run")
             f.snapshot["runtime_home"] = {key: path for key in ("path", "parent_home", "dispatcher_home")} if home else None
             with patch.object(self.api.capability_gates, "read_mountinfo", return_value="1 0 1:1 / / rw - ext4 /dev/a rw\n"):
                 result = self.resolve(f)
-            self.expect(result, (outcome, "compatible" if outcome == "delegate" else "unsafe_runtime_home"))
-            self.assertEqual(result["runtime_home"], path if home and method == "delegate_route" else None)
+            self.expect(result, outcome)
+            self.assertEqual(result["runtime_home"], path if home else None)
 
     def test_home_when_structure_or_process_identity_is_unproven(self) -> None:
         for variant in HOME_ROWS:
             with self.subTest(variant=variant):
-                f = self.fixture("hermes", "tk-execute")
+                f = self.isolated()
                 f.snapshot["runtime_home"] = home_variant(f.root, variant)
                 self.expect(self.resolve(f), ("blocked", "unsafe_runtime_home"))
 
     def test_home_when_local_filesystem_is_proven_or_unavailable(self) -> None:
         for filesystem in ("ext4", "xfs", "btrfs", "fuseblk", "overlay", "nfs", None):
-            f = self.fixture("hermes", "tk-execute")
+            f = self.isolated()
             path = make_home(f.root, "run")
             f.snapshot["runtime_home"] = {key: path for key in ("path", "parent_home", "dispatcher_home")}
             data = f"1 0 1:1 / / rw - {filesystem} /dev/a rw\n" if filesystem else None

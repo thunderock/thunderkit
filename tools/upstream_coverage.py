@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Compare locally installed peer skill inventories with the targets Thunderkit wraps.
+"""Compare a locally installed oh-my-openagent skill inventory with the targets Thunderkit wraps.
 
-Offline and read-only: each --inventory PEER=DIR names an already-installed or extracted
-peer tree. Exit 1 when a wrapped target is missing upstream, 2 on invalid input.
+Offline and read-only: --inventory omo=DIR names an installed or extracted oh-my-opencode
+package (or its skills directory). Exit 1 when a wrapped target is missing upstream, 2 on invalid input.
 """
 from __future__ import annotations
 
@@ -15,25 +15,17 @@ from typing import Final
 
 ROOT: Final = Path(__file__).resolve().parents[1]
 MANIFEST: Final = ROOT / "skills/references/dependencies.json"
+SKILLS: Final = "packages/shared-skills/skills"
 
 
 def inventory(peer: str, directory: Path) -> set[str]:
-    """Return selectors present in a peer tree, using that peer's installed layout."""
+    """Return selectors present in an oh-my-opencode package, using its installed layout."""
+    if peer != "omo":
+        raise ValueError(f"unknown peer: {peer}")
     if not directory.is_dir():
         raise ValueError(f"{peer}: inventory is not a directory: {directory}")
-    if peer == "omo":
-        base = directory / "dist/skills" if (directory / "dist/skills").is_dir() else directory
-        return {path.parent.name for path in base.glob("*/SKILL.md")}
-    if peer == "omh":
-        base = directory / "skills" if (directory / "skills").is_dir() else directory
-        return {path.parent.relative_to(base).as_posix() for path in base.glob("*/*/SKILL.md")}
-    if peer == "gsd":
-        commands = directory / "commands/gsd"
-        if commands.is_dir():
-            return {f"gsd-{path.stem}" for path in commands.glob("*.md")}
-        base = directory / "skills" if (directory / "skills").is_dir() else directory
-        return {path.parent.name for path in base.glob("gsd-*/SKILL.md")}
-    raise ValueError(f"unknown peer: {peer}")
+    base = directory / SKILLS if (directory / SKILLS).is_dir() else directory
+    return {path.parent.name for path in base.glob("*/SKILL.md")}
 
 
 def wrapped(manifest: dict[str, object]) -> dict[str, set[str]]:
