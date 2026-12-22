@@ -1,7 +1,7 @@
 ---
 name: tk-plan
 description: "Use to turn an agreed big-repo change into dependency-layered lanes with file ownership, acceptance criteria and verification commands. Hands planning to one qualified native planner or a bound owned planner, preserves native artifacts and approvals, and prepares a lane summary for separate cross-family plan review before execution approval."
-compatibility: "Python 3.11+ standard library for the bundled resolver. Optional native handoffs require pinned oh-my-openagent on OpenCode/Codex or oh-my-hermes on Hermes, with proven loaded provenance and effective role bindings. No automatic installation or host reconfiguration."
+compatibility: "OpenCode 2 with the Thunderkit plugin; Python 3.11+ standard library for the bundled resolver. The optional native handoff uses the oh-my-openagent release Thunderkit pins and its bridge loads, with a consented project lock, the OMO tools the target calls and proven role bindings. No automatic installation or host reconfiguration."
 metadata:
   thunderkit-role: "planner"
   thunderkit-tier: "plan"
@@ -60,55 +60,87 @@ missing prerequisite and stop that transition; do not read a presumed sibling pa
 
 ## Delegation
 
-The local manifest's `tk-plan` / `plan` entry is authoritative. Its targets are alternatives,
-both in **handoff** mode, not components or planners to launch for each lane:
+The local manifest's `tk-plan` / `plan` entry is authoritative. Its one target runs in
+**handoff** mode; it is not a component or a planner to launch for each lane:
 
-| Native identity | Loaded provenance and required companions | Native role slots → selected classes |
+| Native identity | Loaded provenance | Native role slots → selected classes |
 |---|---|---|
-| `omo:ulw-plan`, `oh-my-openagent@5.0.0-beta.81`, OpenCode/Codex | Package root with matching `package.json`; `dist/skills/ulw-plan/SKILL.md` plus `agents/openai.yaml`, `references/full-workflow.md`, `references/intent-clear.md`, `references/intent-unclear.md` and `scripts/scaffold-plan.mjs` under that skill directory | `root` → planner; `explore`, `librarian`, `metis` → executors; `momus`, `oracle` → reviewers |
-| `omh:ultrawork/ulw-plan`, `oh-my-hermes@2.0.3`, Hermes | Bundle root containing `manifest.json` and `skills/`; entry `skills/ultrawork/ulw-plan/SKILL.md`, canonical installer name `ralplan`, and `skills/guide/omh-routing/references/skill-common-rail.md` | `root` → planner |
+| `omo:ulw-plan`: the `oh-my-openagent` release Thunderkit pins, on OpenCode 2 | Identity package `node_modules/oh-my-opencode` under the peer root, whose `package.json` names `oh-my-opencode` at the locked version; entry `packages/shared-skills/skills/ulw-plan/SKILL.md` plus every other file of that skill directory the registry lists | `root` → planner; `explore`, `librarian`, `metis` → executors; `momus`, `oracle` → reviewers |
 
-These addresses are registry identities, not invented slash commands. Invoke the admitted
-selector through the host's real skill tool: OMO `ulw-plan` or OMH `ultrawork/ulw-plan`.
-OMH's catalog name `ralplan` is not a replacement selector. Its bundle root is neither
-`skills_root` nor `HERMES_HOME`. Compare package/version/source, root identity, loaded entrypoint
-and the real bytes of **every** manifest companion with the pinned fingerprints. A same-name
-skill, quarantined file, missing companion, null hash, self-reported checksum or `ready` flag
-does not qualify. Consume the local pins; do not qualify a different release on the fly.
+The address is a registry identity, not an invented slash command. Invoke `ulw-plan` through the
+host's `skill` tool, which Thunderkit's bridge serves from OMO. Compare package, version and
+source, the identity package, the loaded entrypoint and the real bytes of **every** listed file
+with the project lock. A same-name skill, quarantined or missing file, null hash, self-reported
+checksum or `ready` flag does not qualify. Consume the local pins; do not qualify a different
+release on the fly.
+
+The target's `requires` also names the OMO tools `ulw-plan` calls (`tool:task`). OpenCode 2
+lists OMO's tools only after Thunderkit's bridge has registered them. When a required tool is
+absent from the snapshot's `tools`, the route is `fallback` / `capability_missing` and the owned
+procedure applies; this tool gate runs before the binding gates.
 
 Before handoff, verify every `native_roles` slot, including roles that may not run on this request.
-Use actual live host descriptors and effective agent/category or session mappings. Record each
-slot's class, selected catalog member, exact supported provider/model identity and supported
-effort. OMO requires all three binding classes; OMH planning requires only planner. Preserve the
-other selected classes for later stages without claiming they were exercised by OMH planning.
-For each required explicit plural selection retain **every member's association and order**;
-a slot may use only its own class. For `"all"`, retain the request and the reported native subset
-separately from the later catalog-wide reviewer expansion. A run need not exercise every member,
-but an opaque, collapsed, reordered or unrepresentable selection is not admitted.
+The slots are OMO's agents, which the bridge registers as OpenCode agents with OMO's configured
+models; the root is the session that loads the skill. Record each slot's class, selected catalog
+member, exact OpenCode provider/model identity and supported effort. OMO planning needs all three
+binding classes. For each required explicit plural selection retain **every member's association
+and order**; a slot may use only its own class. For `"all"`, retain the request and the reported
+native subset separately from the later catalog-wide reviewer expansion. A run need not exercise
+every member, but an opaque, collapsed, reordered or unrepresentable selection is not admitted.
 
-OMO `task()` has no per-call model parameter; `load_skills` supplies instructions, not a model
-binding. Inspect the actual root-session model as well as effective delegated role slots.
+OMO's `task` tool has no per-call model parameter; `load_skills` supplies instructions, not a
+model binding. Inspect the actual root-session model as well as the effective agent models.
 Editing config does not prove the running root switched. If a selected model requires native
 configuration or restart, report operator guidance and wait for fresh binding evidence; never
-rewrite global/provider/auth configuration to make a route appear ready. OMH planning is one
-planner-bound session; its in-session critic is not an independent reviewer. OMO Momus/Oracle
-bindings also do not replace Thunderkit's separate cross-family plan review.
+rewrite global/provider/auth configuration to make a route appear ready. OMO's Momus and Oracle
+reviews do not replace Thunderkit's separate cross-family plan review.
 
-Gather the current capability snapshot without credentials, installation or doctor calls. With
+Gather the current capability snapshot without credentials, installation or doctor calls: host
+`opencode`, the tool IDs OpenCode lists for this session (`thunderkit_status` reports the ones the
+bridge registered), OMO's loaded package evidence and the effective role bindings. With
 `SKILL_ROOT`, `PROJECT_ROOT` and `RUN_ID` set to the actual installed skill, repository and
-controller run, resolve the explicit operation:
+controller run, and the project lock checked as **Project lock** describes, resolve the explicit
+operation:
 
 ```sh
 python3 "$SKILL_ROOT/scripts/tk-resolve.py" --skill tk-plan --operation plan \
   --project-root "$PROJECT_ROOT" --config "$PROJECT_ROOT/.thunderkit/config.json" \
-  --capabilities "$PROJECT_ROOT/.thunderkit/runs/$RUN_ID/capabilities.json" --json
+  --capabilities "$PROJECT_ROOT/.thunderkit/runs/$RUN_ID/capabilities.json" \
+  --lock "$PROJECT_ROOT/.thunderkit/peers.lock.json" --json
 ```
 
 The input paths must be explicit and inside the actual project root. For delegation off or no
-enabled ecosystem, omit `--capabilities` and do not discover native peers. Keep the complete
-resolver record unchanged, including `decision`, `reason_code`, `target`, requested/effective
-bindings and evidence paths. Exit 0 means routing was computed, not native completion.
-Only `delegate` / `compatible` admits the chosen native owner; `blocked` means stop.
+enabled ecosystem, omit `--capabilities` and `--lock` and do not discover native peers. Keep the
+complete resolver record unchanged, including `decision`, `reason_code`, `target`,
+requested/effective bindings and evidence paths. Exit 0 means routing was computed, not native
+completion. Only `delegate` / `compatible` admits the native owner; `blocked` means stop.
+
+## Project lock
+
+Delegation trusts OMO's skill files only through the project lock,
+`.thunderkit/peers.lock.json`: the `oh-my-openagent` version the bridge loaded, that release's
+`git_head` and the SHA-256 of every file of OMO's wrapped skills, in the schema 2 format of
+`references/delegation.md`. The resolver compares the loaded skill with it. The lock is neither
+a capability snapshot nor a self-reported hash, and recording it trusts the OMO files installed
+at that moment.
+
+- **Missing lock.** When delegation is on and this operation has an OMO target, check the file
+  before resolving. If it is absent, ask the user as `references/asking.md` describes whether to
+  record the lock for the OMO that OpenCode loaded. On consent, call the `thunderkit_lock` tool
+  with `{"consent": true}`; it writes the file from the loaded package. Without consent nothing
+  is written: resolve without `--lock`, and the route is `fallback` / `peer_unlocked`.
+- **Stale lock.** `fallback` / `version_mismatch` (the loaded OMO is not the locked version, for
+  example after Thunderkit moved its pin) or `fallback` / `peer_unlocked` with a lock present (it
+  misses a file this target now requires, or names a host or peer the registry no longer pairs)
+  means the lock is stale. Ask again; on consent call `thunderkit_lock` and resolve once more.
+- **Changed bytes are not staleness.** `source_mismatch` means installed bytes, identity or source
+  contradict the lock at the same version. Never re-lock to make it pass; report it and use the
+  fallback.
+
+Pass `--lock` only when the file exists: the resolver rejects a missing `--lock` path as
+`blocked` / `invalid_config`. A lock written without consent, copied from another project or
+edited by hand proves nothing. If this session has no `thunderkit_lock` tool, say so and use the
+fallback.
 
 ## Native ownership and return
 
@@ -117,22 +149,21 @@ below. It owns its planning workflow, native approvals and native state until a 
 Thunderkit does not cut a competing plan, launch another planner per lane or start implementation
 while that owner is active. Preserve the native workflow rather than copying it into this skill.
 
-- **OMO** writes only within its planning domains `.omo/drafts/` and `.omo/plans/`. Keep drafts
-  distinct from the actual approved plan and preserve its native approval flow and evidence.
-- **OMH** records under `.omh/plans/` through its native `omh hermes plan --record` flow and
-  obtains native acceptance through `omh hermes plan-accept <path>`. Retain the actual acceptance
-  evidence for the returned artifact; an in-session critique or a recorded draft is not acceptance.
-- Neither planner may write into `.thunderkit/`, edit implementation files, dispatch execution,
-  push, open a PR, publish or merge. The controller alone performs later normalization, after
-  the native owner returns. If the native workflow cannot preserve this boundary, do not invoke it.
-- Do not activate conditional external-owner/`ulw-maestro`, durable-checkpoint/`ulw-loop`, or
-  no-plan execution paths. They remain unavailable at the pin; report `capability_missing`
-  as the unmet capability separately from the unchanged resolver record. Do not launch them
-  or add their sources to trust.
+- **OMO** `ulw-plan` writes only plan artifacts under `.omo/`: its resumable draft
+  `.omo/drafts/<slug>.md` and, after the user's explicit okay, the plan `.omo/plans/<slug>.md`.
+  Keep drafts distinct from the approved plan and preserve its native approval gate and evidence;
+  that approval authorizes writing the plan, never execution.
+- The native planner may not write into `.thunderkit/`, edit implementation files, dispatch
+  execution, push, open a PR, publish or merge. The controller alone performs later
+  normalization, after the native owner returns. If the native workflow cannot preserve this
+  boundary, do not invoke it.
+- Planning never continues into OMO's `ulw-execute` or its no-plan bootstrap. If the native
+  path would need one, report `capability_missing` as the unmet capability separately from the
+  unchanged resolver record, and do not launch it or add its source to trust.
 
 After a known terminal return, the controller reads the actual native artifact and acceptance
-evidence. Verify a regular, project-contained file under the selected `.omo/plans/` or
-`.omh/plans/` directory, with no traversal or symlink escape. Hash its **unaltered bytes**, record
+evidence. Verify a regular, project-contained file under `.omo/plans/`, with no traversal or
+symlink escape. Hash its **unaltered bytes**, record
 the actual repo-relative path, and bind native approval to that content identity. Missing,
 unapproved, conflicting or unusable output stops readiness; never infer success from returned
 Markdown, exit 0, `done`, a filename or an old approval. Request correction through the same
@@ -153,7 +184,9 @@ recorded separately; it never rewrites the earlier resolver reason into a differ
 ## Fallback
 
 `owned` / `disabled` or `owned_policy` and a computed `fallback` may use the bounded lane procedure
-below only when no native owner remains active or uncertain. Keep the specific resolver reason
+below only when no native owner remains active or uncertain. A `fallback` includes
+`capability_missing` when the bridge has not registered an OMO tool the target calls, and
+`peer_unlocked` when the user declined the project lock. Keep the specific resolver reason
 and failure evidence. Delegation off performs no native invocation, discovery, doctor or routing
 helper call. No undeclared ecosystem substitutes for a failed peer.
 
@@ -226,7 +259,7 @@ Alongside existing harness output, retain the delegated record
 observed_family, artifact, artifact_sha256, session_id, status, evidence_paths}`.
 Planning has no implementation lane yet: leave `lane_id` null unless an actual association exists.
 Keep the source-qualified selector and package/source snapshot in the unchanged routing record;
-the common bare `skill_name` alone cannot distinguish these two planners.
+the bare `skill_name` alone does not identify the planner's source.
 
 The controller records normalized output identities and the native/input identities they derive
 from. Any native byte change invalidates the dependent summary, plan-review readiness and

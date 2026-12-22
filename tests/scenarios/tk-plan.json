@@ -59,19 +59,19 @@
         "sections": ["Inputs and paths", "Plan review and execution approval"]
       },
       {
-        "name": "Codex host falls back from the OpenCode-only OMO ulw-plan target",
+        "name": "resolver call carries --lock .thunderkit/peers.lock.json and admits OMO ulw-plan",
         "operation": "plan",
-        "config": "sol",
-        "capabilities": "codex_omo_full",
+        "config": "opencode",
+        "capabilities": "opencode_omo_full",
         "expect": {
-          "decision": "fallback",
-          "reason_code": "unsupported_host",
-          "target_ecosystem": null,
-          "target_selector": null,
-          "exit": 0,
-          "requested_bindings": {"planner": "sol", "executors": ["sol"], "reviewers": ["sol"]}
+          "decision": "delegate",
+          "reason_code": "compatible",
+          "target_ecosystem": "omo",
+          "target_selector": "ulw-plan",
+          "target_mode": "handoff",
+          "exit": 0
         },
-        "sections": ["Plan review and execution approval"]
+        "sections": ["Delegation", "Project lock", "Fallback"]
       },
       {
         "name": "complete legacy selection is normalized without changing its models",
@@ -233,19 +233,6 @@
         "operation": "plan",
         "config": "opencode",
         "capabilities": "binding_mismatch",
-        "expect": {
-          "decision": "blocked",
-          "reason_code": "model_mismatch",
-          "target_ecosystem": "omo",
-          "target_selector": "ulw-plan",
-          "exit": 1
-        }
-      },
-      {
-        "name": "Hermes provider mappings do not bind OpenCode native roles",
-        "operation": "plan",
-        "config": "opencode",
-        "capabilities": "wrong_host_bindings",
         "expect": {
           "decision": "blocked",
           "reason_code": "model_mismatch",
