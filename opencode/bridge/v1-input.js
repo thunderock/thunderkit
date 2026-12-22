@@ -24,8 +24,26 @@ export function unmappedClient(log, seen = new Set(), path = []) {
   });
 }
 
+/** @typedef {{ id: string, name: string, description?: string, path: string, content: string }} SkillInfo */
+
 /**
- * @param {{ location: { directory: string, project?: { id: string, directory: string } } }} ctx
+ * OpenCode's skills as oh-my-openagent reads the host's skills (under OpenCode 1.x its `app.skills` call): its
+ * runtime takes them from the input's `skills` before it builds a client of its own. Each skill goes by its
+ * OpenCode 2 id; the list is read when oh-my-openagent asks, so it holds what OpenCode lists at that time.
+ * @param {{ skill: { list: () => Promise<{ data: readonly SkillInfo[] }> } }} ctx
+ */
+export function hostSkills(ctx) {
+  const all = async () => (await ctx.skill.list()).data.map((skill) => ({ name: skill.id, description: skill.description ?? "", location: skill.path, content: skill.content }));
+  return {
+    all,
+    /** @param {string} name */
+    get: async (name) => (await all()).find((skill) => skill.name === name),
+    dirs: () => [],
+  };
+}
+
+/**
+ * @param {{ location: { directory: string, project?: { id: string, directory: string } }, skill: { list: () => Promise<{ data: readonly SkillInfo[] }> } }} ctx
  * @param {(message: string) => void} log
  */
 export function v1Input(ctx, log) {
@@ -36,6 +54,7 @@ export function v1Input(ctx, log) {
     project: { id: ctx.location.project?.id ?? "global", worktree, time: { created: Date.now() } },
     directory,
     worktree,
+    skills: hostSkills(ctx),
     serverUrl: new URL(SERVER_URL),
     // @ts-ignore OpenCode 2 runs plugins on Bun, whose shell is the 1.x `$`.
     $: globalThis.Bun?.$,

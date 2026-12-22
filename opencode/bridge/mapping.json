@@ -13,14 +13,14 @@
       "experimental.chat.system.transform": "unmapped",
       "experimental.compaction.autocontinue": "unmapped",
       "experimental.session.compacting": "unmapped",
-      "tool": "unmapped",
-      "tool.definition": "unmapped",
+      "tool": "bridged",
+      "tool.definition": "bridged",
       "tool.execute.after": "unmapped",
       "tool.execute.before": "unmapped"
     },
     "client": {
       "app.agents": "unmapped",
-      "app.skills": "unmapped",
+      "app.skills": "bridged",
       "config.get": "unmapped",
       "model.list": "unmapped",
       "provider.list": "unmapped",

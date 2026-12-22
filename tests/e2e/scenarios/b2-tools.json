@@ -1,0 +1,18 @@
+{
+  "agent": "build",
+  "prompt": "Find the notes, check Thunderkit's status, then load oh-my-openagent's browser and ulw-research skills.",
+  "files": {
+    "notes/alpha.md": "# Alpha\n",
+    "notes/beta.md": "# Beta\n",
+    "src/app.ts": "export {};\n"
+  },
+  "omo": { "disabled_skills": ["ulw-research"] },
+  "replies": [
+    { "tool": "glob", "input": { "pattern": "**/*.md" } },
+    { "tool": "glob", "input": { "pattern": 42 } },
+    { "tool": "thunderkit_status", "input": {} },
+    { "tool": "skill", "input": { "name": "browser" } },
+    { "tool": "skill", "input": { "name": "ulw-research" } },
+    { "text": "Found the notes and loaded the browser skill." }
+  ]
+}

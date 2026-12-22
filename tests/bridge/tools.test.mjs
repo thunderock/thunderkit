@@ -1,0 +1,242 @@
+// @ts-check
+// The tool bridge without a host: oh-my-openagent's OpenCode 1.x tools (zod arguments, `execute(args, context)`)
+// become OpenCode 2 tools with a JSON Schema input, checked arguments, an OpenCode 1.x tool context and results in
+// OpenCode 2's shape; its `tool.definition` hook rewrites definitions; Thunderkit's status tool lists OpenCode's
+// tools. Arguments here are Standard Schema fields shaped like zod's.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { canonicalJson, checkArgs, inputSchema, registerStatusTool, registerToolDefinitions, registerTools, skillServed, v1Context, v2Result } from "../../opencode/bridge/tools.js";
+
+const SCHEMA = "https://json-schema.org/draft/2020-12/schema";
+
+/** A required string argument, described the way zod describes one. @param {string} description */
+const string = (description) => ({
+  "~standard": {
+    validate: (/** @type {unknown} */ value) => (typeof value === "string" ? { value } : { issues: [{ message: `Invalid input: expected string, received ${typeof value}`, path: [] }] }),
+    jsonSchema: { input: () => ({ $schema: SCHEMA, type: "string", description }) },
+  },
+});
+
+/** The argument made optional, or given a default. @param {any} field @param {unknown} [fallback] */
+const optional = (field, fallback) => ({
+  "~standard": {
+    validate: (/** @type {unknown} */ value) => (value === undefined ? { value: fallback } : field["~standard"].validate(value)),
+    jsonSchema: field["~standard"].jsonSchema,
+  },
+});
+
+/** An argument holding a list of strings, checked asynchronously; a library without Standard JSON Schema describes it itself. */
+const list = {
+  "~standard": {
+    validate: async (/** @type {unknown} */ value) => {
+      if (!Array.isArray(value)) return { issues: [{ message: "Invalid input: expected array" }] };
+      const bad = value.findIndex((item) => typeof item !== "string");
+      return bad === -1 ? { value } : { issues: [{ message: "Invalid input: expected string", path: [{ key: bad }] }] };
+    },
+  },
+  toJSONSchema: () => ({ $schema: SCHEMA, type: "array", items: { type: "string" } }),
+};
+
+/** A tool editor and domain with OpenCode 2's shape, holding the given tools. @param {any[]} initial */
+function fakeTools(initial) {
+  const tools = new Map(initial.map((tool) => [tool.id, tool]));
+  const editor = {
+    list: () => [...tools.values()],
+    get: (/** @type {string} */ id) => tools.get(id),
+    add: (/** @type {any} */ tool) => {
+      assert.equal(tools.has(tool.name), false, `${tool.name} is added once`);
+      tools.set(tool.name, Object.assign(tool, { id: tool.name }));
+    },
+    update: (/** @type {string} */ id, /** @type {(tool: any) => void} */ edit) => { if (tools.has(id)) edit(tools.get(id)); },
+    remove: (/** @type {string} */ id) => { tools.delete(id); },
+  };
+  /** @type {any[]} */
+  const asserted = [];
+  const ctx = {
+    location: { directory: "/work/sub", project: { id: "p", directory: "/work" } },
+    tool: { list: async () => editor.list(), transform: async (/** @type {(editor: any) => void} */ edit) => edit(editor) },
+    permission: { assert: async (/** @type {any} */ input) => { asserted.push(input); } },
+  };
+  return { ctx, tools, asserted };
+}
+
+/** A call context with OpenCode 2's shape; counts reads of its signal. */
+function callContext() {
+  const controller = new AbortController();
+  const state = { signalReads: 0, progress: /** @type {any[]} */ ([]) };
+  const context = {
+    sessionID: "ses_1", messageID: "msg_1", agent: "build", id: "call_1",
+    get signal() { state.signalReads += 1; return controller.signal; },
+    progress: async (/** @type {any} */ update) => { state.progress.push(update); },
+  };
+  return { context, state, controller };
+}
+
+test("a tool's input is the object its arguments form: each argument's schema, required unless it may be missing", async () => {
+  const schema = await inputSchema({ pattern: string("Pattern"), path: optional(string("Directory")), names: list, limit: optional(string("Limit"), "10") });
+  assert.deepEqual(schema, {
+    type: "object",
+    properties: {
+      pattern: { type: "string", description: "Pattern" },
+      path: { type: "string", description: "Directory" },
+      names: { type: "array", items: { type: "string" } },
+      limit: { type: "string", description: "Limit" },
+    },
+    required: ["pattern", "names"],
+  });
+  assert.deepEqual(await inputSchema({}), { type: "object", properties: {} });
+});
+
+test("a call's arguments are checked by their own schemas: defaults apply, unknown keys go, every problem is named", async () => {
+  const args = { pattern: string("Pattern"), path: optional(string("Directory")), names: list, limit: optional(string("Limit"), "10") };
+  assert.deepEqual(await checkArgs("glob", args, { pattern: "**/*.md", names: ["a"], extra: 1 }), { pattern: "**/*.md", names: ["a"], limit: "10" });
+  await assert.rejects(checkArgs("glob", args, { pattern: 42, names: ["a", 7] }), {
+    message: "The glob tool was called with invalid arguments: pattern: Invalid input: expected string, received number; names.1: Invalid input: expected string. Rewrite the input so it satisfies the tool's schema.",
+  });
+  await assert.rejects(checkArgs("glob", args, "**/*.md"), /The glob tool was called with invalid arguments: expected an object, received "\*\*\/\*\.md"/);
+});
+
+test("the OpenCode 1.x tool context carries the call's ids and directories, and maps metadata and ask", async () => {
+  const { context, state } = callContext();
+  /** @type {any[]} */
+  const asserted = [];
+  const v1 = v1Context(context, { directory: "/work/sub", worktree: "/work" }, async (input) => { asserted.push(input); }, () => {});
+  assert.deepEqual({ ...v1, abort: undefined, metadata: undefined, ask: undefined }, {
+    sessionID: "ses_1", messageID: "msg_1", agent: "build", callID: "call_1", directory: "/work/sub", worktree: "/work", abort: undefined, metadata: undefined, ask: undefined,
+  });
+  // Spreading read the abort signal once; it is read only on demand.
+  assert.equal(state.signalReads, 1);
+  assert.ok(v1.abort instanceof AbortSignal);
+  v1.metadata({ title: "Searching", metadata: { sessionId: "ses_child" } });
+  v1.metadata();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(state.progress, [{ sessionId: "ses_child", title: "Searching" }, {}]);
+  await v1.ask({ permission: "bash", patterns: ["git status"], always: ["git *"], metadata: { command: "git status" } });
+  await v1.ask({ permission: "skill", patterns: ["tk-plan"] });
+  assert.deepEqual(asserted, [
+    { sessionID: "ses_1", agent: "build", action: "shell", resources: ["git status"], save: ["git *"], metadata: { command: "git status" }, source: { type: "tool", messageID: "msg_1", id: "call_1" } },
+    { sessionID: "ses_1", agent: "build", action: "skill", resources: ["tk-plan"], source: { type: "tool", messageID: "msg_1", id: "call_1" } },
+  ]);
+});
+
+test("a progress update OpenCode refuses is reported", async () => {
+  const { context } = callContext();
+  context.progress = async () => { throw new Error("session ended"); };
+  /** @type {string[]} */
+  const logged = [];
+  v1Context(context, { directory: "/work", worktree: "/work" }, async () => {}, (message) => logged.push(message)).metadata({ title: "late" });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(logged, ["oh-my-openagent tool progress not shown: session ended"]);
+});
+
+test("an OpenCode 1.x result takes OpenCode 2's shape", () => {
+  assert.deepEqual(v2Result("Found 2 file(s)"), { content: "Found 2 file(s)" });
+  assert.deepEqual(v2Result(undefined), { content: "" });
+  assert.deepEqual(v2Result({ title: "Task", output: "done", metadata: { sessionId: "ses_2" } }), { content: "done", metadata: { sessionId: "ses_2", title: "Task" } });
+  assert.deepEqual(v2Result({ output: "see image", attachments: [{ type: "file", mime: "image/png", url: "file:///work/a.png", filename: "a.png" }, { type: "file", mime: "text/plain", url: "data:,x" }] }), {
+    content: [{ type: "text", text: "see image" }, { type: "file", uri: "file:///work/a.png", mime: "image/png", name: "a.png" }, { type: "file", uri: "data:,x", mime: "text/plain" }],
+  });
+});
+
+test("oh-my-openagent's tools replace OpenCode's of the same name as direct tools, with checked arguments and 1.x contexts", async () => {
+  const native = { id: "glob", name: "glob", description: "OpenCode's glob", input: { type: "object" }, options: { codemode: false }, execute: async () => ({ content: "native" }) };
+  const { ctx, tools, asserted } = fakeTools([native, { id: "read", name: "read", description: "OpenCode's read", input: {}, execute: async () => ({}) }]);
+  /** @type {any[]} */
+  const calls = [];
+  let described = "first description";
+  const omo = {
+    glob: { args: { pattern: string("Pattern"), path: optional(string("Directory")) }, get description() { return described; }, execute: async (/** @type {any} */ args, /** @type {any} */ context) => { calls.push({ args, context }); await context.ask({ permission: "glob", patterns: [args.pattern] }); return "Found 1 file(s)\n\na.md"; } },
+    look_at: { description: "Look at a file", args: { file: string("File") }, execute: async () => ({ title: "Looked", output: "an image" }) },
+  };
+  /** @type {string[]} */
+  const logged = [];
+  await registerTools(/** @type {any} */ (ctx), /** @type {any} */ (omo), (message) => logged.push(message));
+  assert.deepEqual([...tools.keys()].sort(), ["glob", "look_at", "read"]);
+  const glob = tools.get("glob");
+  assert.notEqual(glob.execute, native.execute);
+  assert.deepEqual(glob.options, { codemode: false });
+  assert.deepEqual(tools.get("look_at").options, { codemode: false });
+  assert.deepEqual(glob.input, { type: "object", properties: { pattern: { type: "string", description: "Pattern" }, path: { type: "string", description: "Directory" } }, required: ["pattern"] });
+  // OpenCode reads the description each time it builds its list, as oh-my-openagent's may change.
+  assert.equal(glob.description, "first description");
+  described = "later description";
+  assert.equal(glob.description, "later description");
+  const { context } = callContext();
+  assert.deepEqual(await glob.execute({ pattern: "*.md", extra: true }, context), { content: "Found 1 file(s)\n\na.md" });
+  assert.deepEqual(calls[0].args, { pattern: "*.md" });
+  assert.equal(calls[0].context.sessionID, "ses_1");
+  assert.equal(calls[0].context.directory, "/work/sub");
+  assert.equal(calls[0].context.worktree, "/work");
+  assert.equal(asserted[0].action, "glob");
+  await assert.rejects(glob.execute({ path: "docs" }, context), /The glob tool was called with invalid arguments: pattern: Invalid input: expected string, received undefined/);
+  assert.equal(calls.length, 1, "an invalid call never reaches the tool");
+  assert.deepEqual(await tools.get("look_at").execute({ file: "a.png" }, context), { content: "an image", metadata: { title: "Looked" } });
+  assert.deepEqual(logged, ["registered 2 oh-my-openagent tools (replacing glob): glob, look_at"]);
+});
+
+test("oh-my-openagent's tool.definition hook rewrites the definitions it changes", async () => {
+  const { ctx, tools } = fakeTools([
+    { id: "todowrite", name: "todowrite", description: "Write todos", input: { type: "object" } },
+    { id: "read", name: "read", description: "Read a file", input: { type: "object" } },
+  ]);
+  /** @type {string[]} */
+  const seen = [];
+  const hook = async (/** @type {{ toolID: string }} */ input, /** @type {{ description: string, parameters: unknown }} */ output) => {
+    seen.push(input.toolID);
+    if (input.toolID === "todowrite") output.description = "Write todos, one in progress at a time";
+  };
+  /** @type {string[]} */
+  const logged = [];
+  await registerToolDefinitions(/** @type {any} */ (ctx), hook, (message) => logged.push(message));
+  assert.deepEqual(seen, ["todowrite", "read"]);
+  assert.equal(tools.get("todowrite").description, "Write todos, one in progress at a time");
+  assert.deepEqual(tools.get("todowrite").input, { type: "object" });
+  assert.equal(tools.get("read").description, "Read a file");
+  assert.deepEqual(logged, ["oh-my-openagent rewrote the definitions of todowrite"]);
+  logged.length = 0;
+  await registerToolDefinitions(/** @type {any} */ (ctx), async () => {}, (message) => logged.push(message));
+  assert.deepEqual(logged, []);
+});
+
+test("oh-my-openagent serves a skill when its skill tool reaches the permission request for it", async () => {
+  /** @type {any[]} */
+  const contexts = [];
+  const skillTool = {
+    description: "Load a skill",
+    execute: async (/** @type {{ name: string }} */ args, /** @type {any} */ context) => {
+      contexts.push(context);
+      if (args.name === "missing") throw new Error(`Skill or command "${args.name}" not found`);
+      if (args.name === "publish") return "a command's template";
+      await context.ask({ permission: "skill", patterns: [args.name], always: [args.name], metadata: { skill: args.name } });
+      return `## Skill: ${args.name}`;
+    },
+  };
+  const served = skillServed(/** @type {any} */ (skillTool), { directory: "/work", worktree: "/work" });
+  assert.equal(await served("ulw-plan"), true);
+  assert.equal(await served("missing"), false);
+  assert.equal(await served("publish"), false);
+  assert.equal(contexts[0].directory, "/work");
+  assert.ok(contexts[0].abort instanceof AbortSignal);
+});
+
+test("Thunderkit's status tool lists every tool OpenCode serves with digests of its definition", async () => {
+  const { ctx, tools } = fakeTools([
+    { id: "read", name: "read", description: "Read a file\nwith offsets", input: { type: "object", properties: { path: { type: "string" } } }, options: { codemode: false } },
+    { id: "freeform", name: "freeform", description: "Takes raw text", input: undefined },
+  ]);
+  await registerStatusTool(/** @type {any} */ (ctx), { version: "5.1.164", tools: ["glob"] });
+  const status = tools.get("thunderkit_status");
+  assert.deepEqual(status.options, { codemode: false });
+  const result = await status.execute({}, callContext().context);
+  const sha = (/** @type {string} */ text) => createHash("sha256").update(text).digest("hex");
+  assert.deepEqual(JSON.parse(result.content), {
+    omo: { version: "5.1.164", tools: ["glob"] },
+    tools: [
+      { id: "read", summary: "Read a file", descriptionSha256: sha("Read a file\nwith offsets"), inputSha256: sha('{"properties":{"path":{"type":"string"}},"type":"object"}'), options: { codemode: false } },
+      { id: "freeform", summary: "Takes raw text", descriptionSha256: sha("Takes raw text"), inputSha256: null },
+      { id: "thunderkit_status", summary: status.description, descriptionSha256: sha(status.description), inputSha256: sha('{"properties":{},"type":"object"}'), options: { codemode: false } },
+    ],
+  });
+  assert.equal(canonicalJson({ b: [{ d: 1, c: 2 }], a: null }), '{"a":null,"b":[{"c":2,"d":1}]}');
+});

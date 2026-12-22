@@ -1,0 +1,252 @@
+// @ts-check
+// oh-my-openagent's tools in OpenCode 2. OpenCode 1.x registered each plugin tool (a description, zod arguments and
+// `execute(args, context)`) under its own name, in place of a built-in tool with that name, and let plugins rewrite
+// tool definitions through `tool.definition`. The bridge does the same through OpenCode 2's tool editor: the
+// arguments become a JSON Schema input and each call is checked by them first, the tool stays out of Code Mode
+// (OpenCode 2 keeps plugin tools from the model behind it otherwise), the call gets an OpenCode 1.x tool context,
+// and the result takes OpenCode 2's shape.
+import { createHash } from "node:crypto";
+
+/** @typedef {{ message: string, path?: readonly (PropertyKey | { key: PropertyKey })[] }} Issue */
+/** @typedef {{ value?: unknown, issues?: readonly Issue[] }} Checked */
+/** @typedef {{ "~standard": { validate: (value: unknown) => Checked | Promise<Checked>, jsonSchema?: { input: (options: { target: string }) => Record<string, unknown> } }, toJSONSchema?: () => Record<string, unknown> }} Field */
+/** @typedef {{ description: string, args?: Record<string, Field>, execute: (args: Record<string, unknown>, context: Record<string, unknown>) => Promise<unknown> }} V1Tool */
+/** @typedef {{ type: "object", properties: Record<string, unknown>, required?: string[] }} InputSchema */
+/** @typedef {{ sessionID: string, messageID: string, agent: string, id: string, signal: AbortSignal, progress: (update: Record<string, unknown>) => Promise<void> }} CallContext */
+/** @typedef {{ content: string | ({ type: "text", text: string } | { type: "file", uri: string, mime: string, name?: string })[], metadata?: Record<string, unknown> }} Result */
+/** @typedef {{ id: string, name?: string, description: string, input: unknown, options?: Record<string, unknown> }} Listed */
+/** @typedef {{ name: string, description: string, input: unknown, options?: Record<string, unknown>, execute: (input: unknown, context: CallContext) => Promise<Result> }} Info */
+/** @typedef {{ list: () => Listed[], get: (id: string) => Listed | undefined, add: (tool: Info) => void, update: (id: string, edit: (tool: Listed) => void) => void, remove: (id: string) => void }} ToolEditor */
+/** @typedef {{ list: () => Promise<readonly Listed[]>, transform: (edit: (editor: ToolEditor) => void) => Promise<unknown> }} ToolDomain */
+/** @typedef {(input: { sessionID: string, agent?: string, action: string, resources: string[], save?: string[], metadata?: Record<string, unknown>, source?: { type: "tool", messageID: string, id: string } }) => Promise<void>} Assert */
+/** @typedef {{ directory: string, worktree: string }} Location */
+
+/** OpenCode 1.x permission names whose tools OpenCode 2 checks under other actions. */
+const ACTIONS = /** @type {Record<string, string>} */ ({ bash: "shell", apply_patch: "patch" });
+
+/** @param {unknown} error */
+const reason = (error) => (error instanceof Error ? error.message : String(error));
+
+/** @param {Field} field @param {unknown} value */
+const validate = async (field, value) => field["~standard"].validate(value);
+
+/**
+ * The JSON Schema of one argument, as its schema library describes it.
+ * @param {Field} field
+ */
+function fieldSchema(field) {
+  const { $schema, ...schema } = field["~standard"].jsonSchema?.input({ target: "draft-2020-12" }) ?? field.toJSONSchema?.() ?? {};
+  return schema;
+}
+
+/**
+ * The JSON Schema input for a tool's zod arguments, as zod describes the object they form: each argument's own
+ * schema, required unless it accepts a missing value.
+ * @param {Record<string, Field>} args
+ * @returns {Promise<InputSchema>}
+ */
+export async function inputSchema(args) {
+  /** @type {Record<string, unknown>} */
+  const properties = {};
+  /** @type {string[]} */
+  const required = [];
+  for (const [key, field] of Object.entries(args)) {
+    properties[key] = fieldSchema(field);
+    if ((await validate(field, undefined)).issues) required.push(key);
+  }
+  return { type: "object", properties, ...(required.length > 0 ? { required } : {}) };
+}
+
+/**
+ * A call's arguments checked by each argument's own schema, as OpenCode 1.x checked the zod object they form:
+ * defaults apply and unknown keys are dropped. A failed check throws an error naming every problem, which OpenCode
+ * returns to the model as the call's result.
+ * @param {string} name @param {Record<string, Field>} args @param {unknown} input
+ * @returns {Promise<Record<string, unknown>>}
+ */
+export async function checkArgs(name, args, input) {
+  const invalid = (/** @type {string} */ problems) => new Error(`The ${name} tool was called with invalid arguments: ${problems}. Rewrite the input so it satisfies the tool's schema.`);
+  if (input === null || typeof input !== "object" || Array.isArray(input)) throw invalid(`expected an object, received ${JSON.stringify(input)}`);
+  const given = /** @type {Record<string, unknown>} */ (input);
+  /** @type {Record<string, unknown>} */
+  const parsed = {};
+  /** @type {string[]} */
+  const problems = [];
+  for (const [key, field] of Object.entries(args)) {
+    const checked = await validate(field, given[key]);
+    if (checked.issues) {
+      for (const issue of checked.issues) {
+        const path = [key, ...(issue.path ?? []).map((segment) => String(typeof segment === "object" ? segment.key : segment))];
+        problems.push(`${path.join(".")}: ${issue.message}`);
+      }
+    } else if (checked.value !== undefined) parsed[key] = checked.value;
+  }
+  if (problems.length > 0) throw invalid(problems.join("; "));
+  return parsed;
+}
+
+/**
+ * The OpenCode 1.x tool context for one call: session, message, agent and call ids, the plugin's directories, the
+ * call's abort signal (read on demand: a tool that reads it takes part in OpenCode 2's cooperative stop), `metadata`
+ * as progress updates and `ask` as a check of the session's permission rules.
+ * @param {CallContext} context @param {Location} location @param {Assert} assert @param {(message: string) => void} log
+ */
+export function v1Context(context, location, assert, log) {
+  return {
+    sessionID: context.sessionID,
+    messageID: context.messageID,
+    agent: context.agent,
+    callID: context.id,
+    directory: location.directory,
+    worktree: location.worktree,
+    get abort() {
+      return context.signal;
+    },
+    /** @param {{ title?: string, metadata?: Record<string, unknown> }} [update] */
+    metadata(update) {
+      const progress = { ...update?.metadata, ...(update?.title === undefined ? {} : { title: update.title }) };
+      context.progress(progress).catch((error) => log(`oh-my-openagent tool progress not shown: ${reason(error)}`));
+    },
+    /** @param {{ permission: string, patterns: string[], always?: string[], metadata?: Record<string, unknown> }} request */
+    ask(request) {
+      return assert({
+        sessionID: context.sessionID,
+        agent: context.agent,
+        action: ACTIONS[request.permission] ?? request.permission,
+        resources: request.patterns,
+        ...(request.always === undefined ? {} : { save: request.always }),
+        ...(request.metadata === undefined ? {} : { metadata: request.metadata }),
+        source: { type: "tool", messageID: context.messageID, id: context.id },
+      });
+    },
+  };
+}
+
+/**
+ * An OpenCode 1.x tool result in OpenCode 2's shape: the text the model reads, attachments as file content, and the
+ * title among the metadata.
+ * @param {unknown} result
+ * @returns {Result}
+ */
+export function v2Result(result) {
+  if (result === null || typeof result !== "object") return { content: String(result ?? "") };
+  const { title, output, metadata, attachments = [] } = /** @type {{ title?: string, output: string, metadata?: Record<string, unknown>, attachments?: { url: string, mime: string, filename?: string }[] }} */ (result);
+  const files = attachments.map((file) => ({ type: /** @type {const} */ ("file"), uri: file.url, mime: file.mime, ...(file.filename === undefined ? {} : { name: file.filename }) }));
+  const meta = { ...metadata, ...(title === undefined ? {} : { title }) };
+  return { content: files.length > 0 ? [{ type: "text", text: output }, ...files] : output, ...(Object.keys(meta).length > 0 ? { metadata: meta } : {}) };
+}
+
+/**
+ * Register oh-my-openagent's tools with OpenCode. Each replaces a tool registered under its name, as under OpenCode
+ * 1.x; OpenCode runs the edit whenever it builds its tool list, and reads each description there.
+ * @param {{ location: { directory: string, project?: { directory: string } }, tool: ToolDomain, permission: { assert: Assert } }} ctx
+ * @param {Record<string, V1Tool>} tools oh-my-openagent's `tool` hook
+ * @param {(message: string) => void} log
+ */
+export async function registerTools(ctx, tools, log) {
+  const location = { directory: ctx.location.directory, worktree: ctx.location.project?.directory ?? ctx.location.directory };
+  const assert = /** @type {Assert} */ ((input) => ctx.permission.assert(input));
+  /** @type {{ name: string, tool: V1Tool, input: InputSchema, execute: Info["execute"] }[]} */
+  const definitions = [];
+  for (const [name, tool] of Object.entries(tools)) {
+    const args = tool.args ?? {};
+    /** @type {Info["execute"]} */
+    const execute = async (input, context) => v2Result(await tool.execute(await checkArgs(name, args, input), v1Context(context, location, assert, log)));
+    definitions.push({ name, tool, input: await inputSchema(args), execute });
+  }
+  const before = new Set((await ctx.tool.list()).map((listed) => listed.id));
+  await ctx.tool.transform((editor) => {
+    for (const { name, tool, input, execute } of definitions) {
+      if (editor.get(name) !== undefined) editor.remove(name);
+      editor.add({ name, get description() { return tool.description; }, input, options: { codemode: false }, execute });
+    }
+  });
+  const names = definitions.map(({ name }) => name);
+  const replaced = names.filter((name) => before.has(name));
+  log(`registered ${names.length} oh-my-openagent tools (replacing ${replaced.join(", ") || "none"}): ${names.join(", ")}`);
+}
+
+/**
+ * Run oh-my-openagent's `tool.definition` hook over every tool OpenCode lists once the bridge has registered its
+ * own, as OpenCode 1.x ran it before each model request: a description or input the hook changes replaces the
+ * tool's.
+ * @param {{ tool: ToolDomain }} ctx
+ * @param {(input: { toolID: string }, output: { description: string, parameters: unknown }) => Promise<void>} hook
+ * @param {(message: string) => void} log
+ */
+export async function registerToolDefinitions(ctx, hook, log) {
+  /** @type {Map<string, { description: string, parameters: unknown }>} */
+  const changed = new Map();
+  for (const listed of await ctx.tool.list()) {
+    const output = { description: listed.description, parameters: listed.input };
+    await hook({ toolID: listed.id }, output);
+    if (output.description !== listed.description || output.parameters !== listed.input) changed.set(listed.id, output);
+  }
+  if (changed.size === 0) return;
+  await ctx.tool.transform((editor) => {
+    for (const [id, { description, parameters }] of changed) {
+      editor.update(id, (tool) => {
+        tool.description = description;
+        tool.input = parameters;
+      });
+    }
+  });
+  log(`oh-my-openagent rewrote the definitions of ${[...changed.keys()].join(", ")}`);
+}
+
+/**
+ * Whether oh-my-openagent's `skill` tool serves a skill: it asks for the `skill` permission once it has found the
+ * skill, so a check that stops at that request tells, by oh-my-openagent's own configuration (disabled skills and
+ * their aliases), without loading the skill.
+ * @param {V1Tool} skillTool @param {Location} location
+ * @returns {(name: string) => Promise<boolean>}
+ */
+export function skillServed(skillTool, location) {
+  return async (name) => {
+    const found = new Error("found");
+    const context = { ...location, abort: new AbortController().signal, metadata() {}, ask: async () => { throw found; } };
+    try {
+      await skillTool.execute({ name }, context);
+    } catch (error) {
+      return error === found;
+    }
+    return false;
+  };
+}
+
+/**
+ * JSON with every object's keys in order, so equal values give equal text.
+ * @param {unknown} value
+ */
+export function canonicalJson(value) {
+  return JSON.stringify(value, (_key, item) => (item !== null && typeof item === "object" && !Array.isArray(item) ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : item));
+}
+
+/** @param {string} text */
+const sha256 = (text) => createHash("sha256").update(text).digest("hex");
+
+/**
+ * Thunderkit's status tool: the oh-my-openagent release the bridge runs, the tools it registered, and every tool
+ * OpenCode serves with the definition OpenCode holds for it: the description's first line, SHA-256 digests of the
+ * description and of the input (as canonical JSON), and the options. Digests keep the report within what OpenCode
+ * returns to the model from one call.
+ * @param {{ tool: ToolDomain }} ctx @param {{ version: string, tools: string[] }} omo
+ */
+export async function registerStatusTool(ctx, omo) {
+  await ctx.tool.transform((editor) => {
+    editor.add({
+      name: "thunderkit_status",
+      description: "Report Thunderkit's oh-my-openagent bridge: the oh-my-openagent version it runs, the tools it registered, and every tool OpenCode serves with a digest of its definition.",
+      input: { type: "object", properties: {} },
+      options: { codemode: false },
+      execute: async () => {
+        const tools = (await ctx.tool.list()).map(({ id, description, input, options }) => {
+          // A tool whose input has no JSON form (none, or not data) gets no input digest.
+          const json = canonicalJson(input);
+          return { id, summary: description.split("\n")[0], descriptionSha256: sha256(description), inputSha256: json === undefined ? null : sha256(json), options };
+        });
+        return { content: JSON.stringify({ omo: { version: omo.version, tools: omo.tools }, tools }, null, 1) };
+      },
+    });
+  });
+}
