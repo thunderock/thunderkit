@@ -3,12 +3,13 @@
 
 Offline and read-only. PACKAGE is the extracted identity package of the OMO pin (the `package/`
 directory of `npm pack oh-my-opencode@<version>`). A skill needs `tool:skill`, which loads it, and one
-`tool:<name>` for each OMO tool its SKILL.md names: written as a call (`task(...)`) or as a code span
-holding only the name (`look_at`). OMO tools are the tools OMO's runtime returns plus the todo tools
-the bridge registers for OMO, since OpenCode 2 has none; other harnesses' tools and prose words do not
-count. Prints {"package", "version", "skills"}, where "skills" maps each wrapped selector to its sorted
-requirements. --check compares them with the `tool:` requirements of every OMO target in the registry
-and prints the missing and extra ones per target: exit 1 when any differ, 2 on invalid input.
+`tool:<name>` for each OMO tool named in its SKILL.md or in any file under its `references/` directory,
+which the skill loads: written as a call (`task(...)`) or as a code span holding only the name
+(`look_at`). OMO tools are the tools OMO's runtime returns plus the todo tools the bridge registers for
+OMO, since OpenCode 2 has none; other harnesses' tools and prose words do not count. Prints
+{"package", "version", "skills"}, where "skills" maps each wrapped selector to its sorted requirements.
+--check compares them with the `tool:` requirements of every OMO target in the registry and prints the
+missing and extra ones per target: exit 1 when any differ, 2 on invalid input.
 """
 from __future__ import annotations
 
@@ -24,6 +25,7 @@ ROOT: Final = Path(__file__).resolve().parents[1]
 MANIFEST: Final = ROOT / "skills/references/dependencies.json"
 PEER: Final = "omo"
 ENTRYPOINT: Final = "/<skill_name>/SKILL.md"
+REFERENCES: Final = "references"
 LOADER: Final = "skill"
 # The tools oh-my-openagent 5.1.164 returns at runtime (tests/bridge/fixtures/omo-latest.surfaces.json),
 # plus todoread and todowrite.
@@ -35,12 +37,20 @@ SPAN: Final = re.compile(r"`([a-z][a-z0-9_]*)`")
 
 
 def named_tools(text: str) -> set[str]:
-    """Return the OMO tools a SKILL.md names as a call or as a code span of the bare name."""
+    """Return the OMO tools a text names as a call or as a code span of the bare name."""
     return {name for pattern in (CALL, SPAN) for name in pattern.findall(text)} & OMO_TOOLS
 
 
-def requirements(text: str) -> list[str]:
-    return sorted(f"tool:{name}" for name in named_tools(text) | {LOADER})
+def loaded_files(directory: Path) -> list[Path]:
+    """Return a skill's SKILL.md and every regular file below its references/ directory."""
+    entrypoint, references = directory / "SKILL.md", directory / REFERENCES
+    if entrypoint.is_symlink() or not entrypoint.is_file():
+        raise ValueError(f"no SKILL.md at {entrypoint}")
+    paths = sorted(references.rglob("*")) if references.is_dir() and not references.is_symlink() else []
+    links = [path for path in (references, *paths) if path.is_symlink()]
+    if links:
+        raise ValueError(f"symlink in a skill's references: {links[0]}")
+    return [entrypoint, *(path for path in paths if path.is_file())]
 
 
 def targets(manifest: dict[str, object]) -> dict[str, tuple[str, list[str]]]:
@@ -69,12 +79,16 @@ def skill_directory(manifest: dict[str, object]) -> tuple[str, str]:
 
 
 def derive(package: Path, prefix: str, selectors: Sequence[str]) -> dict[str, list[str]]:
+    """Return each selector's tool requirements from the files its skill loads."""
     result: dict[str, list[str]] = {}
     for selector in selectors:
-        entrypoint = package / prefix / selector / "SKILL.md"
-        if entrypoint.is_symlink() or not entrypoint.is_file():
-            raise ValueError(f"{selector}: no SKILL.md at {entrypoint}")
-        result[selector] = requirements(entrypoint.read_text(encoding="utf-8"))
+        named = {LOADER}
+        for path in loaded_files(package / prefix / selector):
+            try:
+                named |= named_tools(path.read_text(encoding="utf-8"))
+            except UnicodeDecodeError:
+                raise ValueError(f"not UTF-8 text: {path}") from None
+        result[selector] = sorted(f"tool:{name}" for name in named)
     return result
 
 

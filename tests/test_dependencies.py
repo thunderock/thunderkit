@@ -21,20 +21,20 @@ from dependency_expectations import (
     CHANNELS, COMPANIONS, HOST_PEERS, NATIVE_ROLES, ROOT_KINDS, SINGLE_CLASS, STATIC_PIN_FIELDS,
 )
 from resolution_fixtures import SCRATCH
-from tools.omo_requires import OMO_TOOLS, requirements
+from tools.omo_requires import OMO_TOOLS, named_tools
 
 ROOT: Final = Path(__file__).resolve().parents[1]
 MANIFEST: Final = ROOT / "skills/references/dependencies.json"
 SKILLS: Final = "packages/shared-skills/skills"
 OMO_REQUIRES: Final = ROOT / "tools/omo_requires.py"
 # Tool requirements of the skills oh-my-opencode 5.1.164 ships, derived by tools/omo_requires.py from the pinned
-# package: tool:skill loads the skill, the others are the OMO tools its SKILL.md names.
+# package: tool:skill loads the skill, the others are the OMO tools its SKILL.md or its references/ files name.
 OMO_TOOL_REQUIREMENTS: Final = {
     "ulw-research": frozenset({"tool:skill", "tool:background_output", "tool:call_omo_agent", "tool:task"}),
     "ulw-plan": frozenset({"tool:skill", "tool:task"}),
     "ulw-execute": frozenset({"tool:skill", "tool:background_output", "tool:task"}),
     "visual-qa": frozenset({"tool:skill", "tool:look_at", "tool:task"}),
-    "debugging": frozenset({"tool:skill"}),
+    "debugging": frozenset({"tool:skill", "tool:task"}),
     "coding-agent-sessions": frozenset({"tool:skill"}),
 }
 
@@ -359,18 +359,34 @@ class OmoRequiresTests(unittest.TestCase):
         return subprocess.run([sys.executable, "-B", str(OMO_REQUIRES), str(self.package), "--manifest", str(self.manifest), *extra],
                               capture_output=True, text=True, timeout=30, check=False)
 
-    def test_requirements_when_a_skill_names_omo_tools_as_calls_or_code_spans(self) -> None:
+    def test_named_tools_when_written_as_calls_or_code_spans(self) -> None:
         text = ('Use task(category="deep") and `call_omo_agent(...)`; read ``background_output`` later.\n'
                 "Prose about a task, the skill or grep stays prose; tool.look_at(), spawn_agent(...),\n"
                 "`team_*(...)`, `monitor`, `todo` and subtask(1) name no OMO tool.\n")
-        self.assertEqual(requirements(text), ["tool:background_output", "tool:call_omo_agent", "tool:skill", "tool:task"])
-        self.assertEqual(requirements("No tool here.\n"), ["tool:skill"])
+        self.assertEqual(named_tools(text), {"background_output", "call_omo_agent", "task"})
+        self.assertEqual(named_tools("No tool here.\n"), set())
 
     def test_lists_the_tool_requirements_of_each_wrapped_skill(self) -> None:
         result = self.run_tool()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), {"package": "omo-core", "version": "9.1.2", "skills": {
             "plan": ["tool:background_output", "tool:skill", "tool:task"], "probe": ["tool:look_at", "tool:skill"]}})
+
+    def test_counts_tools_named_in_references_but_not_in_other_skill_files(self) -> None:
+        # Given files under references/, which the skill loads, and other files of the skill, which it does not.
+        self.write(f"{SKILLS}/probe/references/deep/flow.mjs", "await grep(pattern);\n")
+        self.write(f"{SKILLS}/probe/references/notes.md", "Track the steps with `todowrite`.\n")
+        self.write(f"{SKILLS}/probe/scripts/run.mjs", "session_list();\n")
+        self.write(f"{SKILLS}/probe/AGENTS.md", "Call `skill_mcp`.\n")
+        result = self.run_tool()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["skills"]["probe"],
+                         ["tool:grep", "tool:look_at", "tool:skill", "tool:todowrite"])
+        result = self.run_tool("--check")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(json.loads(result.stdout), {
+            "tk-b omo:probe": {"missing": ["tool:grep", "tool:todowrite"], "extra": []},
+            "tk-c omo:probe": {"missing": ["tool:grep", "tool:todowrite"], "extra": []}})
 
     def test_check_passes_when_every_target_requires_what_its_skill_names(self) -> None:
         result = self.run_tool("--check")
@@ -386,18 +402,31 @@ class OmoRequiresTests(unittest.TestCase):
                                                      "tk-c omo:probe": {"missing": [], "extra": ["tool:grep"]}})
 
     def test_invalid_packages_exit_two(self) -> None:
-        def refused() -> None:
+        def refused(culprit: str = "") -> None:
             result = self.run_tool("--check")
             self.assertEqual(result.returncode, 2, result.stdout)
             self.assertRegex(result.stderr, r"^omo_requires: ")
+            self.assertIn(culprit, result.stderr)
 
         entry = self.package / SKILLS / "probe/SKILL.md"
         entry.rename(self.root / "SKILL.md")
-        refused()
+        refused("probe/SKILL.md")
         entry.symlink_to(self.root / "SKILL.md")
-        refused()
+        refused("probe/SKILL.md")
         entry.unlink()
         (self.root / "SKILL.md").rename(entry)
+        references = self.package / SKILLS / "probe/references"
+        self.write(f"{SKILLS}/probe/references/notes.md", "fixture\n")
+        (references / "link.md").symlink_to(references / "notes.md")
+        refused("references/link.md")
+        (references / "link.md").unlink()
+        (references / "notes.md").write_bytes(b"\xff\xfe fixture\n")
+        refused("references/notes.md")
+        (references / "notes.md").unlink()
+        references.rmdir()
+        references.symlink_to(self.package / SKILLS / "plan")
+        refused("probe/references")
+        references.unlink()
         for identity in ('{"name": "other", "version": "9.1.2"}', '{"name": "omo-core"}', "{"):
             with self.subTest(identity=identity):
                 self.write("package.json", identity)

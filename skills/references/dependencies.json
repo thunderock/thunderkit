@@ -658,6 +658,7 @@
           ],
           "requires": [
             "tool:skill",
+            "tool:task",
             "model-binding:planner"
           ],
           "notes": "Own the scoped native debugging workflow and return root-cause evidence plus verification results.",

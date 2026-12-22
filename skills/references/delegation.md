@@ -26,7 +26,8 @@ Targets are alternatives for a compatible host, not an instruction to run every 
    Check returned evidence before accepting completion or handing ownership back.
 
 `tool:skill` means the host's verified native skill-loading capability. Every other
-`tool:<name>` names an OMO tool the target's pinned `SKILL.md` calls, such as `task`,
+`tool:<name>` names an OMO tool the target's pinned skill calls in its `SKILL.md` or in a
+file under its `references/` directory, which the skill loads: for example `task`,
 `call_omo_agent`, `background_output` or `look_at`. OpenCode 2 lists those tools only once
 Thunderkit's bridge has registered them, so a target with a required tool missing from the
 capability snapshot's `tools` is `fallback` / `capability_missing`. Handoff targets fall back

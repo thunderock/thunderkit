@@ -15,7 +15,7 @@ from resolution_fixtures import (BRIDGE_TOOLS, EXPECTED_HOST_IDENTITIES, FIXTURE
 
 # Skills whose OMO target calls OMO tools besides the skill loader, with the operation that reaches the target.
 OMO_TOOL_ROUTES = (("tk-plan", "plan"), ("tk-execute", "execute"), ("tk-map", "map"), ("tk-research", "research"),
-                   ("tk-learn", "research"), ("tk-verify-work", "visual"))
+                   ("tk-learn", "research"), ("tk-verify-work", "visual"), ("tk-debug", "general"))
 
 
 class ResolutionTests(unittest.TestCase):
