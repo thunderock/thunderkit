@@ -220,6 +220,21 @@ class ResolutionCliTests(unittest.TestCase):
             f.snapshot[field] = []
             self.assertEqual(self.cli(f.arguments(operation), code)["reason_code"], reason)
 
+    def test_lock_when_git_head_or_schema_is_wrong(self) -> None:
+        original = deepcopy(self.fixture.lock)
+        cases: tuple[tuple[str, JsonValue], ...] = (
+            ("git_head", None), ("git_head", "0123456789ABCDEF0123456789ABCDEF01234567"), ("git_head", "0" * 39),
+            ("git_head", "main"), ("schema_version", 1), ("source_commit", "0" * 40))
+        for field, value in cases:
+            with self.subTest(field=field, value=value):
+                self.fixture.lock = deepcopy(original)
+                if value is None:
+                    self.fixture.lock.pop(field)
+                else:
+                    self.fixture.lock[field] = value
+                result = self.cli(self.fixture.arguments(), 2)
+                self.assertEqual(result["evidence_paths"], ["config.json", "capabilities.json", "lock.json"])
+
     def test_denial_when_forged_loaded_digest_matches_tampered_bytes(self) -> None:
         f = self.fixture
         Path(text(f.loaded["path"])).write_bytes(b"tampered")

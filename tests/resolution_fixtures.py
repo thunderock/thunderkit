@@ -33,6 +33,7 @@ EXPECTED_HOST_IDENTITIES: Final = (
 PROVENANCE_ROWS: Final = (
     ("package", "foreign", "source_mismatch"), ("source", "foreign", "source_mismatch"),
     ("version", "0.0.0", "version_mismatch"), ("root", "relative", "source_mismatch"),
+    ("source_commit", "f" * 40, "source_mismatch"),
 )
 ROLE_ROWS: Final[tuple[tuple[str, JsonValue, str], ...]] = (
     ("descriptor", "", "missing_evidence"), ("members", [], "missing_evidence"),
@@ -46,6 +47,7 @@ SHAPE_ROWS: Final[tuple[tuple[str, JsonValue], ...]] = (
 BAD_PATHS: Final = ("", "/absolute", "C:/drive", "a:b", "a/b:c", "a\\b", "../a",
                    "a/../b", "a//b", "./a", "a/", "a/./b", "a\x00b", "a\x1fb", "a\x7fb")
 FIXTURE_VERSION: Final = "1.0.0-fixture"
+FIXTURE_GIT_HEAD: Final = "0123456789abcdef0123456789abcdef01234567"
 
 
 def mapping(value: JsonValue) -> JsonObject:
@@ -103,8 +105,8 @@ def fixture_lock(host: str, ecosystem: str, pin: JsonObject, root: Path,
     files: JsonObject = {}
     for digests in hashes.values():
         files.update(digests)
-    return {"schema_version": 1, "host": host, "peer": ecosystem, "package": pin["package"],
-            "channel": pin["channel"], "version": FIXTURE_VERSION, "registry_integrity": "",
+    return {"schema_version": 2, "host": host, "peer": ecosystem, "package": pin["package"],
+            "channel": pin["channel"], "version": FIXTURE_VERSION, "git_head": FIXTURE_GIT_HEAD, "registry_integrity": "",
             "locked_at": "2026-09-27T00:00:00Z", "root": str(root), "files": files}
 
 

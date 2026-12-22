@@ -217,12 +217,15 @@ def resolve(argv: Sequence[str]) -> JsonObject:
         compatible = [target for target in candidates if host in expect_strings(target.get("hosts"), "hosts")]
         if not compatible:
             return finish("fallback", "unsupported_host", f"No enabled target supports host {host!r}")
-        lock = peer_lock.validate_lock(consume(args.lock, "lock")) if args.lock is not None else None
+        raw_lock = consume(args.lock, "lock") if args.lock is not None else None
+        removed = peer_lock.removed_peer(raw_lock, expect_object(manifest.get("hosts"), "manifest.hosts"))
+        lock = peer_lock.validate_lock(raw_lock) if raw_lock is not None and removed is None else None
         for candidate in compatible:
             if lock is not None and lock.get("peer") == candidate.get("ecosystem") and lock.get("host") == host:
                 candidate["lock"] = lock
                 candidate["version"] = expect_text(lock.get("version"), "lock.version")
         request = Request(host, project, selected, catalog)
+        note = f"; {removed}" if removed is not None else ""
         failures: list[JsonObject] = []
         for candidate in compatible:
             record["target"] = {field: candidate[field] for field in TARGET_FIELDS}
@@ -230,8 +233,8 @@ def resolve(argv: Sequence[str]) -> JsonObject:
             if verdict.decision == "delegate":
                 bindings["effective"] = verdict.effective
                 record["runtime_home"] = verdict.runtime_home
-                return finish(verdict.decision, verdict.reason, verdict.detail)
-            failures.append(finish(verdict.decision, verdict.reason, verdict.detail))
+                return finish(verdict.decision, verdict.reason, verdict.detail + note)
+            failures.append(finish(verdict.decision, verdict.reason, verdict.detail + note))
         return failures[0]
     except (model_config.ConfigError, ValueError, OSError) as exc:
         return finish("blocked", "invalid_config", str(exc))

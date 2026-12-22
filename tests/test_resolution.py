@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from resolution_fixtures import (EXPECTED_HOST_IDENTITIES, HOME_ROWS, KEYS, PROVENANCE_ROWS,
+from resolution_fixtures import (EXPECTED_HOST_IDENTITIES, FIXTURE_GIT_HEAD, HOME_ROWS, KEYS, PROVENANCE_ROWS,
                                  ROLE_ROWS, SCRATCH, SCRIPT, Fixture, JsonObject, JsonValue,
                                  home_variant, make_home, mapping, read_json, sequence,
                                  slot_bindings, text, write_json)
@@ -97,6 +97,24 @@ class ResolutionTests(unittest.TestCase):
                 f = self.fixture()
                 f.peer[field] = value
                 self.expect(self.resolve(f), ("fallback", reason))
+
+    def test_source_commit_when_it_matches_the_locked_git_head(self) -> None:
+        f = self.fixture()
+        f.peer["source_commit"] = FIXTURE_GIT_HEAD
+        self.expect(self.resolve(f), ("delegate", "compatible"))
+
+    def test_lock_for_a_removed_peer_when_reported_and_not_used(self) -> None:
+        for host, peer, schema in (("other-host", "other", 2), ("opencode", "other", 2), ("other-host", "other", 1)):
+            with self.subTest(host=host, peer=peer, schema=schema):
+                f = self.fixture()
+                f.lock.update(host=host, peer=peer, schema_version=schema)
+                if schema == 1:
+                    f.lock.pop("git_head")
+                result = self.resolve(f)
+                self.expect(result, ("fallback", "peer_unlocked"))
+                self.assertEqual(result["detail"], "No peer lock; run the printed lock command; "
+                                 f"Lock entry for removed peer {peer!r} on host {host!r} was not used")
+                self.assertEqual(result["evidence_paths"], ["config.json", "capabilities.json", "lock.json"])
 
     def test_provenance_denied_when_optional_evidence_is_missing(self) -> None:
         for field in ("package", "version", "source", "root"):

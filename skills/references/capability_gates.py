@@ -128,6 +128,9 @@ def _provenance(candidate: JsonObject, snapshot: JsonObject) -> None:
         need(value == pin.get(field), "source_mismatch", f"Peer {field} differs from manifest")
     version = expect_text(evidence(peer, "version"), "version")
     need(version == lock.get("version"), "version_mismatch", "Peer version differs from lock")
+    if "source_commit" in peer:
+        need(expect_text(peer["source_commit"], "source_commit") == lock.get("git_head"), "source_mismatch",
+             "Peer source_commit differs from the locked gitHead")
     root = _resolved(path_text(evidence(peer, "root"), "root"))
     need(root.is_dir(), "source_mismatch", "Peer root is not a directory")
     identity = expect_object(pin.get("provenance_root"), "provenance_root")
