@@ -4,6 +4,12 @@
     "opencode_omo_full": {
       "host": "opencode", "peers": ["omo"], "bindings": "opencode"
     },
+    "omo_tools_present": {
+      "host": "opencode", "peers": ["omo"], "bindings": "opencode", "tools": ["skill", "task"]
+    },
+    "omo_tools_absent": {
+      "host": "opencode", "peers": ["omo"], "bindings": "opencode", "tools": ["skill"]
+    },
     "hermes_omh_full": {
       "host": "hermes", "peers": ["omh"], "bindings": "hermes", "home": "task"
     },

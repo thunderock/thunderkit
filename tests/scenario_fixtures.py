@@ -15,8 +15,8 @@ REFERENCES: Final = ROOT / "skills/references"
 sys.path.insert(0, str(ROOT))
 from skills.references.model_config import (ConfigError as ConfigError, JsonObject as JsonObject, JsonValue as JsonValue,
                                             load_json as load_json, normalize_config, selected_models)
-from resolution_fixtures import (FIXTURE_VERSION, fixture_lock, make_home, mapping, materialize_peer, package_root,
-                                 sequence, slot_bindings, text, write_json)
+from resolution_fixtures import (BRIDGE_TOOLS, FIXTURE_VERSION, fixture_lock, make_home, mapping, materialize_peer,
+                                 package_root, sequence, slot_bindings, text, write_json)
 
 SAMPLE_SKILL: Final = '''---
 name: tk-plan
@@ -90,10 +90,11 @@ class Recipe:
     method: str
     home: Home
     fault: Fault
+    tools: tuple[str, ...]
 
     @classmethod
     def parse(cls, raw: JsonObject) -> Recipe:
-        if raw.keys() - {"host", "peers", "bindings", "binding_host", "method", "home", "fault"}:
+        if raw.keys() - {"host", "peers", "bindings", "binding_host", "method", "home", "fault", "tools"}:
             raise ConfigError("unknown capabilities recipe field")
         host = text_value(raw.get("host"), "host")
         peers = tuple(text_value(item, "peers") for item in items(raw.get("peers"), "peers"))
@@ -103,13 +104,17 @@ class Recipe:
         method = text_value(raw.get("method", "configured"), "method")
         if method != "configured":
             raise ConfigError("unknown binding method")
+        # The host lists the bridge's tools unless the recipe names the tools it lists instead.
+        tools = tuple(text_value(item, "tools") for item in items(raw.get("tools", list(BRIDGE_TOOLS)), "tools"))
+        if len(set(tools)) != len(tools):
+            raise ConfigError("tools must be unique")
         try:
             home = Home(text_value(raw.get("home", "none"), "home"))
             fault = Fault(text_value(raw.get("fault", "none"), "fault"))
         except ValueError as exc:
             raise ConfigError(f"invalid capabilities recipe: {exc}") from None
         return cls(host, peers, text_value(raw.get("bindings"), "bindings"),
-                   text_value(raw.get("binding_host", host), "binding_host"), method, home, fault)
+                   text_value(raw.get("binding_host", host), "binding_host"), method, home, fault, tools)
 
 
 def _mutate(fault: Fault, targets: list[JsonObject], snapshot: JsonObject, pins: JsonObject) -> None:
@@ -253,7 +258,7 @@ class FixtureLibrary:
                 case unreachable:
                     assert_never(unreachable)
             snapshot = {"schema_version": 1, "host": recipe.host, "peers": peers, "model_bindings": bindings,
-                        "tools": ["skill"], "consents": ["delivery:disabled", "lookup"], "runtime_home": home}
+                        "tools": list(recipe.tools), "consents": ["delivery:disabled", "lookup"], "runtime_home": home}
             _mutate(recipe.fault, active, snapshot, pins)
         argv = ["--skill", request.skill, "--project-root", str(root), "--catalog", str(REFERENCES / "models.json")]
         if request.operation is not None:
