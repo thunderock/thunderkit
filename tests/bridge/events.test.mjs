@@ -150,6 +150,67 @@ test("each 1.x event is in the transcript before oh-my-openagent's hook sees it,
   assert.equal(seen.at(-1), "session.idle");
 });
 
+/**
+ * An event domain whose n-th subscription serves the n-th list of events, then, for the last list, stays open until
+ * the bridge stops it; a list ending in an Error throws it, as a stream that fails.
+ * @param {any[][]} streams
+ */
+function eventDomain(streams) {
+  const state = { subscriptions: 0 };
+  return {
+    state,
+    ctx: {
+      event: {
+        async *subscribe(/** @type {any} */ options) {
+          const served = streams[state.subscriptions] ?? [];
+          state.subscriptions += 1;
+          for (const event of served) {
+            if (event instanceof Error) throw event;
+            yield event;
+          }
+          if (state.subscriptions === streams.length) await new Promise((resolve) => options.signal.addEventListener("abort", resolve, { once: true }));
+        },
+      },
+    },
+  };
+}
+
+/** Feed a domain's events to a recording hook until it has seen `count` 1.x events, then stop. @param {any} ctx @param {number} count */
+async function deliverAll(ctx, count) {
+  /** @type {string[]} */
+  const seen = [];
+  /** @type {string[]} */
+  const logged = [];
+  const stop = registerEvents(ctx, ({ event }) => { seen.push(event.type); }, createTranscript(), location, (message) => logged.push(message));
+  for (let attempt = 0; attempt < 200 && seen.length < count; attempt += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+  await stop();
+  return { seen, logged };
+}
+
+test("an event stream that fails is logged and subscribed again, and the events served afterwards reach oh-my-openagent", async () => {
+  const events = fixture("b0-build-prompt.events.json");
+  const cut = events.findIndex((event) => event.type === "session.step.started");
+  const undecodable = new Error('Expected JSON value at ["data"]["metadata"]["category"]');
+  const { ctx, state } = eventDomain([[...events.slice(0, cut), undecodable], events.slice(cut)]);
+  const { seen, logged } = await deliverAll(ctx, 14);
+  assert.equal(state.subscriptions, 2, "subscribed again once");
+  assert.equal(seen.length, 14, "every 1.x event reaches the hook once");
+  assert.equal(seen.at(-1), "session.idle", "including those served after the failure");
+  assert.ok(logged.includes(`OpenCode events stopped reaching oh-my-openagent, which may have missed some: ${undecodable.message}; subscribing again in 100 ms`), logged.join("\n"));
+});
+
+test("an OpenCode event the bridge cannot translate is logged and skipped alone", async () => {
+  const events = fixture("b0-build-prompt.events.json");
+  const cut = events.findIndex((event) => event.type === "session.step.started");
+  // A model selection without its model.
+  const broken = { type: "session.model.selected", data: { sessionID: events[cut].data.sessionID } };
+  const { ctx } = eventDomain([[...events.slice(0, cut), broken, ...events.slice(cut)]]);
+  const { seen, logged } = await deliverAll(ctx, 14);
+  assert.equal(seen.length, 14, "the events around it reach the hook");
+  assert.equal(seen.at(-1), "session.idle");
+  assert.equal(logged.filter((message) => message.startsWith("OpenCode's session.model.selected event skipped on its way to oh-my-openagent: ")).length, 1, logged.join("\n"));
+});
+
 /** A plugin context whose domains answer like OpenCode 2.6.6's. */
 function domains() {
   const model = { id: "m1", providerID: "scripted", name: "m1", variants: [{ id: "high", body: { scripted_variant: "high" } }] };

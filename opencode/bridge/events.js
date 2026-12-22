@@ -7,6 +7,7 @@
 // last prompt, each tool call's name and input). Every 1.x event is recorded in the transcript before
 // oh-my-openagent sees it, as OpenCode 1.x stored what it published, and events reach the hook in the order
 // OpenCode 2 published them, without waiting for the hook, as OpenCode 1.x delivered them.
+import { setTimeout as delay } from "node:timers/promises";
 import { v1Args, v1Tool } from "./names.js";
 
 /** @typedef {import("./transcript.js").V1Event} V1Event */
@@ -16,6 +17,12 @@ import { v1Args, v1Tool } from "./names.js";
 const ZERO_TOKENS = { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } };
 /** The error OpenCode 1.x reported for a stopped session. */
 const ABORTED = { name: "MessageAbortedError", data: { message: "The operation was aborted." } };
+/** The wait before subscribing to OpenCode's events again after a first failure, and the most it grows to. */
+const RESUBSCRIBE_FIRST_MS = 100;
+const RESUBSCRIBE_MAX_MS = 5_000;
+
+/** @param {unknown} error */
+const reason = (error) => (error instanceof Error ? error.message : String(error));
 
 /**
  * An OpenCode 2 error in OpenCode 1.x's named form.
@@ -247,7 +254,10 @@ export function createTranslator(location) {
 
 /**
  * Give oh-my-openagent's `event` hook OpenCode 2's events as OpenCode 1.x events, each recorded in the transcript
- * first. Returns what stops the subscription.
+ * first. An OpenCode event the bridge cannot translate or record is logged and skipped alone. When OpenCode's event
+ * stream fails (it ends at the first event the plugin's subscription cannot decode), the failure is logged, since
+ * oh-my-openagent may have missed events, and the bridge subscribes again after a wait that doubles with each failure
+ * in a row, up to `RESUBSCRIBE_MAX_MS`. Returns what stops the subscription.
  * @param {{ event: { subscribe: (options?: { signal?: AbortSignal }) => AsyncIterable<any> } }} ctx
  * @param {((input: { event: V1Event }) => unknown) | undefined} hook oh-my-openagent's `event` hook
  * @param {import("./transcript.js").Transcript} transcript
@@ -260,21 +270,40 @@ export function registerEvents(ctx, hook, transcript, location, log) {
   /** @param {V1Event} event */
   const deliver = (event) => {
     try {
-      Promise.resolve(hook?.({ event })).catch((error) => log(`oh-my-openagent's event hook failed on ${event.type}: ${error instanceof Error ? error.message : String(error)}`));
+      Promise.resolve(hook?.({ event })).catch((error) => log(`oh-my-openagent's event hook failed on ${event.type}: ${reason(error)}`));
     } catch (error) {
-      log(`oh-my-openagent's event hook failed on ${event.type}: ${error instanceof Error ? error.message : String(error)}`);
+      log(`oh-my-openagent's event hook failed on ${event.type}: ${reason(error)}`);
     }
   };
-  const running = (async () => {
-    for await (const event of ctx.event.subscribe({ signal: controller.signal })) {
+  /** @param {V2Event} event */
+  const handle = (event) => {
+    try {
       for (const v1 of translate(event)) {
         transcript.record(v1);
         deliver(v1);
       }
+    } catch (error) {
+      log(`OpenCode's ${event?.type ?? "unnamed"} event skipped on its way to oh-my-openagent: ${reason(error)}`);
     }
-  })().catch((error) => {
-    if (!controller.signal.aborted) log(`OpenCode events stopped reaching oh-my-openagent: ${error instanceof Error ? error.message : String(error)}`);
-  });
+  };
+  const running = (async () => {
+    let failures = 0;
+    while (!controller.signal.aborted) {
+      try {
+        for await (const event of ctx.event.subscribe({ signal: controller.signal })) {
+          failures = 0;
+          handle(event);
+        }
+        return;
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        const wait = Math.min(RESUBSCRIBE_MAX_MS, RESUBSCRIBE_FIRST_MS * 2 ** failures);
+        failures += 1;
+        log(`OpenCode events stopped reaching oh-my-openagent, which may have missed some: ${reason(error)}; subscribing again in ${wait} ms`);
+        await delay(wait, undefined, { signal: controller.signal }).catch(() => {});
+      }
+    }
+  })();
   log("OpenCode events reach oh-my-openagent as OpenCode 1.x events and build the transcript its session reads use");
   return async () => {
     controller.abort();
