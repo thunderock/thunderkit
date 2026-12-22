@@ -13,9 +13,6 @@
     "omo_tools_absent": {
       "host": "opencode", "peers": ["omo"], "bindings": "opencode", "tools": ["skill"]
     },
-    "codex_omo_full": {
-      "host": "unlisted-host", "peers": ["omo"], "bindings": "sol"
-    },
     "opencode_omo_legacy": {
       "host": "opencode", "peers": ["omo"], "bindings": "legacy_opencode"
     },
@@ -23,9 +20,6 @@
       "host": "unlisted-host", "peers": ["omo"], "bindings": "opencode", "binding_host": "opencode"
     },
     "binding_mismatch": {
-      "host": "opencode", "peers": ["omo"], "bindings": "opencode", "fault": "binding_mismatch"
-    },
-    "wrong_host_bindings": {
       "host": "opencode", "peers": ["omo"], "bindings": "opencode", "fault": "binding_mismatch"
     },
     "peer_missing": {

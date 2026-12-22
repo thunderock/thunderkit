@@ -201,8 +201,7 @@ class SkillScenarioTests(unittest.TestCase):
             *((name, "opencode", ("fallback", "source_mismatch", "omo", "ulw-plan", 0))
               for name in ("tampered_peer", "self_hashed_tamper", "missing_companion")),
             ("missing_role", "opencode", ("blocked", "missing_evidence", "omo", "ulw-plan", 1)),
-            *((name, "opencode", ("blocked", "model_mismatch", "omo", "ulw-plan", 1))
-              for name in ("binding_mismatch", "wrong_host_bindings")),
+            ("binding_mismatch", "opencode", ("blocked", "model_mismatch", "omo", "ulw-plan", 1)),
         )
         for recipe, profile, expected in rows:
             with self.subTest(recipe=recipe, profile=profile):

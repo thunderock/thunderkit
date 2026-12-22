@@ -49,14 +49,6 @@
       "reviewers": ["fable51", "opus5"]
     }
   },
-  "hermes": {
-    "schema_version": 2,
-    "classes": {
-      "planner": "opus5",
-      "executors": ["fable51", "opus5"],
-      "reviewers": ["opus5"]
-    }
-  },
   "sol": {
     "schema_version": 2,
     "classes": {"planner": "sol", "executors": ["sol"], "reviewers": ["sol"]}
