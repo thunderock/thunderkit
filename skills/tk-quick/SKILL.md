@@ -1,7 +1,7 @@
 ---
 name: tk-quick
 description: "Use when a task is small but not trivial: run it on one model (the planner class from .thunderkit/config.json, or model=<key> from models.json) with no plan document or parallel lanes, atomic commits and tests, and exactly one reviewer from a different model family before each commit."
-compatibility: "Python 3.11+ standard library for the bundled resolver and model helpers; a shell, git and a supported channel for the selected model plus one reviewer of another family. No native peer is required."
+compatibility: "Python 3.11+ standard library for the bundled resolver and model helpers; OpenCode 2 with a shell, git and access to the selected model plus one reviewer of another family. No oh-my-openagent skill is required."
 metadata:
   thunderkit-role: "quick"
   thunderkit-tier: "execute"
@@ -35,9 +35,9 @@ through `tk-router`.
 
 ## Delegation
 
-`tk-quick` delegates nothing (`thunderkit-delegates: none`). GSD quick mode requires a GSD
-project (`.planning/ROADMAP.md`), so it is not a target. After validating the configuration the
-resolver returns `owned`:
+`tk-quick` delegates nothing (`thunderkit-delegates: none`). No oh-my-openagent skill runs a task
+on one chosen model with a single cross-family review, so the registry declares no target and this
+skill owns the work. After validating the configuration the resolver returns `owned`:
 
 ```
 python3 scripts/tk-resolve.py --skill tk-quick --operation quick --config .thunderkit/config.json --json
