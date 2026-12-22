@@ -1,0 +1,28 @@
+{
+  "model": "scripted/m1",
+  "agents": ["OpenCode-Builder", "atlas", "build", "explore", "hephaestus", "librarian", "metis", "momus", "multimodal-looker", "oracle", "plan", "prometheus", "sisyphus", "sisyphus-junior"],
+  "categories": ["artistry", "deep", "quick", "ultrabrain", "unspecified-high", "unspecified-low", "visual-engineering", "writing"],
+  "user": { "[opencode]": { "default_mode": { "ultrawork": true } } },
+  "files": { "notes.md": "# Notes\n\nShip the parser.\n" },
+  "prompts": {
+    "first": "List the open questions.",
+    "think": "Think about the edge cases first.",
+    "plain": "Now list them.",
+    "keyword": "hyperplan ultrawork: plan the parser change.",
+    "search": "Find the markdown notes.",
+    "edit": "Fix the heading in the notes."
+  },
+  "replies": {
+    "text": { "text": "Noted." },
+    "glob": { "tool": "glob", "input": { "pattern": "**/*.md" } },
+    "read": { "tool": "read", "input": { "path": "notes.md" } },
+    "edit": { "tool": "edit", "input": { "path": "notes.md", "oldString": "# No such heading", "newString": "# Plan" } }
+  },
+  "markers": {
+    "keyword": "<hyperplan-ultrawork-mode>",
+    "system": "<ultrawork-mode>",
+    "reminder": "[Agent Usage Reminder]",
+    "editError": "[EDIT ERROR - IMMEDIATE ACTION REQUIRED]",
+    "notFound": "Could not find oldString in "
+  }
+}

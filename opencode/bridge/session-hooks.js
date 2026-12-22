@@ -1,14 +1,184 @@
 // @ts-check
-// Session hooks of the bridge: the request settings of oh-my-openagent's agents (temperature, output limit,
-// reasoning) apply to every model request of a session that runs one of them.
+// Session hooks of the bridge: oh-my-openagent's OpenCode 1.x prompt and request hooks shape what OpenCode 2 sends to
+// the model.
+// - Each prompt (OpenCode 2's prompt hook) goes through `chat.message` as a 1.x user message naming the session's
+//   agent, model and variant, which also tells oh-my-openagent the session's agent. The text the hooks leave becomes
+//   the prompt, and a model or variant they ask for serves that prompt's requests (`model-override.js`).
+// - Each model request (the context hook) takes its agent's settings (temperature, output limit, reasoning), then
+//   `chat.params`, `experimental.chat.system.transform` and `experimental.chat.messages.transform`.
+// - `chat.headers` sets the headers of the session's model requests (the model request hook).
+// A hook that throws fails the prompt or request, as it did under OpenCode 1.x.
+import { entriesShape, promptText, requestMessages, v1Messages, v1ModelName, v1Prompt } from "./messages.js";
+import { askedFor, createModelOverrides } from "./model-override.js";
+
+/** @typedef {import("./messages.js").ModelRef} ModelRef */
+/** @typedef {import("./messages.js").RequestMessage} RequestMessage */
+/** @typedef {{ type: "text", text: string, [key: string]: unknown }} SystemPart */
+/** @typedef {{ sessionID: string, agent: string, model: ModelRef, system: SystemPart[], messages: RequestMessage[], options: Record<string, unknown> }} Context */
+/** @typedef {{ sessionID: string, messageID: string, prompt: { text: string } }} Prompt */
+/** @typedef {{ sessionID: string, agent: string, model: ModelRef, kind: string, headers: Record<string, string> }} ModelRequest */
+/** @typedef {(input: any, output: any) => Promise<void>} V1Hook */
+/**
+ * @typedef {{
+ *   "chat.message"?: V1Hook, "chat.params"?: V1Hook, "chat.headers"?: V1Hook,
+ *   "experimental.chat.system.transform"?: V1Hook, "experimental.chat.messages.transform"?: V1Hook,
+ * }} V1Hooks
+ */
+/**
+ * @typedef {{
+ *   session: {
+ *     hook: (name: any, callback: (input: any) => unknown) => Promise<unknown>,
+ *     get?: (input: { sessionID: string }) => Promise<unknown>,
+ *   },
+ *   agent?: { list: () => Promise<unknown> },
+ *   model?: { default: () => Promise<unknown> },
+ * }} SessionContext
+ */
+
+/** OpenCode 2's typed generation settings; every other request option is a provider option. */
+const GENERATION = new Set(["maxTokens", "temperature", "topP", "topK", "frequencyPenalty", "presencePenalty", "seed", "stop"]);
+/** OpenCode 1.x `chat.params` fields and the OpenCode 2 settings they are. */
+const PARAMS = /** @type {const} */ ([["temperature", "temperature"], ["topP", "topP"], ["topK", "topK"], ["maxOutputTokens", "maxTokens"]]);
+
+/** @param {unknown} response a client response, or its data */
+const dataOf = (response) => /** @type {any} */ (response !== null && typeof response === "object" && "data" in response ? /** @type {any} */ (response).data : response);
+
+/** @param {unknown} value @returns {ModelRef | undefined} */
+function modelRef(value) {
+  const model = /** @type {any} */ (value);
+  const id = typeof model?.id === "string" ? model.id : model?.modelID;
+  if (typeof model?.providerID !== "string" || typeof id !== "string") return undefined;
+  return { providerID: model.providerID, id, ...(typeof model.variant === "string" ? { variant: model.variant } : {}) };
+}
 
 /**
- * @param {{ session: { hook: (name: "context", callback: (context: { agent: string, options: Record<string, unknown> }) => void) => Promise<unknown> } }} ctx
- * @param {Map<string, Record<string, unknown>>} settings request settings per agent id (`agents.js`)
+ * A model as OpenCode 1.x hooks read it.
+ * @param {ModelRef} model
  */
-export async function registerSessionHooks(ctx, settings) {
-  await ctx.session.hook("context", (context) => {
+const v1Model = (model) => ({ id: model.id, providerID: model.providerID, ...v1ModelName(model) });
+
+/**
+ * The 1.x user message of a request: the last user message, naming the request's agent, model and variant.
+ * @param {string} sessionID @param {Pick<Context, "agent" | "model" | "messages">} request
+ */
+function lastUserMessage(sessionID, request) {
+  const last = [...request.messages].reverse().find((message) => message.role === "user");
+  return {
+    id: typeof last?.id === "string" ? last.id : "",
+    sessionID,
+    role: "user",
+    agent: request.agent,
+    model: v1ModelName(request.model),
+    ...(request.model.variant === undefined ? {} : { variant: request.model.variant }),
+  };
+}
+
+/**
+ * Run `chat.params` on a request's options: the 1.x output holds the typed settings and the provider options, and
+ * what the hooks leave replaces them.
+ * @param {V1Hook} hook @param {Context} context
+ */
+async function chatParams(hook, context) {
+  const { options } = context;
+  /** @type {Record<string, unknown>} */
+  const output = { options: Object.fromEntries(Object.entries(options).filter(([key]) => !GENERATION.has(key))) };
+  for (const [v1, v2] of PARAMS) output[v1] = options[v2];
+  const input = { sessionID: context.sessionID, agent: context.agent, model: v1Model(context.model), provider: { id: context.model.providerID, info: { id: context.model.providerID } }, message: lastUserMessage(context.sessionID, context) };
+  await hook(input, output);
+  for (const [v1, v2] of PARAMS) {
+    if (typeof output[v1] === "number") options[v2] = output[v1];
+    else delete options[v2];
+  }
+  const provider = /** @type {Record<string, unknown>} */ (output.options ?? {});
+  for (const key of Object.keys(options)) if (!GENERATION.has(key) && !(key in provider)) delete options[key];
+  for (const [key, value] of Object.entries(provider)) if (!GENERATION.has(key)) options[key] = value;
+}
+
+/**
+ * Run `experimental.chat.system.transform` on a request's system parts: the hooks edit one string per part; a part
+ * keeps its other fields when its text changes, and a string they add becomes a part of its own.
+ * @param {V1Hook} hook @param {Context} context
+ */
+async function systemTransform(hook, context) {
+  const output = { system: context.system.map((part) => part.text) };
+  await hook({ sessionID: context.sessionID, model: v1Model(context.model) }, output);
+  const system = output.system.filter((text) => typeof text === "string").map((text, index) => {
+    const part = context.system[index];
+    if (part === undefined) return { type: /** @type {const} */ ("text"), text };
+    return part.text === text ? part : { ...part, text };
+  });
+  context.system.splice(0, context.system.length, ...system);
+}
+
+/**
+ * Run `experimental.chat.messages.transform` on a request's messages; they change only when the hooks changed text,
+ * parts or entries.
+ * @param {V1Hook} hook @param {Context} context
+ */
+async function messagesTransform(hook, context) {
+  const origins = v1Messages(context.sessionID, context.messages, context);
+  const before = entriesShape(origins.entries);
+  const output = { messages: origins.entries };
+  await hook({}, output);
+  if (entriesShape(output.messages) === before) return;
+  context.messages.splice(0, context.messages.length, ...requestMessages(output.messages, origins));
+}
+
+/**
+ * Register the session hooks: the context hook applies each agent's request settings and, given oh-my-openagent's
+ * hooks, runs its request hooks; the prompt, model resolution and model request hooks run its prompt hooks.
+ * @param {SessionContext} ctx
+ * @param {Map<string, Record<string, unknown>>} settings request settings per agent id (`agents.js`)
+ * @param {V1Hooks} [hooks] oh-my-openagent's hooks
+ * @param {(message: string) => void} [log]
+ */
+export async function registerSessionHooks(ctx, settings, hooks = {}, log = () => {}) {
+  const params = hooks["chat.params"];
+  const system = hooks["experimental.chat.system.transform"];
+  const messages = hooks["experimental.chat.messages.transform"];
+  /** @param {Context} context */
+  const requestHooks = async (context) => {
+    if (params !== undefined) await chatParams(params, context);
+    if (system !== undefined) await systemTransform(system, context);
+    if (messages !== undefined) await messagesTransform(messages, context);
+  };
+  await ctx.session.hook("context", (/** @type {Context} */ context) => {
     const agent = settings.get(context.agent);
     if (agent !== undefined) Object.assign(context.options, structuredClone(agent));
+    if (params !== undefined || system !== undefined || messages !== undefined) return requestHooks(context);
   });
+  const message = hooks["chat.message"];
+  const headers = hooks["chat.headers"];
+  const overrides = createModelOverrides(log);
+  /** @type {Map<string, string>} the last prompt of each session */
+  const prompts = new Map();
+  if (message !== undefined) {
+    await ctx.session.hook("prompt", async (/** @type {Prompt} */ prompt) => {
+      const session = dataOf(await ctx.session.get?.({ sessionID: prompt.sessionID }));
+      const agents = /** @type {any[]} */ (dataOf(await ctx.agent?.list()) ?? []);
+      const agent = typeof session?.agent === "string" ? session.agent : agents[0]?.id;
+      const explicit = modelRef(session?.model);
+      const model = explicit ?? overrides.selection(prompt.sessionID) ?? modelRef(agents.find((entry) => entry.id === agent)?.model) ?? modelRef(dataOf(await ctx.model?.default()));
+      const { message: v1Message, parts } = v1Prompt({ sessionID: prompt.sessionID, messageID: prompt.messageID, agent, model, text: prompt.prompt.text });
+      const input = { sessionID: prompt.sessionID, agent, messageID: prompt.messageID, ...(model === undefined ? {} : { model: v1ModelName(model) }), ...(model?.variant === undefined ? {} : { variant: model.variant }) };
+      const output = { message: v1Message, parts };
+      await message(input, output);
+      prompts.set(prompt.sessionID, prompt.messageID);
+      const text = promptText(output.parts);
+      if (text !== prompt.prompt.text) prompt.prompt.text = text;
+      overrides.prompt(prompt.sessionID, askedFor(model, output.message), explicit);
+    });
+    await ctx.session.hook("experimental.model.resolve", (/** @type {import("./model-override.js").Resolve} */ request) => overrides.resolve(request));
+  }
+  if (headers !== undefined) {
+    await ctx.session.hook("model.request", async (/** @type {ModelRequest} */ request) => {
+      const output = { headers: { ...request.headers } };
+      const input = { sessionID: request.sessionID, agent: request.agent, model: v1Model(request.model), provider: { id: request.model.providerID, info: { id: request.model.providerID } }, message: { id: prompts.get(request.sessionID) ?? "", sessionID: request.sessionID, role: "user" } };
+      await headers(input, output);
+      for (const key of Object.keys(request.headers)) if (!(key in output.headers)) delete request.headers[key];
+      Object.assign(request.headers, output.headers);
+    });
+  }
+  const kinds = ["chat.message", "chat.params", "chat.headers", "experimental.chat.system.transform", "experimental.chat.messages.transform"].filter((kind) => hooks[/** @type {keyof V1Hooks} */ (kind)] !== undefined);
+  if (kinds.length > 0) log(`oh-my-openagent prompt and request hooks run on every session: ${kinds.join(", ")}`);
 }

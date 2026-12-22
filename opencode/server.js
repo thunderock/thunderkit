@@ -1,7 +1,8 @@
 // @ts-check
 // Thunderkit's OpenCode 2 server plugin: registers Thunderkit's skills and runs oh-my-openagent's OpenCode 1.x
-// runtime behind a bridge, which registers oh-my-openagent's agents with their settings and permissions, its
-// skills, its tools and its tool hooks (on every tool call, OpenCode's own included), and Thunderkit's status tool.
+// runtime behind a bridge, which registers oh-my-openagent's agents with their settings and permissions, its prompt
+// and request hooks (on every session, OpenCode's own agents included), its skills, its tools and its tool hooks (on
+// every tool call, OpenCode's own included), and Thunderkit's status tool.
 import { registerAgents } from "./bridge/agents.js";
 import { loadOmo } from "./bridge/load-omo.js";
 import { registerOmoSkills } from "./bridge/omo-skills.js";
@@ -29,7 +30,7 @@ export default {
     const config = { agent: {}, command: {}, mcp: {}, provider: {} };
     await omo.hooks.config?.(config);
     const settings = await registerAgents(ctx, config, log);
-    await registerSessionHooks(ctx, settings);
+    await registerSessionHooks(ctx, settings, omo.hooks, log);
     const tools = omo.hooks.tool ?? {};
     const location = { directory: ctx.location.directory, worktree: ctx.location.project?.directory ?? ctx.location.directory };
     await registerOmoSkills(ctx, config, log, tools.skill === undefined ? {} : { served: skillServed(tools.skill, location) });
