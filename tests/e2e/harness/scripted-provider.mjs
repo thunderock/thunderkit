@@ -20,8 +20,9 @@ export const SCRIPTED_MODELS = { m1: { name: "m1", variants: [{ id: "high", body
  */
 /**
  * A reply: text, one call of a tool with its input, a stall, or an error response (the HTTP status and the message an
- * OpenAI-compatible endpoint sends); `delayMs` holds the answer back that long.
- * @typedef {{ text?: string, tool?: string, input?: unknown, stall?: boolean, error?: { status: number, message: string }, delayMs?: number }} Reply
+ * OpenAI-compatible endpoint sends); `delayMs` holds the answer back that long. `usage` sets the token counts the
+ * reply reports (by default 3 prompt and 2 completion tokens).
+ * @typedef {{ text?: string, tool?: string, input?: unknown, stall?: boolean, error?: { status: number, message: string }, delayMs?: number, usage?: { prompt_tokens: number, completion_tokens: number } }} Reply
  */
 
 /** @param {any} body */
@@ -53,7 +54,7 @@ export function scenarioReplies(replies) {
  */
 function completion(reply, chatIndex, stream) {
   const head = { id: "scripted", created: Math.floor(Date.now() / 1000), model: "m1" };
-  const usage = { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 };
+  const usage = reply.usage === undefined ? { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 } : { ...reply.usage, total_tokens: reply.usage.prompt_tokens + reply.usage.completion_tokens };
   const call = { id: `call_${chatIndex}`, type: "function", function: { name: reply.tool, arguments: JSON.stringify(reply.input ?? {}) } };
   const finish = reply.tool === undefined ? "stop" : "tool_calls";
   if (!stream) {
