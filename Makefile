@@ -54,12 +54,20 @@ run_tests: check-runtime
 	$(PY) tests/site_drift.py
 
 # Bridge end to end, outside the offline suite: installs oh-my-openagent and the packed build from the network
-# and drives an OpenCode 2 server; the files share ports, so they run one at a time.
+# and drives an OpenCode 2 server; the files share ports, so they run one at a time. OpenCode resolves a plugin
+# name from its sandbox before installing it, and inside this checkout the name resolves to the checkout itself,
+# so the sandboxes live in a private directory outside the repository unless THUNDERKIT_E2E_TMPDIR names one.
 OPENCODE2_BIN ?=
+THUNDERKIT_E2E_TMPDIR ?=
 E2E_TESTS = $(wildcard tests/bridge/*.test.mjs tests/e2e/*.test.mjs tests/omo_follow.test.mjs)
 e2e: check-runtime
 	@test -n "$(OPENCODE2_BIN)" || { echo "MISSING: OPENCODE2_BIN (OpenCode 2 binary)"; exit 1; }
-	npm_config_offline=false OPENCODE2_BIN="$(OPENCODE2_BIN)" THUNDERKIT_E2E_TMPDIR="$(TMPDIR)" \
+	@set -eu; root="$(THUNDERKIT_E2E_TMPDIR)"; \
+	if [ -z "$$root" ]; then \
+		root=$$(env -u TMPDIR mktemp -d -t thunderkit-e2e.XXXXXX); \
+		[ -n "$${THUNDERKIT_E2E_KEEP:-}" ] || trap 'rm -rf "$$root"' EXIT; \
+	fi; \
+	npm_config_offline=false OPENCODE2_BIN="$(OPENCODE2_BIN)" THUNDERKIT_E2E_TMPDIR="$$root" \
 		$(NODE) --test --test-concurrency=1 $(E2E_TESTS)
 
 # Lint is best-effort so it stays green on a fresh machine without dev tools.

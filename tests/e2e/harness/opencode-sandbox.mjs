@@ -5,9 +5,12 @@ import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, openSync, readFileSync, closeSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 /** @typedef {ReturnType<typeof createSandbox>} Sandbox */
+
+const repository = fileURLToPath(new URL("../../../", import.meta.url));
 
 /** The OpenCode 2 binary under test; `make e2e` and the bridge-e2e workflow set it. */
 export function opencodeBinary() {
@@ -17,10 +20,23 @@ export function opencodeBinary() {
 }
 
 /**
+ * Where sandboxes live. Inside this checkout OpenCode resolves a `thunderkit@<version>` plugin to the checkout itself
+ * (the package's own name resolves within its directory) and never installs the packed build, so that is refused.
+ */
+export function sandboxBase() {
+  const base = resolve(process.env.THUNDERKIT_E2E_TMPDIR ?? tmpdir());
+  const inside = relative(repository, base);
+  if (inside === "" || (!inside.startsWith("..") && !isAbsolute(inside))) {
+    throw new Error(`end-to-end sandboxes must live outside the repository, not in ${base}: OpenCode would load the checkout instead of the packed build`);
+  }
+  return base;
+}
+
+/**
  * @param {{ plugins: readonly string[], providerUrl: string, registry?: string, omo?: Record<string, unknown> }} options
  */
 export function createSandbox({ plugins, providerUrl, registry, omo }) {
-  const root = mkdtempSync(join(process.env.THUNDERKIT_E2E_TMPDIR ?? tmpdir(), "opencode-sandbox-"));
+  const root = mkdtempSync(join(sandboxBase(), "opencode-sandbox-"));
   const dirs = Object.fromEntries(["home", "config", "data", "cache", "state", "tmp", "work"].map((name) => [name, join(root, name)]));
   for (const dir of Object.values(dirs)) mkdirSync(dir, { recursive: true });
   mkdirSync(join(dirs.config, "opencode"), { recursive: true });
@@ -109,14 +125,18 @@ export async function startServer(sandbox, { port, timeoutMs = 120_000 }) {
 }
 
 /**
- * Wait until the server log matches, e.g. a plugin's load line after its package install.
+ * Wait until the server log matches, e.g. a plugin's load line after its package install. A plugin that fails to
+ * load ends the wait at once with OpenCode's reason.
  * @param {() => string} log @param {RegExp} pattern @param {number} [timeoutMs]
  */
 export async function waitForLog(log, pattern, timeoutMs = 300_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    const match = log().match(pattern);
+    const text = log();
+    const match = text.match(pattern);
     if (match) return match;
+    const failed = text.match(/[^\n]*"failed to load plugin"[^\n]*/);
+    if (failed) throw new Error(`a plugin failed to load before the server log matched ${pattern}:\n${failed[0]}`);
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
   throw new Error(`server log never matched ${pattern}:\n${log().slice(-4000)}`);
