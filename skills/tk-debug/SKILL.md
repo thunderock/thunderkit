@@ -59,7 +59,8 @@ than triggering a parent-directory or sibling-installation search.
 For enabled delegation, collect current loaded-source, tool and effective-binding evidence
 without credentials or configuration changes. Set `CAPABILITIES_PATH` to that explicit file
 inside the project, listing only the tools this OpenCode session offers, and `OPERATION` to the
-validated general or native-fault selection. Pass the project's OMO lock as OMO lock below says:
+validated general or native-fault selection. Pass the project's OMO lock as the OMO lock
+section below describes:
 
 ```sh
 python3 "$SKILL_ROOT/scripts/tk-resolve.py" --skill tk-debug --operation "$OPERATION" \
@@ -98,22 +99,22 @@ a new record without overwriting the earlier decision.
 The resolver trusts OMO's files only through the project's lock, `.thunderkit/peers.lock.json`:
 the OMO version the bridge loaded, its `gitHead` and the SHA-256 of each skill file
 ([delegation.md](references/delegation.md) has the schema). The lock is machine-local; never
-commit it. Every resolver call that passes `--capabilities` also passes
-`--lock "$PROJECT_ROOT/.thunderkit/peers.lock.json"`. Check the lock around that call:
+commit it. When the lock exists, every resolver call that passes `--capabilities` also passes
+`--lock "$PROJECT_ROOT/.thunderkit/peers.lock.json"`. The lock needs writing when it is:
 
-- **Missing**: the file does not exist. Do not pass the path: the resolver refuses a `--lock`
-  file that does not exist (`blocked` / `invalid_config`).
+- **Missing**: the file does not exist. Do not pass its path, which the resolver refuses
+  (`blocked` / `invalid_config`).
 - **Stale**: the resolver returned `fallback` / `version_mismatch` (OMO changed since the lock
   was written), or `fallback` / `peer_unlocked` although the lock was passed (it does not cover
   every file the target needs, or it names a host or peer the registry no longer pairs).
 
-For a missing or stale lock, ask the user one question, as [asking.md](references/asking.md)
-describes: may Thunderkit record the OMO it has loaded as this project's lock? With consent,
-call the bridge's `thunderkit_lock` tool with `{ "consent": true }`; it writes the lock, and
-nothing is written without that input. Then resolve again with `--lock`, once. Without consent,
-in a non-interactive run, or when OpenCode lists no `thunderkit_lock` tool, write nothing: keep
-the `fallback` record (a missing lock resolves without `--lock` to `peer_unlocked`) and run the
-owned loop.
+Then ask the user one question, as [asking.md](references/asking.md) describes: may Thunderkit
+record the OMO it has loaded as this project's lock? With consent, call the bridge's
+`thunderkit_lock` tool with `{ "consent": true }`; it writes the lock, and nothing is written
+without that input. Then resolve again with `--lock`, once. Without consent, in a
+non-interactive run, or when OpenCode lists no `thunderkit_lock` tool, write nothing and keep
+the `fallback` route: a stale lock keeps its reason, and a missing lock resolves without
+`--lock` to `peer_unlocked`. Then run the owned loop.
 
 `source_mismatch` is not a stale lock: the bytes OMO loaded differ from the bytes the lock
 recorded for that version. Never re-lock to clear it, which would trust the changed bytes; keep
