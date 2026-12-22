@@ -5,6 +5,9 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 import json
 import re
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 from typing import Final
@@ -17,10 +20,13 @@ from dependency_contract import (
 from dependency_expectations import (
     CHANNELS, COMPANIONS, HOST_PEERS, NATIVE_ROLES, ROOT_KINDS, SINGLE_CLASS, STATIC_PIN_FIELDS,
 )
+from resolution_fixtures import SCRATCH
+from tools.omo_requires import OMO_TOOLS, requirements
 
 ROOT: Final = Path(__file__).resolve().parents[1]
 MANIFEST: Final = ROOT / "skills/references/dependencies.json"
 SKILLS: Final = "packages/shared-skills/skills"
+OMO_REQUIRES: Final = ROOT / "tools/omo_requires.py"
 
 
 class DependencyTests(unittest.TestCase):
@@ -296,6 +302,87 @@ class DependencyTests(unittest.TestCase):
                 self.assertEqual(actual, expected)
         self.assertEqual(set(record), {"schema_version", "skill", "operation", "decision", "reason_code", "detail",
                                        "target", "bindings", "runtime_home", "evidence_paths"})
+
+
+class OmoRequiresTests(unittest.TestCase):
+    """tools/omo_requires.py on a synthetic package; no OMO text is copied."""
+
+    def setUp(self) -> None:
+        SCRATCH.mkdir(parents=True, exist_ok=True)
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(dir=SCRATCH)))
+        self.package = self.root / "package"
+        self.write("package.json", json.dumps({"name": "omo-core", "version": "9.1.2"}))
+        self.write(f"{SKILLS}/plan/SKILL.md", 'Spawn with `task(category="quick", ...)`, then read background_output(id="1").\n')
+        self.write(f"{SKILLS}/probe/SKILL.md", "Open each capture with `look_at`.\n")
+        self.requires = {"tk-a": ["tool:skill", "tool:background_output", "tool:task", "model-binding:planner"],
+                         "tk-b": ["tool:skill", "tool:look_at"], "tk-c": ["tool:skill", "tool:look_at"]}
+        self.manifest = self.root / "dependencies.json"
+        self.write_manifest()
+
+    def write(self, relative: str, content: str) -> None:
+        path = self.package / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+
+    def write_manifest(self) -> None:
+        selectors = {"tk-a": "plan", "tk-b": "probe", "tk-c": "probe"}
+        self.manifest.write_text(json.dumps({
+            "ecosystems": {"omo": {"provenance_root": {"identity_fields": {"name": "omo-core"},
+                                                       "entrypoint_pattern": f"{SKILLS}/<skill_name>/SKILL.md"}}},
+            "skills": {skill: {"targets": [{"ecosystem": "omo", "selector": selector, "requires": self.requires[skill]}]}
+                       for skill, selector in selectors.items()}}), encoding="utf-8")
+
+    def run_tool(self, *extra: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([sys.executable, "-B", str(OMO_REQUIRES), str(self.package), "--manifest", str(self.manifest), *extra],
+                              capture_output=True, text=True, timeout=30, check=False)
+
+    def test_requirements_when_a_skill_names_omo_tools_as_calls_or_code_spans(self) -> None:
+        text = ('Use task(category="deep") and `call_omo_agent(...)`; read ``background_output`` later.\n'
+                "Prose about a task, the skill or grep stays prose; tool.look_at(), spawn_agent(...),\n"
+                "`team_*(...)`, `monitor`, `todo` and subtask(1) name no OMO tool.\n")
+        self.assertEqual(requirements(text), ["tool:background_output", "tool:call_omo_agent", "tool:skill", "tool:task"])
+        self.assertEqual(requirements("No tool here.\n"), ["tool:skill"])
+
+    def test_lists_the_tool_requirements_of_each_wrapped_skill(self) -> None:
+        result = self.run_tool()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), {"package": "omo-core", "version": "9.1.2", "skills": {
+            "plan": ["tool:background_output", "tool:skill", "tool:task"], "probe": ["tool:look_at", "tool:skill"]}})
+
+    def test_check_passes_when_every_target_requires_what_its_skill_names(self) -> None:
+        result = self.run_tool("--check")
+        self.assertEqual((result.returncode, json.loads(result.stdout)), (0, {}), result.stderr)
+
+    def test_check_reports_missing_and_extra_tool_requirements_per_target(self) -> None:
+        self.requires["tk-a"].remove("tool:task")
+        self.requires["tk-c"].append("tool:grep")
+        self.write_manifest()
+        result = self.run_tool("--check")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(json.loads(result.stdout), {"tk-a omo:plan": {"missing": ["tool:task"], "extra": []},
+                                                     "tk-c omo:probe": {"missing": [], "extra": ["tool:grep"]}})
+
+    def test_invalid_packages_exit_two(self) -> None:
+        def refused() -> None:
+            result = self.run_tool("--check")
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertRegex(result.stderr, r"^omo_requires: ")
+
+        entry = self.package / SKILLS / "probe/SKILL.md"
+        entry.rename(self.root / "SKILL.md")
+        refused()
+        entry.symlink_to(self.root / "SKILL.md")
+        refused()
+        entry.unlink()
+        (self.root / "SKILL.md").rename(entry)
+        for identity in ('{"name": "other", "version": "9.1.2"}', '{"name": "omo-core"}', "{"):
+            with self.subTest(identity=identity):
+                self.write("package.json", identity)
+                refused()
+
+    def test_omo_tools_are_the_runtime_tools_of_the_pin_and_the_todo_tools(self) -> None:
+        scan = json.loads((ROOT / "tests/bridge/fixtures/omo-latest.surfaces.json").read_text(encoding="utf-8"))
+        self.assertEqual(OMO_TOOLS, {*scan["tools"], "todoread", "todowrite"})
 
 
 if __name__ == "__main__":
