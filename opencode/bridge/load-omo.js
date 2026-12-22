@@ -1,5 +1,5 @@
 // @ts-check
-// Load oh-my-openagent's OpenCode 1.x runtime and report what it returned; nothing is registered with OpenCode yet.
+// Load oh-my-openagent's OpenCode 1.x runtime and report what it returned; the bridge modules register what it provides.
 import { createRequire } from "node:module";
 import { presentHost, withoutUpdateChecker } from "./host-facts.js";
 
@@ -17,7 +17,7 @@ export async function loadOmo(input, log) {
   const hooks = (await withoutUpdateChecker(() => omo.omoPlugin(input))) ?? {};
   const kinds = Object.keys(hooks);
   const tools = Object.keys(hooks.tool ?? {});
-  log(`oh-my-openagent ${version} loaded: ${kinds.length} hook kinds [${kinds.join(", ")}]; ${tools.length} tools; registered with OpenCode: none`);
+  log(`oh-my-openagent ${version} loaded: ${kinds.length} hook kinds [${kinds.join(", ")}]; ${tools.length} tools`);
   return {
     version,
     hooks,

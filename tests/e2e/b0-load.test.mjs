@@ -34,7 +34,7 @@ before(async () => {
   run.sandbox = sandbox;
   const server = await startServer(sandbox, { port: base + 2 });
   run.server = server;
-  run.loaded = await waitForLog(server.log, /\[thunderkit\] oh-my-openagent (\S+) loaded: (\d+) hook kinds \[([^\]]*)\]; (\d+) tools; registered with OpenCode: (\w+)/, 600_000);
+  run.loaded = await waitForLog(server.log, /\[thunderkit\] oh-my-openagent (\S+) loaded: (\d+) hook kinds \[([^\]]*)\]; (\d+) tools/, 600_000);
   const client = connect(server);
   const stream = client.events();
   run.stream = stream;
@@ -65,13 +65,12 @@ test("an unpublished build installs through the local registry and loads as the 
   assert.ok(run.registry.requests.includes(`GET ${tarball}`), "the package came from the local registry");
 });
 
-test("the server log shows oh-my-openagent's version and hook kinds, and nothing is registered", () => {
-  const [, version, count, kinds, , registered] = run.loaded;
+test("the server log shows oh-my-openagent's version and hook kinds", () => {
+  const [, version, count, kinds] = run.loaded;
   assert.equal(version, pin);
   const reported = kinds.split(", ");
   assert.equal(reported.length, Number(count));
   assert.deepEqual([...reported].sort(), Object.keys(mapping.surfaces.hooks).sort());
-  assert.equal(registered, "none");
 });
 
 test("oh-my-openagent sees OpenCode 1.19.6 through the version stub", () => {
