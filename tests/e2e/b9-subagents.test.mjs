@@ -194,6 +194,10 @@ test("Sisyphus's model gets oh-my-openagent's task beside OpenCode's subagent an
 test("a child session under the Sisyphus session runs explore's scripted reply, without the tools switched off for it", (t) => {
   assert.equal(run.childInfo.parentID, run.session.id, "the child's parent is the Sisyphus session");
   assert.equal(run.childInfo.agent, "explore", "the child runs explore");
+  // The tools oh-my-openagent's prompt switches off for explore are the child's permission rules.
+  for (const action of ["task", "subagent", "call_omo_agent", "question", "write", "edit"]) {
+    assert.ok(run.childInfo.permissions?.some((/** @type {any} */ rule) => rule.action === action && rule.resource === "*" && rule.effect === "deny"), `the child's rules deny ${action}`);
+  }
   assert.equal(ends(run.child)[0].type, "session.execution.succeeded");
   const [chat] = childChats("EXPLORE-FIND");
   assert.ok(chat, "the child's model request carries the task prompt");
