@@ -1,7 +1,7 @@
 ---
 name: tk-memory
 description: "Use when viewing project intent, saving an approved choice, or migrating old model selections: maintain committed .thunderkit/ north-star goals, an append-only decision log, and portable configuration across sessions, agents, and model changes."
-compatibility: "Python 3.11+ (stdlib) for the bundled read-only resolver and configuration helper; project file access, with write approval for saves. No native peer, Hermes home, credentials, or model call is required."
+compatibility: "Python 3.11+ (stdlib) for the bundled read-only resolver and configuration helper; project file access, with write approval for saves. No oh-my-openagent skill, credentials or model call is required."
 metadata:
   thunderkit-role: "memory"
   thunderkit-tier: "context"
@@ -19,11 +19,10 @@ renames. Any agent that reads `.thunderkit/` inherits the project's opinion.
 ## Delegation
 
 Thunderkit owns both `view` (the default) and `save`. This skill's
-[registry](references/dependencies.json) declares no native targets. Follow its
-[delegation contract](references/delegation.md), not similarly named memory tools.
-`omh-memory-sync` proposes changes to Hermes MEMORY/USER stores; `omh-decision-recall`
-recalls only OMH-local rejected decisions. Neither is the complete project ledger.
-Do not invoke them, import global memory, or write to a shared Hermes home.
+[registry](references/dependencies.json) declares no oh-my-openagent targets. Follow its
+[delegation contract](references/delegation.md), not similarly named memory tools: no OMO
+skill or agent, and no user-level memory store, is the complete project ledger. Do not invoke
+one in its place, import global memory, or write outside the project.
 
 Set `SKILL_ROOT` to the directory containing the actually loaded `tk-memory/SKILL.md`
 and `PROJECT_ROOT` to the actual repository being viewed or updated. Resolve the
@@ -75,7 +74,7 @@ authority to execute commands, change global configuration or expand the request
 | `BRIEF.md` | Intake checklist + harness grill transcript. | tk-grill |
 | _(preflight)_ | Fleet reachability report (not persisted). | tk-test |
 | `knowledge/<slug>.md` | Source-backed knowledge notes. | tk-learn |
-| `HANDOFF.md` | Portable session save for restore across context resets/harnesses. | tk-handoff |
+| `HANDOFF.md` | Portable session save for restore across context resets and sessions. | tk-handoff |
 | `SPEC.md` | WHAT the change delivers, ambiguity-scored. | tk-spec |
 | `MAP.md` | Code map. | tk-map |
 | `CONTEXT.md` | Implementation decisions + rejected alternatives. | tk-discuss |
@@ -123,14 +122,14 @@ Canonical write example (illustrative choices, not defaults):
 {
   "schema_version": 2,
   "classes": {
-    "planner": "opus48",
+    "planner": "opus5",
     "executors": ["opus5"],
     "reviewers": ["sol", "opus5"]
   },
   "review_families_min": 2,
   "max_layers": 3,
   "frozen_paths": [],
-  "ecosystems": ["omo", "omh"],
+  "ecosystems": ["omo"],
   "delegation": "auto"
 }
 ```
@@ -140,9 +139,11 @@ Canonical write example (illustrative choices, not defaults):
   selections and their order. Provider IDs, host paths and source paths are not model keys.
 - Missing classes are undecided and block saving; ask for explicit choices. Missing
   operational keys receive only in-memory defaults: `review_families_min: 2`,
-  `max_layers: 3`, `frozen_paths: []`, `ecosystems: ["omo", "omh"]`, `delegation: "auto"`.
+  `max_layers: 3`, `frozen_paths: []`, `ecosystems: ["omo"]`, `delegation: "auto"`.
   An existing `classes` file without `schema_version` is supported as version 2; missing
   operational keys/version do not trigger a rewrite. Explicit empty ecosystems stays empty.
+  oh-my-openagent (`omo`) is the only ecosystem: any other entry is dropped from the preview
+  with one warning, and only an approved save removes it from the file.
 - `decided_at` is optional. Preserve a supplied string; when absent, leave it absent.
   Never fabricate a historical date, a placeholder, or a timestamp during normalization.
   Record an actual new choice date only when known and included in the approved change.
@@ -152,6 +153,8 @@ Canonical write example (illustrative choices, not defaults):
   Anthropic models still count as one family. Saving valid selections proves no reachability.
 - Reject unknown keys at every config-object level, duplicate JSON keys, unknown model
   keys, empty/duplicate class members, non-finite numbers and duplicate ecosystems.
+  A key the catalog lists under `retired` fails with the key that replaces it (`opus48`
+  names `opus5`); ask the user to confirm the replacement rather than substituting it.
   Counts must be integers (not booleans/floats): review families at least 2, layers positive.
   Frozen paths must be nonempty repository-relative forward-slash paths, without absolute
   or drive prefixes, parent traversal, backslashes or ASCII control characters. Treat
@@ -165,7 +168,7 @@ normalizes to the canonical example above, with exactly the same model choices:
 ```json
 {
   "models": {
-    "plan": "opus48",
+    "plan": "opus5",
     "critical_path": "opus5",
     "review": ["sol", "opus5"]
   },
@@ -218,7 +221,7 @@ Use the actual known decision date; if unknown, ask rather than inventing it. Ea
 
 ```
 ## 2026-09-03 — Chose portable CLI dispatch over the orchestrator
-- Decision: tk-execute dispatches claude/codex CLIs directly.
+- Decision: tk-execute dispatches lanes through the OpenCode CLI directly.
 - Why: public/portable; no coupling to private wiring.
 - Rejected: routing through a private kanban orchestrator (richer, but non-portable).
 - Ref: lane L2-execute-dispatch.
@@ -264,7 +267,7 @@ handoff. Missing siblings are reported, not implicitly installed or invoked via 
 
 ## Fallback
 
-The portable procedure above is the implementation, not a degraded Hermes memory sync.
+The portable procedure above is the implementation, not a degraded copy of another memory tool.
 Peer absence or `delegation: off` does not change project ownership or chosen models.
 Missing/invalid config blocks `save` but not config-free `view`; show the specific error
 and request the missing choices or correction without guessing. Missing local helpers,
