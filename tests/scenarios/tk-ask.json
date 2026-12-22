@@ -130,7 +130,7 @@
       {
         "name": "missing peer evidence ignored",
         "operation": "validate",
-        "config": "hermes",
+        "config": "opencode",
         "capabilities": "peer_missing",
         "expect": {
           "decision": "owned",
