@@ -79,6 +79,20 @@ const dataOf = (response) => /** @type {any} */ (response !== null && typeof res
 const v1Model = (model) => ({ ...model, variants: Object.fromEntries((model.variants ?? []).map((/** @type {any} */ variant) => [variant.id, variant])) });
 
 /**
+ * OpenCode's providers as OpenCode 1.x's provider list answered them: every provider with its models, the default
+ * model, and the connected providers (those with models). oh-my-openagent's `provider.list` and its provider cache
+ * (`provider-cache.js`) both come from this answer.
+ * @param {any} ctx the OpenCode 2 plugin context
+ */
+export async function v1Providers(ctx) {
+  const models = /** @type {any[]} */ (dataOf(await ctx.model.list()) ?? []);
+  const listed = /** @type {any[]} */ (dataOf(await ctx.provider.list()) ?? []);
+  const fallback = dataOf(await ctx.model.default());
+  const all = listed.map((provider) => ({ ...provider, models: Object.fromEntries(models.filter((model) => model.providerID === provider.id).map((model) => [model.id, v1Model(model)])) }));
+  return { all, default: fallback === undefined ? {} : { [fallback.providerID]: fallback.id }, connected: [...new Set(models.map((model) => model.providerID))] };
+}
+
+/**
  * One page of a session's messages, as OpenCode 1.x's message list answered: the newest `limit` messages before the
  * `before` message, oldest first, and the cursor of the next older page in the `x-next-cursor` header.
  * @param {readonly { info: { id: string } }[]} messages @param {{ limit?: number, before?: string }} [query]
@@ -134,13 +148,6 @@ export function v1Client(ctx, transcript, log, { todos, sessions = createSession
     } catch {
       return undefined;
     }
-  };
-  const providers = async () => {
-    const models = /** @type {any[]} */ (dataOf(await ctx.model.list()) ?? []);
-    const listed = /** @type {any[]} */ (dataOf(await ctx.provider.list()) ?? []);
-    const fallback = dataOf(await ctx.model.default());
-    const all = listed.map((provider) => ({ ...provider, models: Object.fromEntries(models.filter((model) => model.providerID === provider.id).map((model) => [model.id, v1Model(model)])) }));
-    return { all, default: fallback === undefined ? {} : { [fallback.providerID]: fallback.id }, connected: [...new Set(models.map((model) => model.providerID))] };
   };
   /** @type {Set<string>} */
   const notes = new Set();
@@ -220,7 +227,7 @@ export function v1Client(ctx, transcript, log, { todos, sessions = createSession
     provider: {
       list: async () => {
         domainRead("provider.list");
-        return { data: await providers() };
+        return { data: await v1Providers(ctx) };
       },
     },
     model: {

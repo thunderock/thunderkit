@@ -9,7 +9,8 @@
 // `subagent`) and its tool hooks (on every tool call, OpenCode's own included), and Thunderkit's status tool. Its toasts
 // go out as RPC events, which Thunderkit's terminal-UI plugin (`tui.js`) shows. Its compaction context joins OpenCode's
 // compaction requests, its `summarize` compacts a session, and a compaction it asked for automatically continues the
-// session unless its autocontinue hook says no.
+// session unless its autocontinue hook says no. Its provider cache, which its update checker wrote under OpenCode 1.x,
+// comes from OpenCode's providers and models.
 import { registerAgents } from "./bridge/agents.js";
 import { registerCommands } from "./bridge/commands.js";
 import { createCompaction } from "./bridge/compaction.js";
@@ -17,6 +18,7 @@ import { registerEvents } from "./bridge/events.js";
 import { loadOmo } from "./bridge/load-omo.js";
 import { registerMcpServers } from "./bridge/mcp.js";
 import { registerOmoSkills } from "./bridge/omo-skills.js";
+import { registerProviderCache } from "./bridge/provider-cache.js";
 import { registerSessionHooks } from "./bridge/session-hooks.js";
 import { createSessionControl, forgetDeletedSessions, registerPromptSystems, withoutTmuxPane } from "./bridge/subagents.js";
 import { createTodoStore, eventPublisher, forgetDeletedTodos, registerTodoTools } from "./bridge/todos.js";
@@ -35,7 +37,7 @@ const BRIDGED_CONFIG = new Set(["agent", "command", "default_agent", "mcp", "per
 
 export default {
   id: "thunderkit",
-  /** @param {Parameters<typeof v1Input>[0] & Parameters<typeof registerSkills>[0] & Parameters<typeof registerPromptSystems>[0] & Parameters<typeof registerAgents>[0] & Parameters<typeof registerSessionHooks>[0] & Parameters<typeof registerCommands>[0] & Parameters<typeof registerMcpServers>[0] & Parameters<typeof registerOmoSkills>[0] & Parameters<typeof registerTools>[0] & Parameters<typeof registerToolHooks>[0] & Parameters<typeof registerEvents>[0] & Parameters<typeof registerTodoTools>[0] & Parameters<typeof registerToasts>[0] & { storage: Parameters<typeof createTodoStore>[0] }} ctx */
+  /** @param {Parameters<typeof v1Input>[0] & Parameters<typeof registerSkills>[0] & Parameters<typeof registerPromptSystems>[0] & Parameters<typeof registerAgents>[0] & Parameters<typeof registerSessionHooks>[0] & Parameters<typeof registerCommands>[0] & Parameters<typeof registerMcpServers>[0] & Parameters<typeof registerOmoSkills>[0] & Parameters<typeof registerTools>[0] & Parameters<typeof registerToolHooks>[0] & Parameters<typeof registerEvents>[0] & Parameters<typeof registerTodoTools>[0] & Parameters<typeof registerToasts>[0] & Parameters<typeof registerProviderCache>[0] & { storage: Parameters<typeof createTodoStore>[0] }} ctx */
   async setup(ctx) {
     await registerSkills(ctx, log);
     const transcript = createTranscript();
@@ -47,6 +49,8 @@ export default {
     const responder = await startResponder(log);
     /** @type {() => Promise<void>} */
     let stopEvents = async () => {};
+    /** @type {() => Promise<void>} */
+    let stopProviderCache = async () => {};
     try {
       // oh-my-openagent shows toasts while it loads (notices about its configuration), so their channel comes first.
       const toasts = await registerToasts(ctx, log);
@@ -60,6 +64,9 @@ export default {
       /** @type {Record<string, any>} */
       const config = { agent: {}, command: {}, mcp: {}, provider: {} };
       await omo.hooks.config?.(config);
+      // oh-my-openagent has read its provider cache, once for this process: from now on the bridge writes it whenever
+      // OpenCode says its providers or models changed, which it first does once this setup has returned.
+      stopProviderCache = registerProviderCache(ctx, log);
       const settings = await registerAgents(ctx, config, log);
       // A prompt's system prompt joins its session's requests before oh-my-openagent's request hooks see them.
       await registerPromptSystems(ctx, sessions);
@@ -80,11 +87,13 @@ export default {
       if (pending.length > 0) log(`oh-my-openagent configuration not bridged: ${pending.join(", ")}`);
       return async () => {
         await stopEvents();
+        await stopProviderCache();
         await omo.dispose();
         await responder.close();
       };
     } catch (error) {
       await stopEvents();
+      await stopProviderCache();
       await responder.close();
       throw error;
     }

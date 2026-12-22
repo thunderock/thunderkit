@@ -77,5 +77,8 @@
   },
   "unscannedClient": {
     "session.prompt": "bridged"
+  },
+  "updateChecker": {
+    "provider cache": "bridged"
   }
 }
