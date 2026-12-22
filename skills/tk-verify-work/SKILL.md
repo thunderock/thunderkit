@@ -56,10 +56,10 @@ a bound execution channel, a browser run, or any completed acceptance check.
 | `cli` (default), `api` | none | Thunderkit-owned walkthrough | none |
 | `visual` | `omo:visual-qa` | `component` | `tool:skill`, `tool:look_at`, `tool:task`, `model-binding:reviewers` |
 
-OpenCode 2 is the only host and oh-my-openagent (OMO) the only peer: Thunderkit's plugin
-installs OMO at the version the registry pins and runs it through its bridge. OpenCode lists
-OMO's `look_at` and `task` tools only once the bridge has registered them. When the
-snapshot's `tools` lacks one, the route is `fallback` / `capability_missing` and the owned
+OpenCode 2 is the only host and oh-my-openagent (OMO) the only peer: installing Thunderkit's
+plugin installs OMO at the version Thunderkit pins, and the plugin runs it through its bridge.
+OpenCode lists OMO's `look_at` and `task` tools only once the bridge has registered them. When
+the snapshot's `tools` lacks one, the route is `fallback` / `capability_missing` and the owned
 procedure runs under the Fallback guards; never load the OMO skill to work around it.
 
 Only a `delegate` decision may invoke its returned target. The address identifies a source,

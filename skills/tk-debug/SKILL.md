@@ -76,13 +76,13 @@ perform no native discovery, loading, routing or installer calls. Config remains
 |---|---|---|---|
 | `omo:debugging` | general, native-fault | handoff | `tool:skill`, `tool:task`, `model-binding:planner` |
 
-OpenCode 2 is the only host and oh-my-openagent (OMO) the only peer: Thunderkit's plugin
-installs OMO at the version the registry pins and runs it through its bridge. OpenCode lists
-OMO's `task` tool only once the bridge has registered it; without it the route is `fallback` /
-`capability_missing` and the owned loop runs. The address identifies a source, not a slash
-command: load only the verified selector `debugging` through OMO's `skill` tool, after the
-package/version, loaded entrypoint and every required file's real bytes match the registry and
-the lock. OMO's entire declared `debugging` reference and script tree is required.
+OpenCode 2 is the only host and oh-my-openagent (OMO) the only peer: installing Thunderkit's
+plugin installs OMO at the version Thunderkit pins, and the plugin runs it through its bridge.
+OpenCode lists OMO's `task` tool only once the bridge has registered it; without it the route is
+`fallback` / `capability_missing` and the owned loop runs. The address identifies a source, not
+a slash command: load only the verified selector `debugging` through OMO's `skill` tool, after
+the package/version, loaded entrypoint and every required file's real bytes match the registry
+and the lock. OMO's entire declared `debugging` reference and script tree is required.
 An installed package, same-name file, self-reported hash or `ready` flag is not proof. Never
 install, render peer code or change host/provider/auth configuration to qualify it.
 
