@@ -33,7 +33,7 @@
       "session.promptAsync": "partial",
       "session.status": "bridged",
       "session.summarize": "unmapped",
-      "session.todo": "unmapped",
+      "session.todo": "bridged",
       "session.update": "bridged",
       "tui.showToast": "unmapped"
     },
@@ -56,7 +56,7 @@
       "session.next.tool.called": "unmapped",
       "session.status": "bridged",
       "session.stop": "unmapped",
-      "todo.updated": "unmapped",
+      "todo.updated": "bridged",
       "tool.execute.after": "bridged",
       "tool.execute.before": "bridged"
     }

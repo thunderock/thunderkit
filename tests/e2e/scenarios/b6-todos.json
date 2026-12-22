@@ -1,0 +1,17 @@
+{
+  "model": "scripted/m1",
+  "agents": ["OpenCode-Builder", "atlas", "build", "explore", "hephaestus", "librarian", "metis", "momus", "multimodal-looker", "oracle", "plan", "prometheus", "sisyphus", "sisyphus-junior"],
+  "categories": ["artistry", "deep", "quick", "ultrabrain", "unspecified-high", "unspecified-low", "visual-engineering", "writing"],
+  "agent": "build",
+  "prompt": "Plan the parser work as two todos, then stop.",
+  "todos": [
+    { "content": "Write the parser", "priority": "high" },
+    { "content": "Test the parser", "priority": "medium" }
+  ],
+  "replies": {
+    "stop": "Two todos written; stopping here.",
+    "done": "Both todos are done."
+  },
+  "marker": "<!-- OMO_INTERNAL_INITIATOR -->",
+  "quietMs": 15000
+}

@@ -117,14 +117,15 @@ const agentKey = (name) => name.replace(/\p{Cf}/gu, "").trim().replace(/^\d+\|/,
 /**
  * The 1.x SDK client oh-my-openagent calls, answered in-process: session reads from the transcript built from
  * OpenCode's events, agents, models and providers from OpenCode 2's domains, never from files OpenCode 1.x kept
- * (`auth.json`, its storage). Prompts oh-my-openagent sends (`promptAsync`) reach the session when they ask for nothing
- * OpenCode 2 cannot give a prompt; any other is not sent, and each reason is logged once. Calls it does not serve go to
- * `unmappedClient`.
+ * (`auth.json`, its storage). With a todo store, `session.todo` reads each session's todo list from it. Prompts
+ * oh-my-openagent sends (`promptAsync`) reach the session when they ask for nothing OpenCode 2 cannot give a prompt;
+ * any other is not sent, and each reason is logged once. Calls it does not serve go to `unmappedClient`.
  * @param {any} ctx the OpenCode 2 plugin context
  * @param {import("./transcript.js").Transcript} transcript
  * @param {(message: string) => void} log
+ * @param {{ todos?: import("./todos.js").TodoStore }} [options]
  */
-export function v1Client(ctx, transcript, log) {
+export function v1Client(ctx, transcript, log, { todos } = {}) {
   /** @type {Map<string, string>} the last transcript served per session, so each one is logged once */
   const served = new Map();
   /** @param {string} sessionID @param {readonly { info: Record<string, any> }[]} messages */
@@ -229,6 +230,14 @@ export function v1Client(ctx, transcript, log) {
 
   const methods = {
     session: {
+      ...(todos === undefined
+        ? {}
+        : {
+            todo: async (/** @type {any} */ input) => {
+              noteOnce("oh-my-openagent's session.todo served from the todo lists the bridge keeps");
+              return { data: await todos.get(input?.path?.id) };
+            },
+          }),
       promptAsync,
       list: async () => {
         const listed = /** @type {any[]} */ (dataOf(await ctx.session.list()) ?? []).map(v1Session);
@@ -328,15 +337,16 @@ export function hostSkills(ctx) {
 /**
  * @param {{ location: { directory: string, project?: { id: string, directory: string } }, skill: { list: () => Promise<{ data: readonly SkillInfo[] }> } }} ctx
  * @param {(message: string) => void} log
- * @param {{ transcript?: import("./transcript.js").Transcript, serverUrl?: URL }} [options] with a transcript, the client
- *   serves session reads from it and agent, model and provider reads from OpenCode's domains; `serverUrl` is where
- *   oh-my-openagent's own HTTP clients go (`startResponder`), by default `SERVER_URL`
+ * @param {{ transcript?: import("./transcript.js").Transcript, serverUrl?: URL, todos?: import("./todos.js").TodoStore }} [options] with a
+ *   transcript, the client serves session reads from it and agent, model and provider reads from OpenCode's domains,
+ *   and with a todo store too, `session.todo` from it; `serverUrl` is where oh-my-openagent's own HTTP clients go
+ *   (`startResponder`), by default `SERVER_URL`
  */
-export function v1Input(ctx, log, { transcript, serverUrl = new URL(SERVER_URL) } = {}) {
+export function v1Input(ctx, log, { transcript, serverUrl = new URL(SERVER_URL), todos } = {}) {
   const directory = ctx.location.directory;
   const worktree = ctx.location.project?.directory ?? directory;
   return {
-    client: transcript === undefined ? unmappedClient(log) : v1Client(ctx, transcript, log),
+    client: transcript === undefined ? unmappedClient(log) : v1Client(ctx, transcript, log, { todos }),
     project: { id: ctx.location.project?.id ?? "global", worktree, time: { created: Date.now() } },
     directory,
     worktree,
