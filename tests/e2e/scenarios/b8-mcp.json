@@ -1,0 +1,12 @@
+{
+  "model": "scripted/m1",
+  "agents": ["OpenCode-Builder", "atlas", "build", "explore", "hephaestus", "librarian", "metis", "momus", "multimodal-looker", "oracle", "plan", "prometheus", "sisyphus", "sisyphus-junior"],
+  "categories": ["artistry", "deep", "quick", "ultrabrain", "unspecified-high", "unspecified-low", "visual-engineering", "writing"],
+  "servers": ["websearch", "context7", "grep_app", "lsp"],
+  "configured": {
+    "websearch": { "type": "remote", "url": "http://127.0.0.1:9/mcp", "disabled": true },
+    "grep_app": { "type": "local", "protocol": "legacy", "codemode": false }
+  },
+  "stubTool": "findCode",
+  "prompt": "Find where the parser is defined."
+}

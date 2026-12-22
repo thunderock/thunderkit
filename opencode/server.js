@@ -3,12 +3,14 @@
 // runtime behind a bridge, which gives it OpenCode's events as OpenCode 1.x events and answers its session reads from
 // a transcript built from them, keeps each session's todo list (with OpenCode 1.x's todo tools) and sends its prompts
 // to sessions, registers its agents with their settings and permissions, its prompt and request hooks (on every
-// session, OpenCode's own agents included), its commands (each running its `command.execute.before` hooks), its
-// skills, its tools and its tool hooks (on every tool call, OpenCode's own included), and Thunderkit's status tool.
+// session, OpenCode's own agents included), its commands (each running its `command.execute.before` hooks), its MCP
+// servers, its skills, its tools and its tool hooks (on every tool call, OpenCode's own included), and Thunderkit's
+// status tool.
 import { registerAgents } from "./bridge/agents.js";
 import { registerCommands } from "./bridge/commands.js";
 import { registerEvents } from "./bridge/events.js";
 import { loadOmo } from "./bridge/load-omo.js";
+import { registerMcpServers } from "./bridge/mcp.js";
 import { registerOmoSkills } from "./bridge/omo-skills.js";
 import { registerSessionHooks } from "./bridge/session-hooks.js";
 import { createTodoStore, eventPublisher, forgetDeletedTodos, registerTodoTools } from "./bridge/todos.js";
@@ -22,11 +24,11 @@ import { registerSkills } from "./skills.js";
 const log = (message) => console.error(`[thunderkit] ${message}`);
 
 /** Configuration keys whose oh-my-openagent entries reach OpenCode through the bridge. */
-const BRIDGED_CONFIG = new Set(["agent", "command", "default_agent", "permission", "skills", "tools"]);
+const BRIDGED_CONFIG = new Set(["agent", "command", "default_agent", "mcp", "permission", "skills", "tools"]);
 
 export default {
   id: "thunderkit",
-  /** @param {Parameters<typeof v1Input>[0] & Parameters<typeof registerSkills>[0] & Parameters<typeof registerAgents>[0] & Parameters<typeof registerSessionHooks>[0] & Parameters<typeof registerCommands>[0] & Parameters<typeof registerOmoSkills>[0] & Parameters<typeof registerTools>[0] & Parameters<typeof registerToolHooks>[0] & Parameters<typeof registerEvents>[0] & Parameters<typeof registerTodoTools>[0] & { storage: Parameters<typeof createTodoStore>[0] }} ctx */
+  /** @param {Parameters<typeof v1Input>[0] & Parameters<typeof registerSkills>[0] & Parameters<typeof registerAgents>[0] & Parameters<typeof registerSessionHooks>[0] & Parameters<typeof registerCommands>[0] & Parameters<typeof registerMcpServers>[0] & Parameters<typeof registerOmoSkills>[0] & Parameters<typeof registerTools>[0] & Parameters<typeof registerToolHooks>[0] & Parameters<typeof registerEvents>[0] & Parameters<typeof registerTodoTools>[0] & { storage: Parameters<typeof createTodoStore>[0] }} ctx */
   async setup(ctx) {
     await registerSkills(ctx, log);
     const transcript = createTranscript();
@@ -48,6 +50,7 @@ export default {
       const settings = await registerAgents(ctx, config, log);
       await registerSessionHooks(ctx, settings, omo.hooks, log);
       await registerCommands(ctx, config.command, omo.hooks["command.execute.before"], log);
+      await registerMcpServers(ctx, config.mcp, log);
       const tools = omo.hooks.tool ?? {};
       await registerOmoSkills(ctx, config, log, tools.skill === undefined ? {} : { served: skillServed(tools.skill, location) });
       // OpenCode 2 has no todo list; the bridge's todo tools come first, so a tool of oh-my-openagent's with the same
