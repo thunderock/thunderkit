@@ -76,6 +76,18 @@ test("uncommitted working-copy edits never reach the tarball", async () => {
   assert.equal(dirty.value.release.tarball.integrity, clean.value.release.tarball.integrity);
 });
 
+test("a branch tarball carrying the OpenCode plugin passes the payload gate through the root allowlist", async () => {
+  const f = fixture();
+  const result = await prepare(f, "0.1.2");
+  assert.ok(result.ok, JSON.stringify(result));
+  const members = memberNames(join(f.workspace.bundleDir, "package.tgz"));
+  const plugin = git(f.checkoutDir, ["ls-files", "opencode"]).split("\n").map((path) => `package/${path}`);
+  assert.ok(plugin.includes("package/opencode/server.js"), "the fixture branch tracks the server plugin");
+  assert.deepEqual(members.filter((name) => name.startsWith("package/opencode/")), plugin.sort());
+  const verified = await isolated(f, () => verifyArtifact(result.value, f.workspace));
+  assert.ok(verified.ok, JSON.stringify(verified));
+});
+
 test("verifyArtifact accepts the prepared record and rejects mutated, truncated or misdescribed bytes", async () => {
   const f = fixture();
   const prepared = await prepare(f, "0.1.2");

@@ -21,7 +21,9 @@ ROOT_FILES: Final = ("package.json", "README.md", "LICENSE", "NORTH_STAR.md", "D
 CANONICAL: Final = {f"skills/references/{Path(asset).name}" for asset in EXPECTED}
 OWNED: Final = {"bin/thunderkit.js", "skills/tk-test/scripts/tk-test.py",
                 "skills/tk-test/scripts/preflight_protocols.py"}
-CONTENTS: Final = {*(f"package/{name}" for name in (*ROOT_FILES, *CANONICAL, *OWNED)),
+PLUGIN: Final = {path.relative_to(ROOT).as_posix() for path in (ROOT / "opencode").rglob("*")
+                 if path.is_file() and not {"node_modules", "__pycache__"} & set(path.parts)}
+CONTENTS: Final = {*(f"package/{name}" for name in (*ROOT_FILES, *CANONICAL, *OWNED, *PLUGIN)),
                    *(f"package/skills/{skill}/{name}" for skill in registered_skills()
                      for name in ("SKILL.md", *EXPECTED))}
 
@@ -71,7 +73,7 @@ class PackageContentsTests(PayloadFixture):
         self.source.mkdir()
         for name in (*ROOT_FILES, ".npmignore", ".gitignore", "Makefile"):
             shutil.copyfile(ROOT / name, self.source / name)
-        for name in ("skills", "bin"):
+        for name in ("skills", "bin", "opencode"):
             shutil.copytree(ROOT / name, self.source / name)
 
     def pack(self, root: Path = ROOT) -> Path:

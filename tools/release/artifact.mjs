@@ -128,10 +128,10 @@ function materializeSource(request, checkoutDir, destination) {
     rmSync(scratch, { recursive: true, force: true });
   }
 }
-/** Independently derived payload allowlist over tracked source paths. @param {string} path @param {boolean} dependencies */
-function payloadPath(path, dependencies) {
+/** Independently derived payload allowlist over tracked source paths. @param {string} path @param {boolean} dependencies @param {boolean} plugin */
+function payloadPath(path, dependencies, plugin) {
   if (/(^|\/)(\.[^/]*|node_modules|__pycache__)(\/|$)/.test(path) || /\.(?:pyc|pem|key|tgz|log)$/.test(path)) return false;
-  return path.startsWith("skills/") || path.startsWith("bin/") || path === "NORTH_STAR.md" || path === "package.json"
+  return path.startsWith("skills/") || path.startsWith("bin/") || (plugin && path.startsWith("opencode/")) || path === "NORTH_STAR.md" || path === "package.json"
     || (dependencies && path === "DEPENDENCIES.md") || path === "npm-shrinkwrap.json" || /^(?:readme|licen[cs]e)(?:\.[^/]*)?$/i.test(path);
 }
 /** Hash the exact bytes; npm output is never the only integrity proof. @param {string} path @returns {Digest} */
@@ -200,9 +200,11 @@ export async function verifyArtifact(prepared, workspace) {
     if (evidence.name !== "thunderkit" || evidence.version !== release.version || evidence.files.some((file) => !file.path.startsWith("package/"))) abort("E_ARTIFACT");
     checkStamped(root, release.version);
     const selected = packageIdentity(original).files;
-    const dependencies = Array.isArray(selected) ? selected.includes("DEPENDENCIES.md")
-      : selected === undefined && readFileSync(join(original, ".npmignore"), "utf8").split(/\r?\n/).includes("!/DEPENDENCIES.md");
-    const expected = inventory.files.filter((file) => payloadPath(file.path, dependencies));
+    const ignore = selected === undefined ? readFileSync(join(original, ".npmignore"), "utf8").split(/\r?\n/) : [];
+    /** @param {string} entry @param {string} rule */
+    const chosen = (entry, rule) => (Array.isArray(selected) ? selected.includes(entry) : selected === undefined && ignore.includes(rule));
+    const dependencies = chosen("DEPENDENCIES.md", "!/DEPENDENCIES.md");
+    const expected = inventory.files.filter((file) => payloadPath(file.path, dependencies, chosen("opencode/", "!/opencode/")));
     if (dependencies && !expected.some((file) => file.path === "DEPENDENCIES.md")) abort("E_ARTIFACT");
     if (JSON.stringify(expected.map((file) => `package/${file.path}`).sort()) !== JSON.stringify(evidence.files.map((file) => file.path).sort())) abort("E_ARTIFACT");
     for (const file of expected) {
