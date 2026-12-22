@@ -1,7 +1,7 @@
 ---
 name: tk-review
 description: "Use for independent cross-family review of a plan before execution or a completed diff: preserve selected reviewers, consolidate evidence-backed findings and disagreements, and block approval on insufficient actual families, stale targets, unresolved blocker or major findings, or missing verification."
-compatibility: "Python 3.11+ for the bundled read-only resolver; explicit project model choices and supported, model-bound read-only reviewer channels. Optional native diff component requires the pinned Hermes peer and every operation-specific provenance, tool and binding gate."
+compatibility: "OpenCode 2 with Thunderkit's plugin. Python 3.11+ for the bundled read-only resolver; explicit project model choices and model-bound read-only reviewer channels whose verified responses cover at least two catalog families. No oh-my-openagent target: Thunderkit owns plan and diff review."
 metadata:
   thunderkit-role: "reviewer"
   thunderkit-tier: "review"
@@ -12,7 +12,8 @@ metadata:
 # tk-review — cross-family review + evidence gate
 
 Thunderkit owns reviewer selection, independence, family coverage, consolidation and completion.
-A native review is one read-only reviewer component, never the panel or its final authority.
+An OMO review, such as `review-work`'s single gate reviewer, is never the panel or its final
+authority.
 
 ## Two modes
 
@@ -55,17 +56,20 @@ Recognized legacy input produces only an in-memory preview/warning, never an aut
   native subset. Keep each unavailable optional candidate and its actual failure visible.
   A candidate explicitly required elsewhere remains required; do not make it optional here.
 - Count distinct **catalog families of actual verified responding reviewers**, not configured
-  labels, providers, harnesses, native roles or successful preflight requests. Opus 4.8, Opus 5
-  and Fable 5.1 are one `anthropic` family, even on different providers; Sol is `openai`.
+  labels, providers, harnesses, native roles or successful preflight requests. Opus 5 and
+  Fable 5.1 are one `anthropic` family, even on different providers; Sol is `openai`.
 - Establish the author's actual family per lane, or the planner-author's family for plan review,
   from genuine run evidence. At least one responding reviewer family must differ from the author.
   Missing author/reviewer identity is unverified, not an inferred match from configuration.
 - Quota, timeout or lost second-family access never lowers the minimum, removes an explicit
   reviewer, or turns single-family findings into a pass. Retain useful partial findings and block.
 
-The current preflight adapters cannot establish two verified families from their native formats.
-Do not convert requested IDs, initialization fields, a pong, or synthetic fixture results into
-observed serving identity. Review completion needs its own genuine identity-bound evidence.
+`tk-test`'s preflight reads the provider and model OpenCode recorded for each probe reply. That
+proves routing before the review, not which model answered this review. Do not convert requested
+IDs, initialization fields, a pong, or synthetic fixture results into observed serving identity.
+Review completion needs its own identity-bound evidence: the provider and model OpenCode recorded
+for each reviewer's session. That record shows the model OpenCode routed to, not what a provider
+served under that ID.
 
 ## Delegation
 
@@ -75,77 +79,55 @@ containing this loaded skill, and `PROJECT_ROOT` to the actual reviewed project/
 the skill installation or an arbitrary directory that makes a path check pass. Use only bundled
 resources; missing assets are a blocked prerequisite, not a reason to borrow a checkout copy.
 
-For native diff consideration, `CAPABILITIES` must name a real, project-contained snapshot of
-current host descriptors, loaded provenance, tools and effective reviewer bindings. Config and
-capability paths must resolve inside the explicit project root without escaping via symlinks.
+Neither operation has an oh-my-openagent (OMO) target, so review needs no capability snapshot
+or OMO lock. The resolver still validates the model selections and records `owned` /
+`owned_policy`, or `owned` / `disabled` with delegation off. Set `OPERATION` to `diff` (the
+default) or `plan`; the config path must resolve inside the explicit project root without
+escaping via symlinks:
 
 ```sh
 python3 "$TK_REVIEW_ROOT/scripts/tk-resolve.py" \
-  --skill tk-review --operation diff --project-root "$PROJECT_ROOT" \
-  --config "$PROJECT_ROOT/.thunderkit/config.json" --capabilities "$CAPABILITIES" --json
-```
-
-Plan review has no native target and needs no native capability snapshot:
-
-```sh
-python3 "$TK_REVIEW_ROOT/scripts/tk-resolve.py" \
-  --skill tk-review --operation plan --project-root "$PROJECT_ROOT" \
+  --skill tk-review --operation "$OPERATION" --project-root "$PROJECT_ROOT" \
   --config "$PROJECT_ROOT/.thunderkit/config.json" --json
 ```
 
-Only `diff` may use `omh:reviewer/omh-code-review`, in registry mode **`component`** on Hermes.
-Its package is `oh-my-hermes@2.0.3`, selector `reviewer/omh-code-review`, bare skill name
-`omh-code-review`, and manifest canonical name `code-review`. These identify different fields,
-not interchangeable invocation aliases. Require `tool:skill` and `model-binding:reviewers`.
-Verify the pinned package/source/root identity, loaded entrypoint and SHA-256 of **every** file
-in the registry provenance map, including `references/review-dispatch.md`, `review-response.md`,
-`smell-baseline.md` under that native skill and `guide/omh-routing/references/skill-common-rail.md`
-under the peer's skills root. The bundle root containing `manifest.json` is not `HERMES_HOME`.
-Present, loaded, source-compatible, model-bound and result-verified are separate checks; a
-quarantined skill, self-reported checksum or missing companion is not eligible.
+No OMO skill is this panel or a member of it. Do not alias OMO `review-work`, whose single gate
+reviewer is not a cross-family panel, to diff or plan review, and do not load an OMO skill to
+fill a missing reviewer or family. Preserve all requested selections and per-member
+associations; do not narrow the config to make a route qualify. A compatible same-family subset,
+including under `"all"`, cannot supply the missing independent family.
 
-On `delegate`, invoke only the verified categorized selector through the host's actual supported
-skill/reviewer channel, bound to the particular selected reviewer, with the common immutable
-target and read-only constraints. Preserve all requested selections and per-member associations;
-do not narrow the config to qualify a component. Hermes has no catalog Sol mapping. A compatible
-same-family native subset, including under `"all"`, cannot supply the missing independent family.
-Do not alias OMO `review-work`'s single gate-reviewer workflow to this panel or to plan review.
-
-Binding is required on **every** route, including owned/off/fallback. Verify a real read-only
-channel's effective provider/wire-model and supported effort against the selected catalog member
-before dispatch; a valid config or arbitrary root session is not binding. OMO `task()` has no
-model argument and `load_skills` only injects text; use proven effective agent/category mappings,
-not a prompt asking for a different model. Do not assume a live root changes after a config edit.
-Never change global settings, auth, providers, effort or fallback chains to make a route succeed.
-
-If an OMH channel uses `omh_delegate_route`, apply the common existing task-owned local-disk
-home, identical actual parent/dispatcher home, plugin, consent and set → dispatch → clear rules.
-Passing a different path does not rebind a running dispatcher. The controller owns routing;
-the read-only reviewer cannot reconfigure it. Otherwise use an already-proven nonmutating
-binding. If the host cannot enforce the component's read-only boundary, do not invoke it.
+Binding is required on **every** route. Verify a real read-only channel's effective
+provider/wire-model and supported effort against the selected catalog member before dispatch; a
+valid config or arbitrary root session is not binding. On OpenCode 2 a reviewer channel is a
+session whose effective model, through its agent or category mapping, is the selected member's
+catalog provider/model. OMO `task()` has no model argument and `load_skills` only injects text;
+use proven effective agent/category mappings, not a prompt asking for a different model. Do not
+assume a live root changes after a config edit. Never change global settings, auth, providers,
+effort or fallback chains to make a route succeed. Use an already-proven nonmutating binding:
+the controller owns routing, and the read-only reviewer cannot reconfigure it.
 
 Keep the resolver's fixed decision record unchanged, including requested/effective bindings,
 null pre-invocation observation, target, reason and evidence paths. Exit 0 is only a computed
 route; `blocked` or malformed input stops dispatch. Record later invocation failures/results
-separately rather than rewriting a `delegate` decision into a claimed completion.
+separately rather than rewriting the routing decision into a claimed completion.
 
 ## Fallback
 
-- `plan`, no enabled target, or `delegation: off`: use the owned independent-review procedure.
-  Off still validates choices but omits native capability discovery and peer invocation,
-  installation, doctor and native routing tools; the local resolver itself dispatches nothing.
-- A named native denial permits owned diff review only through proven selected read-only
-  channels with the same scope, evidence and family gates. Missing configuration, binding,
-  required reviewer or family remains blocked even if the resolver can compute an owned route.
-- Missing peer/runtime/tools/provenance: preserve the exact reason; provide operator guidance
-  without installations, logins, config repairs, guessed aliases or automatic substitutions.
+- `diff`, `plan` or `delegation: off`: use the owned independent-review procedure. Off still
+  validates choices but omits capability discovery and OMO invocation and installation; the
+  local resolver itself dispatches nothing.
+- Missing configuration, binding, required reviewer or family remains blocked even if the
+  resolver computed an owned route.
+- Missing runtime or tools: preserve the exact reason; provide operator guidance without
+  installations, logins, config repairs, guessed aliases or automatic substitutions.
 - On uncertain timeout/in-flight work, preserve captured session IDs, artifacts and partial
   output as unknown/unverified. Inspect the original session and reconcile ownership before
   any retry, replacement reviewer or fallback dispatch; do not create duplicate owners.
 
 Before transitions to `tk-router`, `tk-plan`, `tk-execute` or another sibling, check that the skill
 is actually available. If absent, name the missing prerequisite; never read a presumed sibling
-checkout path or install it implicitly. A component invocation adds no write, fix or ship authority.
+checkout path or install it implicitly. Review adds no write, fix or ship authority.
 
 ## Independent review
 

@@ -23,6 +23,26 @@
         }
       },
       {
+        "name": "diff review on OpenCode needs no capability snapshot or OMO lock",
+        "operation": "diff",
+        "config": "opencode",
+        "capabilities": null,
+        "expect": {
+          "decision": "owned",
+          "reason_code": "owned_policy",
+          "target_ecosystem": null,
+          "target_selector": null,
+          "target_mode": null,
+          "exit": 0,
+          "requested_bindings": {
+            "planner": "opus5",
+            "executors": ["fable51", "opus5"],
+            "reviewers": ["fable51", "opus5"]
+          }
+        },
+        "sections": ["Delegation", "Reviewer selection"]
+      },
+      {
         "name": "diff remains owned when no ecosystem is selected",
         "operation": "diff",
         "config": "owned",
@@ -152,7 +172,7 @@
       {
         "name": "review-work is not a plan operation alias",
         "operation": "review-work",
-        "config": "hermes",
+        "config": "opencode",
         "capabilities": null,
         "expect": {
           "decision": "blocked",
@@ -166,7 +186,7 @@
       {
         "name": "native code-review name is not a plan operation alias",
         "operation": "code-review",
-        "config": "hermes",
+        "config": "opencode",
         "capabilities": null,
         "expect": {
           "decision": "blocked",
