@@ -1,0 +1,32 @@
+{
+  "model": "scripted/m1",
+  "agents": ["OpenCode-Builder", "atlas", "build", "explore", "hephaestus", "librarian", "metis", "momus", "multimodal-looker", "oracle", "plan", "prometheus", "sisyphus", "sisyphus-junior"],
+  "categories": ["artistry", "deep", "quick", "ultrabrain", "unspecified-high", "unspecified-low", "visual-engineering", "writing"],
+  "agent": "build",
+  "prompts": {
+    "ultrawork": "ultrawork: outline the parser change.",
+    "todos": "Plan the parser work as two todos, then stop."
+  },
+  "todos": [
+    { "content": "Write the parser", "priority": "high" },
+    { "content": "Test the parser", "priority": "medium" }
+  ],
+  "replies": {
+    "outlined": "Outlined; nothing to write yet.",
+    "stop": "Two todos written; stopping here.",
+    "done": "Both todos are done."
+  },
+  "omoLog": {
+    "ultrawork": "[keyword-detector] Ultrawork mode activated",
+    "countdown": "[todo-continuation-enforcer] Countdown started"
+  },
+  "toasts": {
+    "ultrawork": { "title": "Ultrawork Mode Activated", "message": "Runtime variant preserved. All agents at your disposal.", "variant": "success", "duration": 3000 },
+    "countdown": [
+      { "title": "Todo Continuation", "message": "Resuming in 2s... (2 tasks remaining)", "variant": "warning", "duration": 900 },
+      { "title": "Todo Continuation", "message": "Resuming in 1s... (2 tasks remaining)", "variant": "warning", "duration": 900 }
+    ]
+  },
+  "turnGapMs": 1500,
+  "quietMs": 5000
+}
