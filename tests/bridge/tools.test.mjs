@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { canonicalJson, checkArgs, inputSchema, registerStatusTool, registerToolDefinitions, registerTools, skillServed, v1Context, v2Result } from "../../opencode/bridge/tools.js";
+import { INTERRUPTED, canonicalJson, checkArgs, inputSchema, registerStatusTool, registerToolDefinitions, registerTools, skillServed, v1Context, v2Result } from "../../opencode/bridge/tools.js";
 
 const SCHEMA = "https://json-schema.org/draft/2020-12/schema";
 
@@ -173,6 +173,36 @@ test("oh-my-openagent's tools replace OpenCode's of the same name as direct tool
   assert.equal(calls.length, 1, "an invalid call never reaches the tool");
   assert.deepEqual(await tools.get("look_at").execute({ file: "a.png" }, context), { content: "an image", metadata: { title: "Looked" } });
   assert.deepEqual(logged, ["registered 2 oh-my-openagent tools (replacing glob): glob, look_at"]);
+});
+
+test("a call the user stops ends as an error at once, whether or not the tool hears the stop", async () => {
+  const { ctx, tools } = fakeTools([]);
+  /** @type {AbortSignal[]} */
+  const heard = [];
+  const omo = {
+    // Never settles and never reads its abort signal.
+    deaf: { description: "Wait", args: {}, execute: () => new Promise(() => {}) },
+    // Reads its abort signal and stops with its own error, later than the stop.
+    listening: { description: "Wait", args: {}, execute: (/** @type {any} */ _args, /** @type {any} */ context) => new Promise((_resolve, reject) => { heard.push(context.abort); context.abort.addEventListener("abort", () => setTimeout(() => reject(new Error("stopped by the tool")), 50)); }) },
+    quick: { description: "Answer", args: {}, execute: async () => "done" },
+  };
+  await registerTools(/** @type {any} */ (ctx), /** @type {any} */ (omo), () => {});
+  for (const name of ["deaf", "listening"]) {
+    const { context, controller, state } = callContext();
+    const running = tools.get(name).execute({}, context);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.ok(state.signalReads >= 1, `${name}: the call takes part in OpenCode's cooperative stop`);
+    controller.abort();
+    await assert.rejects(running, (/** @type {any} */ error) => error.message === INTERRUPTED, `${name} ends as an error`);
+  }
+  assert.equal(heard.length, 1);
+  const { context, controller } = callContext();
+  const answered = await tools.get("quick").execute({}, context);
+  controller.abort();
+  assert.deepEqual(answered, { content: "done" });
+  const stopped = callContext();
+  stopped.controller.abort();
+  await assert.rejects(tools.get("quick").execute({}, stopped.context), /Tool execution interrupted/, "a call stopped before it ran ends as an error");
 });
 
 test("oh-my-openagent's tool.definition hook rewrites the definitions it changes", async () => {

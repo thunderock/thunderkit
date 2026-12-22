@@ -4,7 +4,8 @@
 // tool definitions through `tool.definition`. The bridge does the same through OpenCode 2's tool editor: the
 // arguments become a JSON Schema input and each call is checked by them first, the tool stays out of Code Mode
 // (OpenCode 2 keeps plugin tools from the model behind it otherwise), the call gets an OpenCode 1.x tool context,
-// and the result takes OpenCode 2's shape.
+// and the result takes OpenCode 2's shape. A call the user stops ends as an error at once, as OpenCode 1.x reported a
+// stopped call, so the after-hooks see it.
 import { createHash } from "node:crypto";
 import { v2Action } from "./names.js";
 
@@ -21,6 +22,9 @@ import { v2Action } from "./names.js";
 /** @typedef {{ list: () => Promise<readonly Listed[]>, transform: (edit: (editor: ToolEditor) => void) => Promise<unknown> }} ToolDomain */
 /** @typedef {(input: { sessionID: string, agent?: string, action: string, resources: string[], save?: string[], metadata?: Record<string, unknown>, source?: { type: "tool", messageID: string, id: string } }) => Promise<void>} Assert */
 /** @typedef {{ directory: string, worktree: string }} Location */
+
+/** What OpenCode 2 tells the model about a tool call stopped before it ended. */
+export const INTERRUPTED = "Tool execution interrupted";
 
 /** @param {unknown} error */
 const reason = (error) => (error instanceof Error ? error.message : String(error));
@@ -85,8 +89,7 @@ export async function checkArgs(name, args, input) {
 
 /**
  * The OpenCode 1.x tool context for one call: session, message, agent and call ids, the plugin's directories, the
- * call's abort signal (read on demand: a tool that reads it takes part in OpenCode 2's cooperative stop), `metadata`
- * as progress updates and `ask` as a check of the session's permission rules.
+ * call's abort signal, `metadata` as progress updates and `ask` as a check of the session's permission rules.
  * @param {CallContext} context @param {Location} location @param {Assert} assert @param {(message: string) => void} log
  */
 export function v1Context(context, location, assert, log) {
@@ -135,6 +138,21 @@ export function v2Result(result) {
 }
 
 /**
+ * A tool call's outcome, or an error once the call's signal aborts. Reading the signal makes the call take part in
+ * OpenCode 2's cooperative stop, so the error is reported as the call's result and the after-hooks run; a tool that
+ * keeps running after the stop is no longer waited for.
+ * @template T @param {Promise<T>} call @param {AbortSignal} signal @returns {Promise<T>}
+ */
+export function untilStopped(call, signal) {
+  return new Promise((resolve, reject) => {
+    const stop = () => reject(new Error(INTERRUPTED));
+    if (signal.aborted) stop();
+    signal.addEventListener("abort", stop, { once: true });
+    call.then(resolve, reject).finally(() => signal.removeEventListener("abort", stop));
+  });
+}
+
+/**
  * Register oh-my-openagent's tools with OpenCode. Each replaces a tool registered under its name, as under OpenCode
  * 1.x; OpenCode runs the edit whenever it builds its tool list, and reads each description there.
  * @param {{ location: { directory: string, project?: { directory: string } }, tool: ToolDomain, permission: { assert: Assert } }} ctx
@@ -149,7 +167,10 @@ export async function registerTools(ctx, tools, log) {
   for (const [name, tool] of Object.entries(tools)) {
     const args = tool.args ?? {};
     /** @type {Info["execute"]} */
-    const execute = async (input, context) => v2Result(await tool.execute(await checkArgs(name, args, input), v1Context(context, location, assert, log)));
+    const execute = async (input, context) => {
+      const checked = await checkArgs(name, args, input);
+      return v2Result(await untilStopped(Promise.resolve(tool.execute(checked, v1Context(context, location, assert, log))), context.signal));
+    };
     definitions.push({ name, tool, input: await inputSchema(args), execute });
   }
   const before = new Set((await ctx.tool.list()).map((listed) => listed.id));
