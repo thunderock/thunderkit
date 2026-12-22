@@ -6,6 +6,13 @@ import { createServer } from "node:http";
 
 const TITLE_PROMPT = "You name conversations";
 
+/**
+ * The scripted model as an OpenCode 2 provider configuration declares it (`providers.scripted.models`): `m1`, with a
+ * `high` variant whose requests carry `scripted_variant: "high"` in their body, so a test can tell the variant a
+ * recorded request used.
+ */
+export const SCRIPTED_MODELS = { m1: { name: "m1", variants: [{ id: "high", body: { scripted_variant: "high" } }] } };
+
 /** @typedef {{ method: string, path: string, body: any, kind: "chat" | "title" | "other" }} Recorded */
 /** A reply: text, or one call of a tool with its input. @typedef {{ text?: string, tool?: string, input?: unknown }} Reply */
 
