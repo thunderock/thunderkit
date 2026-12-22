@@ -1,7 +1,7 @@
 ---
 name: tk-fast
 description: "Use when a change is trivial and local (a typo, a rename, a one-line fix, a config value): edit inline in the current session with no model selection, plan, subagents or review, run the targeted test and make one atomic commit; escalate to tk-quick when it stops being trivial."
-compatibility: "Any host with a skill loader, a shell and git; Python 3.11+ for the bundled resolver. On Claude Code, Codex, Copilot and other GSD hosts the locked GSD gsd-fast skill is used when installed; OpenCode and Hermes use the owned inline path."
+compatibility: "OpenCode 2 with a shell and git; Python 3.11+ for the bundled resolver. No oh-my-openagent skill is a fast-edit target, so the edit always runs inline in the current session."
 metadata:
   thunderkit-role: "fast"
   thunderkit-tier: "execute"
@@ -37,19 +37,18 @@ Report the escalation with the files touched so far; do not commit partial work.
 
 ## Delegation
 
-On Claude Code, Codex, Copilot and other GSD hosts the only native target is GSD `gsd-fast`
-(`thunderkit-delegates: gsd:gsd-fast`). It needs no GSD project under `.planning/` and binds no
-model class. Check the route first:
+`tk-fast` delegates nothing (`thunderkit-delegates: none`). oh-my-openagent ships no fast-edit
+skill, so the registry declares no target for `edit` and the current session does the work. Do not
+hand the edit to an OMO agent or `task()`. Check the route first:
 
 ```
-python3 scripts/tk-resolve.py --skill tk-fast --operation edit --config .thunderkit/config.json --capabilities <snapshot> --lock .thunderkit/peers.lock.json --json
+python3 scripts/tk-resolve.py --skill tk-fast --operation edit --config .thunderkit/config.json --json
 ```
 
-`delegate` means hand the task to `gsd-fast` and keep this skill's scope and escalation rules.
-`fallback` means use the inline procedure below. `blocked` means stop and report the reason.
-OpenCode and Hermes have no fast target, so the resolver returns `fallback` / `unsupported_host`
-there. A missing lock returns `peer_unlocked`: print `npx thunderkit peers --host <host>` and use
-the fallback. The resolver result is a routing decision, not evidence that an edit happened.
+`owned` / `owned_policy`, or `owned` / `disabled` with `delegation: off`, means use the inline
+procedure below. `blocked` means stop and report the reason. With no target to qualify, the route
+needs no capability snapshot and no OMO lock. The resolver result is a routing decision, not
+evidence that an edit happened.
 
 ## Fallback
 
@@ -72,5 +71,5 @@ change: <one sentence>
 files: <paths>
 check: <command> -> <exit code>
 commit: <sha> <subject> | none (escalated)
-route: delegate gsd-fast | inline (<reason_code>) | escalated -> tk-quick
+route: inline (<reason_code>) | escalated -> tk-quick
 ```

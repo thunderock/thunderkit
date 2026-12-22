@@ -21,6 +21,19 @@
           "thunderkit-delegates": "none",
           "thunderkit-contract": "1"
         }
+      },
+      {
+        "name": "delegation off keeps the edit inline",
+        "operation": "edit",
+        "config": "delegation_off",
+        "capabilities": null,
+        "expect": {
+          "decision": "owned",
+          "reason_code": "disabled",
+          "target_ecosystem": null,
+          "target_selector": null,
+          "exit": 0
+        }
       }
     ],
     "failure": [
