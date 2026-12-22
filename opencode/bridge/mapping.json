@@ -35,7 +35,7 @@
       "session.summarize": "unmapped",
       "session.todo": "bridged",
       "session.update": "bridged",
-      "tui.showToast": "unmapped"
+      "tui.showToast": "bridged"
     },
     "events": {
       "message.part.delta": "bridged",

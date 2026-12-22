@@ -1,7 +1,12 @@
 // @ts-check
-// Thunderkit's OpenCode 2 terminal-client plugin; it registers nothing yet.
+// Thunderkit's OpenCode 2 terminal-UI plugin: it shows oh-my-openagent's toasts, which the server plugin publishes as
+// RPC events because OpenCode 2 lets only terminal-UI plugins show toasts.
+import { showToasts } from "./bridge/toasts.js";
 
 export default {
   id: "thunderkit",
-  setup() {},
+  /** @param {Parameters<typeof showToasts>[0]} ctx */
+  setup(ctx) {
+    return showToasts(ctx);
+  },
 };

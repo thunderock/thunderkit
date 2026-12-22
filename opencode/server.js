@@ -6,7 +6,8 @@
 // among them; its tmux panes stay off), registers its agents with their settings and permissions, its prompt and
 // request hooks (on every session, OpenCode's own agents included), its commands (each running its
 // `command.execute.before` hooks), its MCP servers, its skills, its tools (its `task` in place of OpenCode's
-// `subagent`) and its tool hooks (on every tool call, OpenCode's own included), and Thunderkit's status tool.
+// `subagent`) and its tool hooks (on every tool call, OpenCode's own included), and Thunderkit's status tool. Its toasts
+// go out as RPC events, which Thunderkit's terminal-UI plugin (`tui.js`) shows.
 import { registerAgents } from "./bridge/agents.js";
 import { registerCommands } from "./bridge/commands.js";
 import { registerEvents } from "./bridge/events.js";
@@ -16,6 +17,7 @@ import { registerOmoSkills } from "./bridge/omo-skills.js";
 import { registerSessionHooks } from "./bridge/session-hooks.js";
 import { createSessionControl, forgetDeletedSessions, registerPromptSystems, withoutTmuxPane } from "./bridge/subagents.js";
 import { createTodoStore, eventPublisher, forgetDeletedTodos, registerTodoTools } from "./bridge/todos.js";
+import { registerToasts } from "./bridge/toasts.js";
 import { registerToolHooks } from "./bridge/tool-hooks.js";
 import { registerStatusTool, registerToolDefinitions, registerTools, skillServed } from "./bridge/tools.js";
 import { createTranscript } from "./bridge/transcript.js";
@@ -30,7 +32,7 @@ const BRIDGED_CONFIG = new Set(["agent", "command", "default_agent", "mcp", "per
 
 export default {
   id: "thunderkit",
-  /** @param {Parameters<typeof v1Input>[0] & Parameters<typeof registerSkills>[0] & Parameters<typeof registerPromptSystems>[0] & Parameters<typeof registerAgents>[0] & Parameters<typeof registerSessionHooks>[0] & Parameters<typeof registerCommands>[0] & Parameters<typeof registerMcpServers>[0] & Parameters<typeof registerOmoSkills>[0] & Parameters<typeof registerTools>[0] & Parameters<typeof registerToolHooks>[0] & Parameters<typeof registerEvents>[0] & Parameters<typeof registerTodoTools>[0] & { storage: Parameters<typeof createTodoStore>[0] }} ctx */
+  /** @param {Parameters<typeof v1Input>[0] & Parameters<typeof registerSkills>[0] & Parameters<typeof registerPromptSystems>[0] & Parameters<typeof registerAgents>[0] & Parameters<typeof registerSessionHooks>[0] & Parameters<typeof registerCommands>[0] & Parameters<typeof registerMcpServers>[0] & Parameters<typeof registerOmoSkills>[0] & Parameters<typeof registerTools>[0] & Parameters<typeof registerToolHooks>[0] & Parameters<typeof registerEvents>[0] & Parameters<typeof registerTodoTools>[0] & Parameters<typeof registerToasts>[0] & { storage: Parameters<typeof createTodoStore>[0] }} ctx */
   async setup(ctx) {
     await registerSkills(ctx, log);
     const transcript = createTranscript();
@@ -42,9 +44,11 @@ export default {
     /** @type {() => Promise<void>} */
     let stopEvents = async () => {};
     try {
+      // oh-my-openagent shows toasts while it loads (notices about its configuration), so their channel comes first.
+      const toasts = await registerToasts(ctx, log);
       // oh-my-openagent's tmux panes would show child sessions through OpenCode 1.x's `opencode attach`, which OpenCode
       // 2 lacks: it loads without the pane it would split, so it opens none.
-      const omo = await withoutTmuxPane(() => loadOmo(v1Input(ctx, log, { transcript, serverUrl: responder.url, todos, sessions }), log), log);
+      const omo = await withoutTmuxPane(() => loadOmo(v1Input(ctx, log, { transcript, serverUrl: responder.url, todos, sessions, toasts }), log), log);
       const location = { directory: ctx.location.directory, worktree: ctx.location.project?.directory ?? ctx.location.directory };
       stopEvents = registerEvents(ctx, forgetDeletedSessions(forgetDeletedTodos(omo.hooks.event, todos, log), sessions), transcript, location, log);
       // OpenCode 1.x handed each plugin's `config` hook its configuration to extend; oh-my-openagent's writes into an
