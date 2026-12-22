@@ -1,7 +1,8 @@
 // @ts-check
 // A scripted OpenAI-compatible chat endpoint for OpenCode 2 end-to-end tests: it records every request and answers
-// each chat request with a scripted reply, streamed as text or as one tool call. OpenCode names each new session
-// through a separate title request, which gets its own reply.
+// each chat request with a scripted reply, streamed as text or as one tool call, or leaves it stalled: no answer until
+// the client goes away or the provider closes. OpenCode names each new session through a separate title request,
+// which gets its own reply.
 import { createServer } from "node:http";
 
 const TITLE_PROMPT = "You name conversations";
@@ -13,8 +14,11 @@ const TITLE_PROMPT = "You name conversations";
  */
 export const SCRIPTED_MODELS = { m1: { name: "m1", variants: [{ id: "high", body: { scripted_variant: "high" } }] } };
 
-/** @typedef {{ method: string, path: string, body: any, kind: "chat" | "title" | "other" }} Recorded */
-/** A reply: text, or one call of a tool with its input. @typedef {{ text?: string, tool?: string, input?: unknown }} Reply */
+/**
+ * A recorded request; a stalled one is marked `stalled`, and `aborted` once its client went away before an answer.
+ * @typedef {{ method: string, path: string, body: any, kind: "chat" | "title" | "other", stalled?: boolean, aborted?: boolean }} Recorded
+ */
+/** A reply: text, one call of a tool with its input, or a stall. @typedef {{ text?: string, tool?: string, input?: unknown, stall?: boolean }} Reply */
 
 /** @param {any} body */
 function isTitle(body) {
@@ -86,6 +90,12 @@ export async function startScriptedProvider({ port, replies, reply = replies ? s
       const chatIndex = chats().length;
       const scripted = recorded.kind === "title" ? "Scripted session" : reply(recorded, chatIndex);
       const answer = typeof scripted === "string" ? { text: scripted } : scripted;
+      if (answer.stall === true) {
+        // Stalled: nothing is sent, so the request stays open until the client goes away.
+        recorded.stalled = true;
+        res.once("close", () => { if (!res.writableEnded) recorded.aborted = true; });
+        return;
+      }
       if (body?.stream !== true) {
         json(res, completion(answer, chatIndex, false));
         return;
@@ -104,6 +114,7 @@ export async function startScriptedProvider({ port, replies, reply = replies ? s
     requests,
     chats,
     titles: () => requests.filter((r) => r.kind === "title"),
+    stalled: () => requests.filter((r) => r.stalled === true),
     close: () => new Promise((resolve) => {
       server.closeAllConnections();
       server.close(() => resolve(undefined));
