@@ -1,0 +1,9 @@
+{
+  "agent": "build",
+  "prompt": "Plan this change with oh-my-openagent's ulw-plan skill, then check it with its security-review skill.",
+  "replies": [
+    { "tool": "skill", "input": { "id": "ulw-plan" } },
+    { "tool": "skill", "input": { "id": "security-review" } },
+    { "text": "Loaded ulw-plan and security-review." }
+  ]
+}
