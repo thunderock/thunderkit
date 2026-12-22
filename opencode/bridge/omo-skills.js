@@ -44,13 +44,20 @@ function skillInfo(id, path, text) {
 }
 
 /**
- * Every skill oh-my-openagent's package ships: each directory with a SKILL.md under the skills directory of the
- * oh-my-opencode runtime that the installed oh-my-openagent depends on.
+ * The skills directory of the oh-my-opencode runtime that the installed oh-my-openagent depends on.
+ * @returns {string}
+ */
+function packagedDir() {
+  const runtime = createRequire(require.resolve("oh-my-openagent/package.json")).resolve("oh-my-opencode/package.json");
+  return join(dirname(runtime), "packages", "shared-skills", "skills");
+}
+
+/**
+ * Every skill oh-my-openagent's package ships: each directory with a SKILL.md under its skills directory.
+ * @param {string} dir
  * @returns {OmoSkill[]}
  */
-function packagedSkills() {
-  const runtime = createRequire(require.resolve("oh-my-openagent/package.json")).resolve("oh-my-opencode/package.json");
-  const dir = join(dirname(runtime), "packages", "shared-skills", "skills");
+function packagedSkills(dir) {
   return readdirSync(dir)
     .filter((id) => existsSync(join(dir, id, "SKILL.md")))
     .map((id) => {
@@ -90,17 +97,27 @@ async function sourceSkills(url) {
 }
 
 /**
- * Register oh-my-openagent's skills with OpenCode: those its package ships and those its `config` hook publishes
- * through `skills.urls`. A source that cannot be read and any other `skills` setting are reported. A skill with
- * the id of one registered earlier replaces it; one OpenCode registers later replaces oh-my-openagent's.
+ * Register oh-my-openagent's skills with OpenCode: those its package ships, less those its configuration disables
+ * (as under OpenCode 1.x, where only its own `skill` tool served them), and those its `config` hook publishes
+ * through `skills.urls`. A source that cannot be read and any other `skills` setting are reported. A skill with the
+ * id of one registered earlier replaces it; one OpenCode registers later replaces oh-my-openagent's.
  * @param {{ skill: { transform: (edit: (editor: SkillEditor) => void) => Promise<unknown> } }} ctx
  * @param {{ skills?: { urls?: string[], [key: string]: unknown } }} config the 1.x configuration after oh-my-openagent's `config` hook
  * @param {(message: string) => void} log
+ * @param {{ dir?: string, served?: (name: string) => Promise<boolean> }} [options] the shipped skills directory (default: the installed package's), and whether oh-my-openagent serves a skill
  */
-export async function registerOmoSkills(ctx, config, log) {
+export async function registerOmoSkills(ctx, config, log, { dir = packagedDir(), served = async () => true } = {}) {
   const { urls = [], ...other } = config.skills ?? {};
   if (Object.keys(other).length > 0) log(`oh-my-openagent skill settings not bridged: ${Object.keys(other).join(", ")}`);
-  const packaged = packagedSkills();
+  /** @type {OmoSkill[]} */
+  const packaged = [];
+  /** @type {string[]} */
+  const disabled = [];
+  for (const skill of packagedSkills(dir)) {
+    if (await served(skill.info.name)) packaged.push(skill);
+    else disabled.push(skill.info.id);
+  }
+  if (disabled.length > 0) log(`oh-my-openagent skills its configuration disables, not registered: ${disabled.join(", ")}`);
   /** @type {OmoSkill[]} */
   const published = [];
   for (const url of urls) {
