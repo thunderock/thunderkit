@@ -24,11 +24,14 @@ const prompt = "Say hello from the build agent.";
 
 before(async () => {
   const scratch = mkdtempSync(join(process.env.THUNDERKIT_E2E_TMPDIR ?? tmpdir(), "b0-load-"));
+  run.scratch = scratch;
   const packed = JSON.parse(execFileSync("npm", ["pack", "--json", "--ignore-scripts", "--pack-destination", scratch], { cwd: repo, encoding: "utf8" }));
   const provider = await startScriptedProvider({ port: base });
+  run.provider = provider;
   const registry = await startRegistry({ port: base + 1, packages: [{ manifest, tarball: join(scratch, packed[0].filename) }] });
+  run.registry = registry;
   const sandbox = createSandbox({ plugins: [`thunderkit@${manifest.version}`], providerUrl: provider.url, registry: registry.url });
-  run = { scratch, provider, registry, sandbox };
+  run.sandbox = sandbox;
   const server = await startServer(sandbox, { port: base + 2 });
   run.server = server;
   run.loaded = await waitForLog(server.log, /\[thunderkit\] oh-my-openagent (\S+) loaded: (\d+) hook kinds \[([^\]]*)\]; (\d+) tools; registered with OpenCode: (\w+)/, 600_000);

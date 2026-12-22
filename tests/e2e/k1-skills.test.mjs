@@ -91,11 +91,14 @@ async function startScenarioProvider({ port, replies }) {
 
 before(async () => {
   const scratch = mkdtempSync(join(process.env.THUNDERKIT_E2E_TMPDIR ?? tmpdir(), "skills-e2e-"));
+  run.scratch = scratch;
   const packed = JSON.parse(execFileSync("npm", ["pack", "--json", "--ignore-scripts", "--pack-destination", scratch], { cwd: repo, encoding: "utf8" }));
   const provider = await startScenarioProvider({ port: base, replies: scenario.replies });
+  run.provider = provider;
   const registry = await startRegistry({ port: base + 1, packages: [{ manifest, tarball: join(scratch, packed[0].filename) }] });
+  run.registry = registry;
   const sandbox = createSandbox({ plugins: [`thunderkit@${manifest.version}`], providerUrl: provider.url, registry: registry.url });
-  run = { scratch, provider, registry, sandbox };
+  run.sandbox = sandbox;
   const server = await startServer(sandbox, { port: base + 2 });
   run.server = server;
   // The plugin registers its skills before it loads oh-my-openagent, whose load line ends its setup.
