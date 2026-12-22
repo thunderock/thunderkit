@@ -5,7 +5,7 @@
       "chat.headers": "bridged",
       "chat.message": "partial",
       "chat.params": "bridged",
-      "command.execute.before": "unmapped",
+      "command.execute.before": "partial",
       "config": "partial",
       "dispose": "unmapped",
       "event": "bridged",
