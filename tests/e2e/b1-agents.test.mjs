@@ -15,7 +15,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createSandbox, opencodeBinary, sandboxEnv, startServer, waitForLog } from "./harness/opencode-sandbox.mjs";
 import { startRegistry } from "./harness/registry.mjs";
-import { startScriptedProvider } from "./harness/scripted-provider.mjs";
+import { SCRIPTED_MODELS, startScriptedProvider } from "./harness/scripted-provider.mjs";
 import { connect } from "./harness/session.mjs";
 
 const repo = fileURLToPath(new URL("../../", import.meta.url));
@@ -32,6 +32,14 @@ const userConfig = {
   agents: Object.fromEntries(scenario.agents.map((/** @type {string} */ name) => [name, { model: scenario.model, ...scenario.user.agents?.[name] }])),
   categories: Object.fromEntries(scenario.categories.map((/** @type {string} */ name) => [name, { model: scenario.model }])),
 };
+
+/**
+ * The scripted model with an output limit above every agent's `maxTokens`. oh-my-openagent's request hook lowers an
+ * agent's `maxTokens` to the model's output limit, which it reads from its provider cache. OpenCode 2 gives a model
+ * without a configured limit an output limit of 32000 where OpenCode 1.x gave it none, so without this limit the hook
+ * would lower the default agent's 64000 and the request would not show what the config hook returned.
+ */
+const models = { ...SCRIPTED_MODELS, m1: { ...SCRIPTED_MODELS.m1, limit: { context: 200000, output: 128000 } } };
 
 /** Runs oh-my-openagent's `config` hook through the installed bridge's loader and writes the result to OUT. */
 const DRIVER = `
@@ -76,7 +84,9 @@ const framed = (text) => text.replace(FRAME, (_frame, first) => `<omo-model-core
  */
 async function observe(label, prompts) {
   const entry = run.server.log().match(/msg="loading plugin" id=\S+ entrypoint=file:\/\/(\S+)/)[1];
-  const dirs = Object.fromEntries(["data", "cache", "state", "tmp"].map((name) => [name, join(run.scratch, `${label}-${name}`)]));
+  // The reference reads the server's oh-my-openagent cache (its provider cache among it), and keeps its own data,
+  // state and temporary files.
+  const dirs = Object.fromEntries(["data", "state", "tmp"].map((name) => [name, join(run.scratch, `${label}-${name}`)]));
   for (const dir of Object.values(dirs)) mkdirSync(dir, { recursive: true });
   const driver = join(run.scratch, "omo-config.mjs");
   writeFileSync(driver, DRIVER);
@@ -112,7 +122,7 @@ before(async () => {
   const packed = JSON.parse(execFileSync("npm", ["pack", "--json", "--ignore-scripts", "--pack-destination", run.scratch], { cwd: repo, encoding: "utf8" }));
   run.provider = await startScriptedProvider({ port: base });
   run.registry = await startRegistry({ port: base + 1, packages: [{ manifest, tarball: join(run.scratch, packed[0].filename) }] });
-  run.sandbox = createSandbox({ plugins: [`thunderkit@${manifest.version}`], providerUrl: run.provider.url, registry: run.registry.url, omo: userConfig });
+  run.sandbox = createSandbox({ plugins: [`thunderkit@${manifest.version}`], providerUrl: run.provider.url, registry: run.registry.url, omo: userConfig, models });
   run.server = await startServer(run.sandbox, { port: base + 2 });
   // The bridge registers the agents right after oh-my-openagent's load line, which ends the package install.
   await waitForLog(run.server.log, LOADED, 600_000);
