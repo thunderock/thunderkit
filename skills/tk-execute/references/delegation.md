@@ -1,7 +1,7 @@
 # Native-peer delegation
 
 [dependencies.json](dependencies.json) is the authoritative operation and target map.
-`omo`, `omh` and `gsd` are the peer ecosystems, one required per host (Hermes: `omh`, OpenCode: `omo`, every other host: `gsd`); the distribution CLI is not a peer.
+`omo` (oh-my-openagent) is the only peer ecosystem and OpenCode the only host; the distribution CLI is not a peer.
 Resolve a target by `(ecosystem, selector)`, never by an unqualified skill name.
 Targets are alternatives for a compatible host, not an instruction to run every peer.
 
@@ -25,13 +25,18 @@ Targets are alternatives for a compatible host, not an instruction to run every 
 7. Record the decision, scope, and evidence; then invoke only an eligible target.
    Check returned evidence before accepting completion or handing ownership back.
 
-`tool:skill` means the host's verified native skill-loading capability.
+`tool:skill` means the host's verified native skill-loading capability. Every other
+`tool:<name>` names an OMO tool the target's pinned skill calls in its `SKILL.md` or in a
+file under its `references/` directory, which the skill loads: for example `task`,
+`call_omo_agent`, `background_output` or `look_at`. OpenCode 2 lists those tools only once
+Thunderkit's bridge has registered them, so a target with a required tool missing from the
+capability snapshot's `tools` is `fallback` / `capability_missing`. Handoff targets fall back
+too: the tool gate runs before the binding gates, whose denials block a handoff.
 `model-binding:<class>` requires the project's selected class to be enforceable.
 `delivery:disabled` requires the execution opt-out below; `user-request:explicit`
 requires the user's actual missing-session lookup request, not inferred interest.
 `runtime_home:isolated` requires the task-owned home described below.
-Installation and doctor hints are operator instructions, never automatic actions.
-In particular, `omh doctor` may record local state and is not a read-only probe.
+Installation hints are operator instructions, never automatic actions.
 
 ## Decisions and reasons
 
@@ -49,7 +54,8 @@ In particular, `omh doctor` may record local state and is not a read-only probe.
 | `disabled` | Configuration explicitly turns delegation off. |
 | `peer_missing` | The pinned peer or its required installed skill is absent. |
 | `unsupported_host` | The active host is outside the peer's declared host set. |
-| `version_mismatch` | The installed version differs from the exact pin. |
+| `peer_unlocked` | No usable project lock covers the target's provenance files. |
+| `version_mismatch` | The loaded peer version differs from the locked version. |
 | `source_mismatch` | Loaded path, fingerprint, package source, or identity differs from the pin. |
 | `capability_missing` | A required tool, runtime, binding mechanism, or safety control is absent. |
 | `model_mismatch` | Requested, effective, or observed model choices disagree without approval. |
@@ -64,10 +70,10 @@ An approved model substitution must be named and recorded, never made silently.
 
 ## Provenance is mandatory
 
-The **loaded skill path + fingerprint + package version must match the pin**.
+The **loaded skill path + fingerprint + package version must match the project's lock**.
 Capture package identity, resolved loaded path, and a content fingerprint tied to the
-pinned package integrity and source, including `source_commit` when declared.
-An installed package name or a successful doctor report alone does not prove readiness.
+locked version and the pinned source; a reported `source_commit` must equal the lock's `git_head`.
+An installed package name alone does not prove readiness.
 A same-name skill from another source is **not ready**, even if its text looks similar.
 Missing proof is `missing_evidence`; contradictory proof is `source_mismatch`.
 
@@ -75,53 +81,37 @@ Every native target carries a `provenance` object with exactly these three keys:
 
 | Key | Meaning |
 |---|---|
-| `root_kind` | `package` (OMO: the extracted npm `package/` directory) or `omh` (the OMH bundle home containing both `manifest.json` and `skills/`). |
-| `entrypoint` | Root-relative POSIX path of the target's `SKILL.md`; it must appear in `files`. |
-| `files` | Root-relative POSIX path → lowercase SHA-256 of the exact deployed bytes for the entrypoint and every required companion. |
+| `root_kind` | `package`: the files live in the pin's identity package. |
+| `entrypoint` | Identity-package-relative POSIX path of the target's `SKILL.md`; it must appear in `files`. |
+| `files` | Identity-package-relative POSIX paths of the entrypoint and every required companion. |
 
-Every OMH target also carries **target-level** `canonical_name`: the source-derived
-catalog identity recorded as `name` in `manifest.json`, not the categorized directory
-label. Reject missing, misplaced, or incorrect identities; neither `canonical_name`
-nor `native_roles` belongs inside `provenance`. OMO targets have no `canonical_name`.
-
-Fingerprints in `files` come from the integrity-verified published artifacts: the OMO
-tarball checked against `integrity`, and deployed Markdown from the pinned OMH wheel.
-They are never a capability snapshot,
-an installed copy, or a manifest's self-reported hash. Compare the real bytes of every
-listed file, in place, against these values; a path that merely contains the package
-name, a `ready` flag, a null or missing hash, or a checksum that only matches itself is
-not evidence. Missing required files or an entrypoint found at another location block
-`delegate`; the shared rail is a required companion for every OMH target.
-Companions may be elsewhere inside the same trusted peer root, including another skill
-directory. Only the declared trusted companion map is eligible: reject unknown companions,
-traversal, absolute or escaping paths, and malformed hashes. A snapshot cannot declare its
-own additional trusted file. Unrelated files elsewhere in the peer root are not companions.
-
-OMO skills must come from the pinned package's `dist/skills/<skill_name>/SKILL.md`.
-Validate the root by reading its `package.json`: `name` and `version` must equal the pin
-before any file fingerprint is compared. The `files` set is the complete
-`dist/skills/<skill_name>/**` tree of the pinned release, so a missing script, reference,
-or attribution file is a mismatch even when `SKILL.md` matches.
-They load in-process through the host skill tool, not through `npx skills`.
+The peer root is the directory that holds `node_modules/`. `oh-my-openagent` depends on
+`oh-my-opencode` at its own version and the skills ship there, so the identity package is
+`node_modules/oh-my-opencode` and each entrypoint is `packages/shared-skills/skills/<skill_name>/SKILL.md`
+inside it. Validate the identity package by reading its `package.json`: `name` is
+`oh-my-opencode` and `version` equals the locked version before any file fingerprint is
+compared; a nested or symlinked package is a mismatch. The `files` set is the complete
+`packages/shared-skills/skills/<skill_name>/**` tree of the pinned release, so a missing
+script, reference, or attribution file is a mismatch even when `SKILL.md` matches.
+OMO skills load in-process through the host skill tool, not through `npx skills`.
 Thunderkit must not redistribute or relicense the OMO skill bodies.
 
-OMH's default bundle home is `~/.omh`, with `skills_root` at `~/.omh/skills` and identity
-file `~/.omh/manifest.json`. The provenance root is the **bundle home**, not `skills_root`
-and not the task's `HERMES_HOME`. Thus `skills/ultrawork/ulw-plan/SKILL.md` and
-`manifest.json` are both relative to the same root, without doubling `skills/`.
-Validate that manifest as the root identity: `schema_version` is `1`, `package` is
-`oh-my-hermes`, and `version` equals the pin. Each skill record carries `name`, `path`,
-`sha256`, and `source`. `path` is relative to `skills_dir` and includes the category but
-not the leading `skills/`; `source: builtin` names the installer mode and is never compared
-to the repository URL. `name` is the canonical catalog name (`ralplan`, `deep-interview`,
-`ultrawork`), not the directory label in `selector`; match records on target `canonical_name`
-and the categorized path together. A record's own `sha256` is untrusted until the file's
-real bytes hash to the pinned value.
-Its shared rail is `skills/guide/omh-routing/references/skill-common-rail.md` relative to
-the bundle home, or `guide/omh-routing/references/skill-common-rail.md` under `skills_root`.
-Keep the category in `selector`; `skill_name` remains the bare directory name.
-The two `ulw-plan` names belong to different packages and are not interchangeable:
-their entrypoint fingerprints, roots, and canonical identities all differ.
+Fingerprints come from the project's lock, `.thunderkit/peers.lock.json`, schema 2:
+`host` `opencode`, `peer` `omo`, `package` `oh-my-openagent`, `channel` `dist-tag:latest`,
+the locked `version`, its `git_head` (the 40-character lowercase commit the registry published
+for that version), `registry_integrity` (empty or an sha512 SRI string), `locked_at`, the
+absolute peer `root`, and `files`, mapping identity-package-relative paths to the lowercase
+SHA-256 of the installed bytes. The lock must cover every provenance file of the resolved
+target. Without a usable lock the route is `fallback` / `peer_unlocked`; a lock entry for a
+host or peer the registry no longer pairs is named in the route detail and not used.
+Fingerprints are never a capability snapshot or a self-reported hash. Compare the real
+bytes of every listed file, in place, against the locked values; a path that merely contains
+the package name, a `ready` flag, a null or missing hash, or a checksum that only matches
+itself is not evidence. Missing required files or an entrypoint found at another location
+block `delegate`. Only the declared trusted companion map is eligible: reject unknown
+companions, traversal, absolute or escaping paths, and malformed hashes. A snapshot cannot
+declare its own additional trusted file. Unrelated files elsewhere in the peer root are not
+companions.
 Artifact provenance proves which bytes a host loads; it does not prove that the host can
 run the skill. Native runtime readiness is a separate gate with its own evidence.
 
@@ -133,21 +123,17 @@ Preserve one selected planner, ordered executor/reviewer selections, and reviewe
 Record requested choices, effective host mapping, and models observed in runtime evidence.
 Prompt text, suggested model names, and selected skill text are not binding evidence.
 
-The four planning/execution handoffs declare `native_roles` at target level:
+The two planning/execution handoffs declare `native_roles` at target level:
 
 | Target | Native role slot → selected class |
 |---|---|
 | OMO `ulw-plan` | root → planner; explore, librarian, metis → executors; momus, oracle → reviewers |
-| OMH `ultrawork/ulw-plan` | root → planner |
 | OMO `ulw-execute` | root, worker, explore, librarian → executors; gate-reviewer → reviewers |
-| OMH `ultrawork/ulw-work` | root, lane, verification → executors; code-review-gate → reviewers |
 
 For each of these targets, its `model-binding:*` class set must equal the values of
 `native_roles`. The roles themselves are required, not inferred from whatever requirements
-remain. Other targets have no role map. Components retain their declared class checks,
-including planner for `tk-grill interview` and executors for `tk-learn discover`.
-OMH planning's critic is a view within the same planner-bound session, not an independent
-reviewer. Bound native reviews **do not replace the later Thunderkit family gate**.
+remain. Other targets have no role map; each binds the classes its `model-binding:*`
+requirements name. Bound native reviews **do not replace the later Thunderkit family gate**.
 
 Before handoff, prove every declared slot from live host descriptors and effective
 configuration, including slots that might not run on this request. Record the descriptor,
@@ -167,29 +153,26 @@ are contract vocabulary, not invented commands: the snapshot identifies the real
 descriptor filling each slot. Do not assume a running root changes after a configuration
 edit; operator-approved native configuration or restart guidance is not live binding proof.
 
-OMH `omh_delegate_route` writes `delegation.*` in the **active Hermes home**.
-Use it only with an isolated, task-owned `HERMES_HOME` at:
-`<repo>/.thunderkit/runs/<run-id>/hermes-home`.
+Every slot binding in the snapshot has `method: configured`: the slot's effective native
+configuration, read from the live host, already names the selected model. No routing step
+changes a binding before dispatch, and any other method is `invalid_config`. Never mutate
+the user's global OpenCode configuration, copy auth files into the project, or set up a
+home silently.
+
+A target that requires `runtime_home:isolated` runs only with a task-owned home at
+`<repo>/.thunderkit/runs/<run-id>/home`.
 The **actual parent process and child dispatcher must already use the same string path**
 for that home; both observed paths must equal the verified `runtime_home`. Resolve the
 actual project boundary and prove that the home is an existing, non-symlink task directory
 on local disk inside it, with no symlink escape. A boolean claim, path substring, or two
-different strings resolving to one location is insufficient. Passing a different
-`hermes_home` to a routing tool does not change the dispatcher's active home.
-Require the matching OMH plugin, one controller owning the home, and live support for
-explicit per-lane provider, wire-model and supported-effort overrides. Use the native
-set → dispatch → clear sequence and permit no unapproved fallback chain. Never mutate
-shared `~/.hermes/config.yaml`, copy auth files into the project, or set up a home silently.
-If the already-configured isolated host is unavailable, use a safe fallback or block.
-This rule applies whenever the routing tool is used, including component calls;
-the OMH execution target additionally requires `runtime_home:isolated` unconditionally.
-Read-only components may consume already-proven bindings without calling that tool.
+different strings resolving to one location is insufficient.
+If the already-configured isolated home is unavailable, use a safe fallback or block.
 
 ## Exactly one workflow owner
 
 In `handoff` mode, the native target owns the full scoped workflow until it returns.
 Thunderkit supplies constraints and checks outputs, but does not run a competing loop.
-Keep native plans and approvals in `.omo/plans` or `.omh/plans`; respect each planner's
+Keep native plans and approvals in `.omo/plans`; respect the planner's
 write boundary. The controller may normalize references after the handoff, not instruct
 the native planner to write elsewhere. Execution remains a separate approved stage.
 In `component` mode, Thunderkit remains the owner: give a bounded read-only question
@@ -202,18 +185,15 @@ commits on the named feature integration branch. Local feature-branch integratio
 not remote delivery. Omitting flags alone is insufficient if
 the native workflow still publishes; refusal to honor the opt-out blocks that target.
 No delegated target gains delivery approval from readiness findings.
-OMH visual QA prepares/assesses; the wrapper collects captures and owns acceptance.
-OMH native debugging returns an investigation plan only, not a verified repair.
+OMO visual QA returns bounded findings; the wrapper collects captures and owns acceptance.
+OMO debugging returns root-cause evidence and verification results for Thunderkit to check.
 Session lookup runs only for explicit user-requested missing-session recovery;
 Thunderkit continues to own ordinary handoff save and restore.
 
 OMO's no-plan bootstrap is outside the qualified `execute` operation: require an approved
-plan rather than silently entering native planning. OMH's external-owner/`ulw-maestro`
-path and `durable_checkpoint`/`ulw-loop` path remain **unqualified** at this pin. Their
-conditional companions are deliberately absent from the trusted maps; a known path or
-user acceptance alone cannot qualify their bytes and capabilities. If any of these paths
-would be exercised, return `capability_missing` with fallback or blocked; do not invoke,
-install, or fabricate fingerprints for them.
+plan rather than silently entering native planning. If it would be exercised, return
+`capability_missing` with fallback or blocked; do not invoke, install, or fabricate
+fingerprints for it.
 
 An uncertain timeout is blocked/unknown, not permission to launch another owner or start
 the portable execution fallback. Inspect the captured native session before proceeding.
@@ -282,7 +262,8 @@ Every decision uses the fixed keys below with `schema_version: 1`; evidence path
 repository-relative. Exit 0 means a routing decision was computed, not that native work
 ran; blocked operations return 1, malformed input returns 2, with one JSON object in JSON mode.
 `target` is null for owned work or no selected candidate; otherwise it contains all
-six identity fields below, with package and version resolved from the ecosystem.
+six identity fields below, with package resolved from the pin and version from the lock
+(`unlocked` without one).
 `bindings.requested` preserves the validated class selections: `planner` is one catalog-key
 scalar, not a model-ID array; explicit `executors` and `reviewers` are ordered, unique arrays
 of catalog keys. Retain the `reviewers: "all"` request when used and associate its reachable
@@ -294,29 +275,29 @@ classes; it does not turn unused class selections into verified native roles.
 Populate `observed` only from runtime evidence after invocation; a mismatch or missing
 required evidence blocks acceptance, never becomes a fabricated successful result.
 
-This illustrative OMH planning record has one native role; the other selected classes
+This illustrative OMO debugging record has one native role; the other selected classes
 remain available for later stages. It is a record shape, not a report of local readiness.
 
 ```json
 {
   "schema_version": 1,
-  "skill": "tk-plan",
-  "operation": "plan",
+  "skill": "tk-debug",
+  "operation": "general",
   "decision": "delegate",
   "reason_code": "compatible",
   "detail": "Locked source bytes and effective planner binding verified before invocation.",
   "target": {
-    "ecosystem": "omh",
-    "package": "oh-my-hermes",
-    "version": "2.0.5",
-    "skill_name": "ulw-plan",
-    "selector": "ultrawork/ulw-plan",
+    "ecosystem": "omo",
+    "package": "oh-my-openagent",
+    "version": "5.1.164",
+    "skill_name": "debugging",
+    "selector": "debugging",
     "mode": "handoff"
   },
   "bindings": {
     "requested": {"planner": "opus48", "executors": ["fable51", "opus5"], "reviewers": ["sol", "opus5"]},
     "effective": {
-      "root": {"class": "planner", "catalog_key": "opus48", "provider": "anthropic", "model_id": "claude-opus-4-8"}
+      "planner": {"class": "planner", "catalog_key": "opus48", "provider": "anthropic", "model_id": "claude-opus-4-8"}
     },
     "observed": null
   },

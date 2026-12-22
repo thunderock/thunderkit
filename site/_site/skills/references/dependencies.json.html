@@ -130,6 +130,9 @@ footer{margin-top:3rem;padding-top:1rem;border-top:1px solid var(--brd);color:va
           ],
           &quot;requires&quot;: [
             &quot;tool:skill&quot;,
+            &quot;tool:background_output&quot;,
+            &quot;tool:call_omo_agent&quot;,
+            &quot;tool:task&quot;,
             &quot;model-binding:executors&quot;
           ],
           &quot;notes&quot;: &quot;Read-only repository reconnaissance returning findings; do not start a second research workflow.&quot;,
@@ -269,6 +272,9 @@ footer{margin-top:3rem;padding-top:1rem;border-top:1px solid var(--brd);color:va
           ],
           &quot;requires&quot;: [
             &quot;tool:skill&quot;,
+            &quot;tool:background_output&quot;,
+            &quot;tool:call_omo_agent&quot;,
+            &quot;tool:task&quot;,
             &quot;model-binding:executors&quot;
           ],
           &quot;notes&quot;: &quot;Own the native research workflow within the agreed scope; return findings and evidence to Thunderkit.&quot;,
@@ -400,6 +406,9 @@ footer{margin-top:3rem;padding-top:1rem;border-top:1px solid var(--brd);color:va
           ],
           &quot;requires&quot;: [
             &quot;tool:skill&quot;,
+            &quot;tool:background_output&quot;,
+            &quot;tool:call_omo_agent&quot;,
+            &quot;tool:task&quot;,
             &quot;model-binding:executors&quot;
           ],
           &quot;notes&quot;: &quot;Return read-only findings for a bounded knowledge question; Thunderkit owns synthesis and persistence.&quot;,
@@ -530,6 +539,7 @@ footer{margin-top:3rem;padding-top:1rem;border-top:1px solid var(--brd);color:va
           ],
           &quot;requires&quot;: [
             &quot;tool:skill&quot;,
+            &quot;tool:task&quot;,
             &quot;model-binding:planner&quot;,
             &quot;model-binding:executors&quot;,
             &quot;model-binding:reviewers&quot;
@@ -577,6 +587,8 @@ footer{margin-top:3rem;padding-top:1rem;border-top:1px solid var(--brd);color:va
           ],
           &quot;requires&quot;: [
             &quot;tool:skill&quot;,
+            &quot;tool:background_output&quot;,
+            &quot;tool:task&quot;,
             &quot;model-binding:executors&quot;,
             &quot;model-binding:reviewers&quot;,
             &quot;delivery:disabled&quot;
@@ -629,6 +641,8 @@ footer{margin-top:3rem;padding-top:1rem;border-top:1px solid var(--brd);color:va
           ],
           &quot;requires&quot;: [
             &quot;tool:skill&quot;,
+            &quot;tool:look_at&quot;,
+            &quot;tool:task&quot;,
             &quot;model-binding:reviewers&quot;
           ],
           &quot;notes&quot;: &quot;Return bounded visual findings without repairs; Thunderkit owns captures, acceptance checks, and persistence.&quot;,
@@ -675,6 +689,7 @@ footer{margin-top:3rem;padding-top:1rem;border-top:1px solid var(--brd);color:va
           ],
           &quot;requires&quot;: [
             &quot;tool:skill&quot;,
+            &quot;tool:task&quot;,
             &quot;model-binding:planner&quot;
           ],
           &quot;notes&quot;: &quot;Own the scoped native debugging workflow and return root-cause evidence plus verification results.&quot;,
