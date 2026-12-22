@@ -108,9 +108,18 @@ export function messagePage(messages, query = {}) {
 }
 
 /**
+ * An agent name as oh-my-openagent compares agent names: without invisible characters or a list sort prefix, in lower
+ * case.
+ * @param {string} name
+ */
+const agentKey = (name) => name.replace(/\p{Cf}/gu, "").trim().replace(/^\d+\|/, "").trim().toLowerCase();
+
+/**
  * The 1.x SDK client oh-my-openagent calls, answered in-process: session reads from the transcript built from
  * OpenCode's events, agents, models and providers from OpenCode 2's domains, never from files OpenCode 1.x kept
- * (`auth.json`, its storage). Calls it does not serve go to `unmappedClient`.
+ * (`auth.json`, its storage). Prompts oh-my-openagent sends (`promptAsync`) reach the session when they ask for nothing
+ * OpenCode 2 cannot give a prompt; any other is not sent, and each reason is logged once. Calls it does not serve go to
+ * `unmappedClient`.
  * @param {any} ctx the OpenCode 2 plugin context
  * @param {import("./transcript.js").Transcript} transcript
  * @param {(message: string) => void} log
@@ -153,9 +162,74 @@ export function v1Client(ctx, transcript, log) {
     const all = listed.map((provider) => ({ ...provider, models: Object.fromEntries(models.filter((model) => model.providerID === provider.id).map((model) => [model.id, v1Model(model)])) }));
     return { all, default: fallback === undefined ? {} : { [fallback.providerID]: fallback.id }, connected: [...new Set(models.map((model) => model.providerID))] };
   };
+  /** @type {Set<string>} */
+  const notes = new Set();
+  /** @param {string} note */
+  const noteOnce = (note) => {
+    if (notes.has(note)) return;
+    notes.add(note);
+    log(note);
+  };
+  /**
+   * What OpenCode 2 runs a session's next prompt with: the session's agent (else the default agent), the model it last
+   * ran (else the one selected for it) and the variant selected for it. Undefined for a session OpenCode does not know.
+   * @param {string} sessionID
+   */
+  const selection = async (sessionID) => {
+    let session;
+    try {
+      session = dataOf(await ctx.session.get({ sessionID }));
+    } catch {
+      return undefined;
+    }
+    if (session?.id === undefined) return undefined;
+    const agent = typeof session.agent === "string" ? session.agent : /** @type {any[]} */ (dataOf(await ctx.agent.list()) ?? [])[0]?.id;
+    const last = transcript.messages(sessionID).findLast((message) => message.info.role === "assistant");
+    const model = last !== undefined ? { providerID: last.info.providerID, modelID: last.info.modelID } : session.model === undefined ? undefined : { providerID: session.model.providerID, modelID: session.model.id };
+    return { agent: typeof agent === "string" ? agent : undefined, model, variant: session.model?.variant };
+  };
+  /**
+   * oh-my-openagent's prompt to a session, as OpenCode 1.x's `promptAsync` took it: text parts, sent as one prompt (as
+   * a synthetic message when every part is synthetic, which OpenCode 1.x kept from the transcript too). A prompt that
+   * asks for something an OpenCode 2 prompt cannot carry (no reply, other parts, a system prompt or tool switches)
+   * or another agent, model or variant than the session runs is not sent: the reason is logged once and the answer is
+   * the empty one calls the bridge does not serve get.
+   * @param {any} input
+   */
+  const promptAsync = async (input) => {
+    const sessionID = input?.path?.id;
+    const body = input?.body ?? {};
+    /** @param {string} reason */
+    const notSent = (reason) => {
+      noteOnce(`oh-my-openagent's promptAsync not sent: ${reason}`);
+      return { data: {} };
+    };
+    if (body.noReply === true) return notSent("it asks for no reply, and an OpenCode 2 prompt always starts a turn");
+    const parts = /** @type {any[]} */ (Array.isArray(body.parts) ? body.parts : []);
+    if (parts.length === 0 || parts.some((part) => part?.type !== "text" || typeof part.text !== "string")) return notSent("it carries parts other than text");
+    for (const key of ["system", "tools"]) if (body[key] !== undefined) return notSent(`it sets ${key}, which an OpenCode 2 prompt does not carry`);
+    const own = await selection(sessionID);
+    if (own === undefined) return notFound(sessionID);
+    if (typeof body.agent === "string" && (own.agent === undefined || agentKey(body.agent) !== agentKey(own.agent))) return notSent(`it asks for agent ${body.agent}, not the one the session runs`);
+    if (body.model !== undefined && (own.model === undefined || own.model.providerID !== body.model.providerID || own.model.modelID !== body.model.modelID)) return notSent(`it asks for model ${body.model.providerID}/${body.model.modelID}, not the one the session runs`);
+    if (body.variant !== undefined && body.variant !== own.variant) return notSent(`it asks for variant ${body.variant}, not the one the session runs`);
+    const text = parts.map((part) => part.text).join("\n\n");
+    const synthetic = parts.every((part) => part.synthetic === true);
+    try {
+      if (synthetic) await ctx.session.synthetic({ sessionID, text, resume: true });
+      else await ctx.session.prompt({ sessionID, text });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      log(`oh-my-openagent's promptAsync to session ${sessionID} failed: ${message}`);
+      return { data: undefined, error: { name: "UnknownError", data: { message } } };
+    }
+    noteOnce(`oh-my-openagent's promptAsync reaches OpenCode as ${synthetic ? "a synthetic message" : "a prompt"}`);
+    return { data: {} };
+  };
 
   const methods = {
     session: {
+      promptAsync,
       list: async () => {
         const listed = /** @type {any[]} */ (dataOf(await ctx.session.list()) ?? []).map(v1Session);
         const known = transcript.sessions();

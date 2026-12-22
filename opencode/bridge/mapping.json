@@ -30,7 +30,7 @@
       "session.list": "bridged",
       "session.message": "bridged",
       "session.messages": "bridged",
-      "session.promptAsync": "unmapped",
+      "session.promptAsync": "partial",
       "session.status": "bridged",
       "session.summarize": "unmapped",
       "session.todo": "unmapped",
