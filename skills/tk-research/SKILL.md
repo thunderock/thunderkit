@@ -1,7 +1,7 @@
 ---
 name: tk-research
 description: "Use to investigate unknowns before planning a large change: give bounded library, API, prior-art and pitfalls questions to one source-qualified research owner, then consolidate evidence, contradictions and unknowns into RESEARCH.md."
-compatibility: "Python 3.11+ for bundled read-only helpers. Optional pinned peers: OMO on OpenCode/Codex or OMH on Hermes (Node 18+, Python 3.11+), with a verified native skill tool and selected-executor bindings."
+compatibility: "OpenCode 2 with the Thunderkit plugin; Python 3.11+ for bundled read-only helpers. The optional native handoff uses the oh-my-openagent release Thunderkit pins and its bridge loads, with a consented project lock, the OMO tools it calls, a verified skill tool and selected-executor bindings."
 metadata:
   thunderkit-role: "research"
   thunderkit-tier: "pre-plan"
@@ -24,25 +24,32 @@ do not search a global store or another checkout to replace them.
 
 ## Delegation
 
-The sole operation, `research`, has two alternative targets:
+The sole operation, `research`, has one target:
 
-| Qualified address | Eligible host | Mode | Required capabilities |
+| Qualified address | Host | Mode | Required capabilities |
 |---|---|---|---|
-| `omo:ulw-research` | OpenCode or Codex | `handoff` | `tool:skill`, `model-binding:executors` |
-| `omh:ultrawork/ulw-research` | Hermes | `handoff` | `tool:skill`, `model-binding:executors` |
+| `omo:ulw-research` | OpenCode 2, through Thunderkit's bridge | `handoff` | `tool:skill`, `tool:background_output`, `tool:call_omo_agent`, `tool:task`, `model-binding:executors` |
 
-These addresses are registry identities, not host slash commands or bare-name aliases.
-Invoke only the resolver-selected target through the host's real skill tool, using its
-verified selector. OMH's categorized selector and canonical manifest name `research`
-must agree with its pinned source; OMO's same-named skill cannot satisfy that identity.
-Check loaded package/version/source, entrypoint bytes and all declared companions,
-including OMH's shared rail and briefing format. Installed files, self-reported hashes,
-skill listings and quarantine-bypassing copies do not establish readiness.
+The address is a registry identity, not a host slash command or bare-name alias. Invoke it
+only when the resolver selects it, through the host's `skill` tool, which the bridge serves
+from OMO. Check the loaded package, version and source, the identity package
+`node_modules/oh-my-opencode`, the entrypoint `packages/shared-skills/skills/ulw-research/SKILL.md`
+and every other file of that skill the registry lists against the project lock. Installed
+files, self-reported hashes, skill listings and quarantine-bypassing copies do not establish
+readiness.
+
+The other `tool:` requirements are the OMO tools `ulw-research` calls. OpenCode 2 lists them
+only after Thunderkit's bridge has registered them; when one is absent from the snapshot's
+`tools`, the route is `fallback` / `capability_missing` and the owned procedure applies. This
+tool gate runs before the binding gates.
 
 Set `SKILL_ROOT` to this installed skill directory and `PROJECT_ROOT` to the caller's
 actual project. `CONFIG_PATH` names its explicit project-contained configuration;
 `CAPABILITIES_PATH` names project-contained evidence from current allowed host descriptors
-and effective bindings, not credentials or guesses. With native candidates enabled:
+and effective bindings, not credentials or guesses: host `opencode`, the tool IDs OpenCode
+lists for this session (`thunderkit_status` reports the ones the bridge registered), OMO's
+loaded package evidence and the executor binding. With native candidates enabled and the
+project lock checked as **Project lock** describes:
 
 ```sh
 : "${SKILL_ROOT:?Set the installed tk-research root}"
@@ -51,31 +58,58 @@ and effective bindings, not credentials or guesses. With native candidates enabl
 : "${CAPABILITIES_PATH:?Set the collected capability evidence path}"
 python3 "$SKILL_ROOT/scripts/tk-resolve.py" \
   --skill tk-research --operation research --project-root "$PROJECT_ROOT" \
-  --config "$CONFIG_PATH" --capabilities "$CAPABILITIES_PATH" --json
+  --config "$CONFIG_PATH" --capabilities "$CAPABILITIES_PATH" \
+  --lock "$PROJECT_ROOT/.thunderkit/peers.lock.json" --json
 ```
 
-When `delegation: off` or `ecosystems: []` is selected, omit `--capabilities` and its
-variable check; do not collect native evidence, invoke a peer or run its discovery/doctor.
-The local resolver still validates configuration. Preserve all three selected classes,
-their order and literal reviewers `all`; never default a missing class, silently substitute
-a model, or save a legacy normalization preview. Research consumes executors, not extra
-planner/reviewer bindings or a review-family gate borrowed from another operation.
+When `delegation: off` or `ecosystems: []` is selected, omit `--capabilities`, `--lock` and
+the capability variable check; do not collect native evidence, invoke a peer or run its
+discovery/doctor. The local resolver still validates configuration. Preserve all three
+selected classes, their order and literal reviewers `all`; never default a missing class,
+silently substitute a model, or save a legacy normalization preview. Research consumes
+executors, not extra planner/reviewer bindings or a review-family gate borrowed from another
+operation.
 
 Prove the actual research executor channel, not just valid config or the current root
 model. Its `executors` binding records the live descriptor, method and ordered members
 with each selected catalog key and exact host-supported provider/model identity. Preserve
 per-member associations even if a run uses only part of the selected executor pool;
 record supported effort when available, never invent it. Prompt labels are not bindings.
-OMO `task()` has no model argument and `load_skills` does not configure a model: verify
-effective agent/category dispatch mappings rather than assuming a root switch binds workers.
-An existing configured OMH research binding needs no home mutation. If a mutating
-`omh_delegate_route` is used, follow the common policy's already-active task-owned local
-home, matching parent/dispatcher, plugin, consent and set → dispatch → clear boundaries.
-Never mutate a shared home, copy auth files or silently set up a replacement runtime.
+OMO's `task` tool has no model argument and `load_skills` does not configure a model: verify
+the effective OMO agent and category models the bridge registered in OpenCode rather than
+assuming a root switch binds workers. Never mutate shared configuration, copy auth files or
+silently set up a replacement runtime.
 
 Keep the returned decision record unchanged, including `reason_code` and requested versus
 effective bindings; `bindings.observed` is null before invocation. Route exit 0 proves
 only a computed route, not source access, model reachability or research completion.
+
+## Project lock
+
+Delegation trusts OMO's skill files only through the project lock,
+`.thunderkit/peers.lock.json`: the `oh-my-openagent` version the bridge loaded, that release's
+`git_head` and the SHA-256 of every file of OMO's wrapped skills, in the schema 2 format of
+`references/delegation.md`. The resolver compares the loaded skill with it. The lock is neither
+a capability snapshot nor a self-reported hash, and recording it trusts the OMO files installed
+at that moment.
+
+- **Missing lock.** When delegation is on and this operation has an OMO target, check the file
+  before resolving. If it is absent, ask the user as `references/asking.md` describes whether to
+  record the lock for the OMO that OpenCode loaded. On consent, call the `thunderkit_lock` tool
+  with `{"consent": true}`; it writes the file from the loaded package. Without consent nothing
+  is written: resolve without `--lock`, and the route is `fallback` / `peer_unlocked`.
+- **Stale lock.** `fallback` / `version_mismatch` (the loaded OMO is not the locked version, for
+  example after Thunderkit moved its pin) or `fallback` / `peer_unlocked` with a lock present (it
+  misses a file this target now requires, or names a host or peer the registry no longer pairs)
+  means the lock is stale. Ask again; on consent call `thunderkit_lock` and resolve once more.
+- **Changed bytes are not staleness.** `source_mismatch` means installed bytes, identity or source
+  contradict the lock at the same version. Never re-lock to make it pass; report it and use the
+  fallback.
+
+Pass `--lock` only when the file exists: the resolver rejects a missing `--lock` path as
+`blocked` / `invalid_config`. A lock written without consent, copied from another project or
+edited by hand proves nothing. If this session has no `thunderkit_lock` tool, say so and use the
+fallback.
 
 ## Procedure
 
@@ -89,9 +123,11 @@ only a computed route, not source access, model reachability or research complet
    confidence, contradictions, unknowns and named access failures. Preserve the native
    artifact, model/session evidence and genuine resume identity in the return contract.
 3. On `delegate`, hand off once. The native owner alone controls its scoped research team,
-   state and approvals. Do not invoke both peers, dispatch one native team per question,
-   or wrap an independent fan-out around it. Native write boundaries remain in force;
-   do not redirect its artifacts into Thunderkit's output location.
+   state and approvals. Once active, OMO's research workflow lifts exploration budgets, so state
+   the agreed scope and budgets in the handoff and treat work beyond them as out of scope. Do not
+   invoke a second research owner, dispatch one native team per question, or wrap an independent
+   fan-out around it. Native write boundaries remain in force; do not redirect its artifacts into
+   Thunderkit's output location.
 4. Wait for a known return and inspect its evidence. A timeout or uncertain running owner
    remains blocked/unknown: retain its real session identity and inspect that session
    before any retry or fallback. If identity or terminal evidence is unavailable, record
@@ -105,7 +141,9 @@ only a computed route, not source access, model reachability or research complet
 - `blocked` stops: report the exact configuration/binding/evidence failure. Do not turn
   it into permission to use the root model, a cheaper executor or an undeclared peer.
 - `owned` (`disabled` or `owned_policy`) and `fallback` allow only the same bounded,
-  read-only investigation through a supported **bound selected-executor channel**.
+  read-only investigation through a supported **bound selected-executor channel**. A
+  `fallback` includes `capability_missing` when the bridge has not registered an OMO tool the
+  target calls, and `peer_unlocked` when the user declined the project lock.
   Validate the catalog-supported mapping and actual channel before work, including when
   no native snapshot was required. Config validity and an owned route alone are not proof.
   Preserve the selected pool and record the member doing each question; do not launch

@@ -19,13 +19,14 @@
         }
       },
       {
-        "name": "Codex host falls back from the OpenCode-only OMO ulw-research target",
-        "operation": "research", "config": "sol", "capabilities": "codex_omo_full",
+        "name": "resolver call carries --lock .thunderkit/peers.lock.json and admits OMO ulw-research",
+        "operation": "research", "config": "opencode", "capabilities": "opencode_omo_full",
         "expect": {
-          "decision": "fallback", "reason_code": "unsupported_host",
-          "target_ecosystem": null, "target_selector": null, "exit": 0,
-          "requested_bindings": {"planner": "sol", "executors": ["sol"], "reviewers": ["sol"]}
-        }
+          "decision": "delegate", "reason_code": "compatible",
+          "target_ecosystem": "omo", "target_selector": "ulw-research",
+          "target_mode": "handoff", "exit": 0
+        },
+        "sections": ["Delegation", "Project lock", "Fallback"]
       },
       {
         "name": "delegation off computes an owned route without a peer snapshot",
@@ -93,14 +94,14 @@
         }
       },
       {
-        "name": "foreign host executor mapping is not a binding",
-        "operation": "research", "config": "opencode", "capabilities": "wrong_host_bindings",
+        "name": "OMO tools the bridge has not registered leave research to the owned procedure",
+        "operation": "research", "config": "opencode", "capabilities": "omo_tools_absent",
         "expect": {
-          "decision": "blocked", "reason_code": "model_mismatch",
+          "decision": "fallback", "reason_code": "capability_missing",
           "target_ecosystem": "omo", "target_selector": "ulw-research",
-          "target_mode": "handoff", "exit": 1,
-          "requested_bindings": {"planner": "opus5", "executors": ["fable51", "opus5"], "reviewers": ["fable51", "opus5"]}
-        }
+          "target_mode": "handoff", "exit": 0
+        },
+        "sections": ["Delegation", "Fallback"]
       },
       {
         "name": "missing required research config is not defaulted",
