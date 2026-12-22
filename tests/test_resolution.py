@@ -8,10 +8,14 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from resolution_fixtures import (EXPECTED_HOST_IDENTITIES, FIXTURE_GIT_HEAD, HOME_ROWS, KEYS, PROVENANCE_ROWS,
+from resolution_fixtures import (BRIDGE_TOOLS, EXPECTED_HOST_IDENTITIES, FIXTURE_GIT_HEAD, HOME_ROWS, KEYS, PROVENANCE_ROWS,
                                  ROLE_ROWS, SCRATCH, SCRIPT, Fixture, JsonObject, JsonValue,
                                  home_variant, make_home, mapping, read_json, sequence,
                                  slot_bindings, text, write_json)
+
+# Skills whose OMO target calls OMO tools besides the skill loader, with the operation that reaches the target.
+OMO_TOOL_ROUTES = (("tk-plan", "plan"), ("tk-execute", "execute"), ("tk-map", "map"), ("tk-research", "research"),
+                   ("tk-learn", "research"), ("tk-verify-work", "visual"))
 
 
 class ResolutionTests(unittest.TestCase):
@@ -63,6 +67,32 @@ class ResolutionTests(unittest.TestCase):
                     expected.update(mapping(sequence(binding["members"])[0]) if cls == "planner" else {"members": binding["members"]})
                     self.assertEqual(effective[slot], expected)
                 self.assertEqual(result["evidence_paths"], ["config.json", "capabilities.json", "lock.json"])
+
+    def omo_tools(self, f: Fixture) -> list[str]:
+        """The OMO tools the target requires besides the skill loader."""
+        return [text(req).partition(":")[2] for req in sequence(f.target["requires"])
+                if text(req).startswith("tool:") and req != "tool:skill"]
+
+    def test_omo_tools_present_when_the_bridge_registered_every_tool_the_target_calls(self) -> None:
+        for skill, operation in OMO_TOOL_ROUTES:
+            with self.subTest(skill=skill):
+                f = self.fixture("opencode", skill)
+                required = self.omo_tools(f)
+                self.assertTrue(required, "the target requires no OMO tool")
+                f.snapshot["tools"] = ["skill", *required]
+                self.expect(self.api.resolve(f.arguments(operation)), ("delegate", "compatible"))
+
+    def test_omo_tools_absent_when_one_the_target_calls_is_not_registered(self) -> None:
+        # A handoff target falls back too: the tool gate runs before a failed gate turns a handoff into blocked.
+        for skill, operation in OMO_TOOL_ROUTES:
+            f = self.fixture("opencode", skill)
+            self.assertTrue(self.omo_tools(f), skill)
+            for missing in self.omo_tools(f):
+                with self.subTest(skill=skill, missing=missing):
+                    f.snapshot["tools"] = [tool for tool in BRIDGE_TOOLS if tool != missing]
+                    result = self.api.resolve(f.arguments(operation))
+                    self.expect(result, ("fallback", "capability_missing"))
+                    self.assertEqual(result["detail"], f"Required tool absent: {missing}")
 
     def test_slot_bindings_when_compared_with_literal_host_identities(self) -> None:
         f = self.fixture()

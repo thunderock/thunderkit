@@ -48,6 +48,10 @@ BAD_PATHS: Final = ("", "/absolute", "C:/drive", "a:b", "a/b:c", "a\\b", "../a",
                    "a/../b", "a//b", "./a", "a/", "a/./b", "a\x00b", "a\x1fb", "a\x7fb")
 FIXTURE_VERSION: Final = "1.0.0-fixture"
 FIXTURE_GIT_HEAD: Final = "0123456789abcdef0123456789abcdef01234567"
+# The tools an OpenCode 2 host lists once the bridge has registered oh-my-openagent's tools and its todo tools.
+BRIDGE_TOOLS: Final = ("background_cancel", "background_output", "call_omo_agent", "glob", "grep", "look_at",
+                       "session_info", "session_list", "session_read", "session_search", "skill", "skill_mcp", "task",
+                       "todoread", "todowrite")
 
 
 def mapping(value: JsonValue) -> JsonObject:
@@ -135,7 +139,7 @@ def slot_bindings(catalog: JsonObject, host: str, selection: JsonObject,
 
 def snapshot(host: str, peers: JsonObject, bindings: JsonObject, home: JsonObject | None = None) -> JsonObject:
     return {"schema_version": 1, "host": host, "peers": peers, "model_bindings": bindings,
-            "tools": ["skill"], "runtime_home": home, "consents": ["delivery:disabled", "lookup"]}
+            "tools": list(BRIDGE_TOOLS), "runtime_home": home, "consents": ["delivery:disabled", "lookup"]}
 
 
 def make_home(project_root: Path, run_id: str) -> str:

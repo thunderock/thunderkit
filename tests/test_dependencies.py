@@ -27,6 +27,16 @@ ROOT: Final = Path(__file__).resolve().parents[1]
 MANIFEST: Final = ROOT / "skills/references/dependencies.json"
 SKILLS: Final = "packages/shared-skills/skills"
 OMO_REQUIRES: Final = ROOT / "tools/omo_requires.py"
+# Tool requirements of the skills oh-my-opencode 5.1.164 ships, derived by tools/omo_requires.py from the pinned
+# package: tool:skill loads the skill, the others are the OMO tools its SKILL.md names.
+OMO_TOOL_REQUIREMENTS: Final = {
+    "ulw-research": frozenset({"tool:skill", "tool:background_output", "tool:call_omo_agent", "tool:task"}),
+    "ulw-plan": frozenset({"tool:skill", "tool:task"}),
+    "ulw-execute": frozenset({"tool:skill", "tool:background_output", "tool:task"}),
+    "visual-qa": frozenset({"tool:skill", "tool:look_at", "tool:task"}),
+    "debugging": frozenset({"tool:skill"}),
+    "coding-agent-sessions": frozenset({"tool:skill"}),
+}
 
 
 class DependencyTests(unittest.TestCase):
@@ -220,6 +230,19 @@ class DependencyTests(unittest.TestCase):
                     self.assertNotIn("canonical_name", target)
                     self.assertEqual(target["skill_name"], target["selector"])
                     self.assertEqual(set(json_object(target["provenance"])), {"root_kind", "entrypoint", "files"})
+
+    def test_omo_targets_require_every_omo_tool_their_pinned_skill_names(self) -> None:
+        seen: set[str] = set()
+        for name in self.skills:
+            for target in self._targets(name):
+                selector = json_string(target["selector"])
+                tools = {json_string(cap) for cap in json_array(target["requires"]) if json_string(cap).startswith("tool:")}
+                with self.subTest(skill=name, selector=selector):
+                    named = OMO_TOOL_REQUIREMENTS[selector]
+                    self.assertEqual(sorted(named - tools), [], "requires lacks an OMO tool the pinned SKILL.md names")
+                    self.assertEqual(sorted(tools - named), [], "requires names a tool the pinned SKILL.md does not use")
+                    seen.add(selector)
+        self.assertEqual(seen, set(OMO_TOOL_REQUIREMENTS))
 
     def test_native_roles_and_binding_classes_are_exact(self) -> None:
         for name in self.skills:

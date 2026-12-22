@@ -99,6 +99,9 @@
           ],
           "requires": [
             "tool:skill",
+            "tool:background_output",
+            "tool:call_omo_agent",
+            "tool:task",
             "model-binding:executors"
           ],
           "notes": "Read-only repository reconnaissance returning findings; do not start a second research workflow.",
@@ -238,6 +241,9 @@
           ],
           "requires": [
             "tool:skill",
+            "tool:background_output",
+            "tool:call_omo_agent",
+            "tool:task",
             "model-binding:executors"
           ],
           "notes": "Own the native research workflow within the agreed scope; return findings and evidence to Thunderkit.",
@@ -369,6 +375,9 @@
           ],
           "requires": [
             "tool:skill",
+            "tool:background_output",
+            "tool:call_omo_agent",
+            "tool:task",
             "model-binding:executors"
           ],
           "notes": "Return read-only findings for a bounded knowledge question; Thunderkit owns synthesis and persistence.",
@@ -499,6 +508,7 @@
           ],
           "requires": [
             "tool:skill",
+            "tool:task",
             "model-binding:planner",
             "model-binding:executors",
             "model-binding:reviewers"
@@ -546,6 +556,8 @@
           ],
           "requires": [
             "tool:skill",
+            "tool:background_output",
+            "tool:task",
             "model-binding:executors",
             "model-binding:reviewers",
             "delivery:disabled"
@@ -598,6 +610,8 @@
           ],
           "requires": [
             "tool:skill",
+            "tool:look_at",
+            "tool:task",
             "model-binding:reviewers"
           ],
           "notes": "Return bounded visual findings without repairs; Thunderkit owns captures, acceptance checks, and persistence.",

@@ -129,9 +129,38 @@
           }
         },
         "sections": ["Fallback"]
+      },
+      {
+        "name": "omo_tools_present",
+        "operation": "plan",
+        "config": "opencode",
+        "capabilities": "omo_tools_present",
+        "expect": {
+          "decision": "delegate",
+          "reason_code": "compatible",
+          "target_ecosystem": "omo",
+          "target_selector": "ulw-plan",
+          "target_mode": "handoff",
+          "exit": 0
+        }
       }
     ],
     "failure": [
+      {
+        "name": "omo_tools_absent",
+        "operation": "plan",
+        "config": "opencode",
+        "capabilities": "omo_tools_absent",
+        "expect": {
+          "decision": "fallback",
+          "reason_code": "capability_missing",
+          "target_ecosystem": "omo",
+          "target_selector": "ulw-plan",
+          "target_mode": "handoff",
+          "exit": 0
+        },
+        "sections": ["Delegation", "Fallback"]
+      },
       {
         "name": "missing OMO peer cannot be rescued by a ready flag",
         "operation": "plan",
