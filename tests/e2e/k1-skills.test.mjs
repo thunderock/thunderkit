@@ -5,12 +5,12 @@ import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createSandbox, startServer, waitForLog } from "./harness/opencode-sandbox.mjs";
 import { startRegistry } from "./harness/registry.mjs";
+import { startScriptedProvider } from "./harness/scripted-provider.mjs";
 import { connect } from "./harness/session.mjs";
 
 const repo = fileURLToPath(new URL("../../", import.meta.url));
@@ -28,72 +28,13 @@ const shipped = readdirSync(join(repo, "skills"), { withFileTypes: true })
     return { id: entry.name, description: description && JSON.parse(description), heading: body.match(/^#{1,6} .+$/m)?.[0] };
   });
 
-/**
- * A scripted OpenAI-compatible chat endpoint that plays a scenario: the n-th chat request gets the n-th reply,
- * streamed as text (`{ text }`) or as one call of a tool (`{ tool, input }`). OpenCode's separate title request
- * gets its own answer. Every request is recorded.
- * @param {{ port: number, replies: readonly { text?: string, tool?: string, input?: unknown }[] }} options
- */
-async function startScenarioProvider({ port, replies }) {
-  /** @type {{ kind: "chat" | "title" | "other", body: any }[]} */
-  const requests = [];
-  const chats = () => requests.filter((request) => request.kind === "chat");
-  const server = createServer((req, res) => {
-    let raw = "";
-    req.setEncoding("utf8");
-    req.on("data", (chunk) => { raw += chunk; });
-    req.on("end", () => {
-      const body = raw === "" ? null : JSON.parse(raw);
-      const first = body?.messages?.[0];
-      const title = first?.role === "system" && JSON.stringify(first.content ?? "").includes("You name conversations");
-      const completion = req.method === "POST" && (req.url ?? "").endsWith("/chat/completions");
-      requests.push({ kind: completion ? (title ? "title" : "chat") : "other", body });
-      if (!completion) {
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({ object: "list", data: [{ id: "m1", object: "model", created: 0, owned_by: "scripted" }] }));
-        return;
-      }
-      const reply = title ? { text: "Scripted session" } : (replies[chats().length - 1] ?? { text: "Scenario finished." });
-      const call = { id: `call_${chats().length}`, type: "function", function: { name: reply.tool, arguments: JSON.stringify(reply.input ?? {}) } };
-      const message = reply.tool === undefined ? { role: "assistant", content: reply.text } : { role: "assistant", content: null, tool_calls: [call] };
-      const finish = reply.tool === undefined ? "stop" : "tool_calls";
-      const usage = { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 };
-      const head = { id: "scripted", created: 0, model: "m1" };
-      if (body?.stream !== true) {
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({ ...head, object: "chat.completion", choices: [{ index: 0, message, finish_reason: finish }], usage }));
-        return;
-      }
-      const delta = reply.tool === undefined ? message : { role: "assistant", tool_calls: [{ index: 0, ...call }] };
-      res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
-      res.write(`data: ${JSON.stringify({ ...head, object: "chat.completion.chunk", choices: [{ index: 0, delta, finish_reason: null }] })}\n\n`);
-      res.write(`data: ${JSON.stringify({ ...head, object: "chat.completion.chunk", choices: [{ index: 0, delta: {}, finish_reason: finish }], usage })}\n\n`);
-      res.end("data: [DONE]\n\n");
-    });
-  });
-  await new Promise((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(port, "127.0.0.1", () => resolve(undefined));
-  });
-  return {
-    url: `http://127.0.0.1:${port}/v1`,
-    requests,
-    chats,
-    titles: () => requests.filter((request) => request.kind === "title"),
-    close: () => new Promise((resolve) => {
-      server.closeAllConnections();
-      server.close(() => resolve(undefined));
-    }),
-  };
-}
-
 /** @type {any} */ let run = {};
 
 before(async () => {
   const scratch = mkdtempSync(join(process.env.THUNDERKIT_E2E_TMPDIR ?? tmpdir(), "skills-e2e-"));
   run.scratch = scratch;
   const packed = JSON.parse(execFileSync("npm", ["pack", "--json", "--ignore-scripts", "--pack-destination", scratch], { cwd: repo, encoding: "utf8" }));
-  const provider = await startScenarioProvider({ port: base, replies: scenario.replies });
+  const provider = await startScriptedProvider({ port: base, replies: scenario.replies });
   run.provider = provider;
   const registry = await startRegistry({ port: base + 1, packages: [{ manifest, tarball: join(scratch, packed[0].filename) }] });
   run.registry = registry;

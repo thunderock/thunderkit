@@ -1,11 +1,13 @@
 // @ts-check
-// A scripted OpenAI-compatible chat endpoint for OpenCode 2 end-to-end tests: it records every request and streams
-// scripted replies. OpenCode names each new session through a separate title request, which gets its own reply.
+// A scripted OpenAI-compatible chat endpoint for OpenCode 2 end-to-end tests: it records every request and answers
+// each chat request with a scripted reply, streamed as text or as one tool call. OpenCode names each new session
+// through a separate title request, which gets its own reply.
 import { createServer } from "node:http";
 
 const TITLE_PROMPT = "You name conversations";
 
 /** @typedef {{ method: string, path: string, body: any, kind: "chat" | "title" | "other" }} Recorded */
+/** A reply: text, or one call of a tool with its input. @typedef {{ text?: string, tool?: string, input?: unknown }} Reply */
 
 /** @param {any} body */
 function isTitle(body) {
@@ -21,21 +23,44 @@ function json(res, value) {
   res.end(body);
 }
 
-/** @param {string} text */
-function chunks(text) {
-  const created = Math.floor(Date.now() / 1000);
+/**
+ * A scenario's replies in order: the n-th chat request gets the n-th reply, and requests after the last one get
+ * a closing text.
+ * @param {readonly Reply[]} replies @returns {(request: Recorded, chatIndex: number) => Reply}
+ */
+export function scenarioReplies(replies) {
+  return (_request, chatIndex) => replies[chatIndex - 1] ?? { text: "Scenario finished." };
+}
+
+/**
+ * The completion for one reply, streamed as chunks or as one response body.
+ * @param {Reply} reply @param {number} chatIndex @param {boolean} stream
+ */
+function completion(reply, chatIndex, stream) {
+  const head = { id: "scripted", created: Math.floor(Date.now() / 1000), model: "m1" };
+  const usage = { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 };
+  const call = { id: `call_${chatIndex}`, type: "function", function: { name: reply.tool, arguments: JSON.stringify(reply.input ?? {}) } };
+  const finish = reply.tool === undefined ? "stop" : "tool_calls";
+  if (!stream) {
+    const message = reply.tool === undefined ? { role: "assistant", content: reply.text ?? "" } : { role: "assistant", content: null, tool_calls: [call] };
+    return { ...head, object: "chat.completion", choices: [{ index: 0, message, finish_reason: finish }], usage };
+  }
+  const delta = reply.tool === undefined ? { role: "assistant", content: reply.text ?? "" } : { role: "assistant", tool_calls: [{ index: 0, ...call }] };
   return [
-    { id: "scripted", object: "chat.completion.chunk", created, model: "m1", choices: [{ index: 0, delta: { role: "assistant", content: text }, finish_reason: null }] },
-    { id: "scripted", object: "chat.completion.chunk", created, model: "m1", choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 } },
+    { ...head, object: "chat.completion.chunk", choices: [{ index: 0, delta, finish_reason: null }] },
+    { ...head, object: "chat.completion.chunk", choices: [{ index: 0, delta: {}, finish_reason: finish }], usage },
   ];
 }
 
 /**
- * @param {{ port: number, reply?: (request: Recorded, chatIndex: number) => string }} options
+ * Plain text replies are the default; `replies` plays a scenario instead, and `reply` scripts each chat request
+ * (a string is a text reply).
+ * @param {{ port: number, replies?: readonly Reply[], reply?: (request: Recorded, chatIndex: number) => string | Reply }} options
  */
-export async function startScriptedProvider({ port, reply = (_request, chatIndex) => `SCRIPTED-REPLY-${chatIndex}` }) {
+export async function startScriptedProvider({ port, replies, reply = replies ? scenarioReplies(replies) : (_request, chatIndex) => `SCRIPTED-REPLY-${chatIndex}` }) {
   /** @type {Recorded[]} */
   const requests = [];
+  const chats = () => requests.filter((r) => r.kind === "chat");
   const server = createServer((req, res) => {
     let raw = "";
     req.setEncoding("utf8");
@@ -43,21 +68,23 @@ export async function startScriptedProvider({ port, reply = (_request, chatIndex
     req.on("end", () => {
       /** @type {any} */ let body = null;
       try { body = raw === "" ? null : JSON.parse(raw); } catch { body = { unparsed: raw.slice(0, 2000) }; }
-      const completion = req.method === "POST" && (req.url ?? "").endsWith("/chat/completions");
+      const isCompletion = req.method === "POST" && (req.url ?? "").endsWith("/chat/completions");
       /** @type {Recorded} */
-      const recorded = { method: req.method ?? "", path: req.url ?? "", body, kind: completion ? (isTitle(body) ? "title" : "chat") : "other" };
+      const recorded = { method: req.method ?? "", path: req.url ?? "", body, kind: isCompletion ? (isTitle(body) ? "title" : "chat") : "other" };
       requests.push(recorded);
-      if (!completion) {
+      if (!isCompletion) {
         json(res, { object: "list", data: [{ id: "m1", object: "model", created: 0, owned_by: "scripted" }] });
         return;
       }
-      const text = recorded.kind === "title" ? "Scripted session" : reply(recorded, requests.filter((r) => r.kind === "chat").length);
+      const chatIndex = chats().length;
+      const scripted = recorded.kind === "title" ? "Scripted session" : reply(recorded, chatIndex);
+      const answer = typeof scripted === "string" ? { text: scripted } : scripted;
       if (body?.stream !== true) {
-        json(res, { id: "scripted", object: "chat.completion", created: 0, model: "m1", choices: [{ index: 0, message: { role: "assistant", content: text }, finish_reason: "stop" }] });
+        json(res, completion(answer, chatIndex, false));
         return;
       }
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
-      for (const chunk of chunks(text)) res.write(`data: ${JSON.stringify(chunk)}\n\n`);
+      for (const chunk of /** @type {object[]} */ (completion(answer, chatIndex, true))) res.write(`data: ${JSON.stringify(chunk)}\n\n`);
       res.end("data: [DONE]\n\n");
     });
   });
@@ -68,7 +95,7 @@ export async function startScriptedProvider({ port, reply = (_request, chatIndex
   return {
     url: `http://127.0.0.1:${port}/v1`,
     requests,
-    chats: () => requests.filter((r) => r.kind === "chat"),
+    chats,
     titles: () => requests.filter((r) => r.kind === "title"),
     close: () => new Promise((resolve) => {
       server.closeAllConnections();
