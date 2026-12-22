@@ -13,9 +13,9 @@ import { createTranscript } from "../../opencode/bridge/transcript.js";
 /**
  * A plugin context recording every session call in order; sessions OpenCode knows carry the agent and model they were
  * created or selected with. `run` plays a session's run when the bridge waits for it, recording its 1.x events.
- * @param {{ fail?: string, run?: (sessionID: string, transcript: ReturnType<typeof createTranscript>) => void }} [options] a session call that throws
+ * @param {{ fail?: string, run?: (sessionID: string, transcript: ReturnType<typeof createTranscript>) => unknown, catchUpMs?: number }} [options] a session call that throws
  */
-function sessionContext({ fail, run } = {}) {
+function sessionContext({ fail, run, catchUpMs } = {}) {
   /** @type {any[]} */
   const calls = [];
   /** @type {Record<string, any>} */
@@ -47,7 +47,7 @@ function sessionContext({ fail, run } = {}) {
   };
   /** @type {string[]} */
   const logged = [];
-  return { ctx, calls, logged, transcript, control: createSessionControl(ctx, transcript, (message) => logged.push(message)) };
+  return { ctx, calls, logged, transcript, control: createSessionControl(ctx, transcript, (message) => logged.push(message), catchUpMs === undefined ? {} : { catchUpMs }) };
 }
 
 /** A background launch as oh-my-openagent sends it to a new child session. */
@@ -177,6 +177,52 @@ test("a synchronous prompt is sent as promptAsync sends it, waits for the sessio
   assert.deepEqual(calls, [["prompt", { sessionID: "ses_parent", text: "Noted.", resume: false }]], "a no-reply prompt starts no run to wait for");
   const failing = sessionContext({ fail: "wait" });
   assert.deepEqual(await failing.control.prompt({ path: { id: "ses_parent" }, body: { parts: [{ type: "text", text: "Go on." }] } }), { data: undefined, error: { name: "UnknownError", data: { message: "wait refused" } } });
+});
+
+/** @param {number} ms */
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+/** How a pending call ends within `ms`: its value, its rejection, or "still waiting". @param {Promise<unknown>} call @param {number} ms */
+const within = (call, ms) => Promise.race([call.then((value) => ({ value }), (error) => ({ error })), pause(ms).then(() => "still waiting")]);
+
+test("a synchronous prompt stops waiting once oh-my-openagent's signal aborts, rejecting with the signal's reason, and one already aborted is not sent", async () => {
+  // OpenCode's wait does not return: the child's run goes on past look_at's timeout.
+  const { control, calls, logged } = sessionContext({ run: () => new Promise(() => {}) });
+  const controller = new AbortController();
+  const timedOut = new Error("prompt timed out after 120000ms");
+  const pending = control.prompt({ path: { id: "ses_parent" }, body: { parts: [{ type: "text", text: "Analyze this file/image." }] }, signal: controller.signal });
+  await pause(50);
+  assert.deepEqual(calls.map(([name]) => name), ["prompt", "wait"], "the prompt went out and the bridge waits for its run");
+  controller.abort(timedOut);
+  assert.deepEqual(await within(pending, 500), { error: timedOut }, "the call ends as the 1.x client's request did, with the signal's reason");
+  assert.equal(logged.at(-1), "oh-my-openagent's prompt to session ses_parent stopped waiting: its signal aborted (prompt timed out after 120000ms)");
+  assert.ok(!calls.some(([name]) => name === "interrupt"), "the session's run is left to go on");
+  calls.length = 0;
+  const early = await within(control.prompt({ path: { id: "ses_parent" }, body: { parts: [{ type: "text", text: "Too late." }] }, signal: AbortSignal.abort() }), 500);
+  assert.equal(/** @type {any} */ (early).error?.name, "AbortError");
+  assert.deepEqual(calls, [], "a prompt whose signal has already aborted is not sent");
+});
+
+test("a synchronous answer waits until the transcript, which can trail OpenCode's wait, holds the run's final message", async () => {
+  // OpenCode's wait returns while the bridge's events still carry the run: the prompt and a first step are recorded,
+  // the final reply and the session's idle arrive later.
+  const run = (/** @type {string} */ sessionID, /** @type {any} */ transcript) => {
+    transcript.record({ type: "session.status", properties: { sessionID, status: { type: "busy" } } });
+    transcript.record({ type: "message.updated", properties: { info: { id: "msg_1", sessionID, role: "user" } } });
+    transcript.record({ type: "message.updated", properties: { info: { id: "msg_8", sessionID, role: "assistant", parentID: "msg_1" } } });
+    setTimeout(() => {
+      transcript.record({ type: "message.updated", properties: { info: { id: "msg_9", sessionID, role: "assistant", parentID: "msg_1" } } });
+      transcript.record({ type: "message.part.updated", properties: { part: { id: "prt_9", sessionID, messageID: "msg_9", type: "text", text: "EXPLORE-SYNC-RESULT: notes/a.md" } } });
+      transcript.record({ type: "session.status", properties: { sessionID, status: { type: "idle" } } });
+    }, 150);
+  };
+  const { control, logged } = sessionContext({ run });
+  const answer = await within(control.prompt({ path: { id: "ses_parent" }, body: { parts: [{ type: "text", text: "Find the notes." }] } }), 2000);
+  assert.deepEqual(answer, { value: { data: { info: { id: "msg_9", sessionID: "ses_parent", role: "assistant", parentID: "msg_1" }, parts: [{ id: "prt_9", sessionID: "ses_parent", messageID: "msg_9", type: "text", text: "EXPLORE-SYNC-RESULT: notes/a.md" }] } } });
+  assert.equal(logged.at(-1), "oh-my-openagent's prompt to session ses_parent answered after its run, with reply msg_9");
+  // A transcript that never records the run's end holds the answer only up to the limit, and the bridge says so.
+  const stuck = sessionContext({ run: (sessionID, transcript) => transcript.record({ type: "session.status", properties: { sessionID, status: { type: "busy" } } }), catchUpMs: 100 });
+  assert.deepEqual(await within(stuck.control.prompt({ path: { id: "ses_parent" }, body: { parts: [{ type: "text", text: "Find the notes." }] } }), 2000), { value: { data: {} } });
+  assert.ok(stuck.logged.includes("oh-my-openagent's prompt to session ses_parent: the transcript had not recorded the end of its run within 100 ms"));
 });
 
 test("a deleted session's kept system prompt goes once oh-my-openagent's hook has seen the deletion", async () => {

@@ -7,7 +7,8 @@
 // selects the prompt's agent and model on the session first (OpenCode 1.x also kept a prompt's model for the
 // session's later prompts), turns tool switches into the session's permission rules as OpenCode 1.19.6 did, adds the
 // system prompt to the session's requests, sends file parts as attachments, admits a no-reply prompt without starting
-// a turn, and waits for the session's run before it answers a synchronous prompt.
+// a turn, and answers a synchronous prompt once the session's run has ended and the transcript holds its end, or as
+// soon as the abort signal that came with it fires.
 import { v2Actions } from "./names.js";
 
 /** @typedef {{ action: string, resource: string, effect: string }} Rule */
@@ -88,13 +89,44 @@ const notFound = (sessionID) => ({ data: undefined, error: { name: "NotFoundErro
 const failed = (message) => ({ data: undefined, error: { name: "UnknownError", data: { message } } });
 
 /**
+ * How long a synchronous answer waits, once OpenCode says the session's run ended, for the bridge's events to bring
+ * that end into the transcript (the event stream can trail OpenCode's answer).
+ */
+export const TRANSCRIPT_CATCH_UP_MS = 10_000;
+
+/**
+ * What a 1.x client call rejected with once its signal aborted: the signal's reason, as `fetch` rejects with it.
+ * @param {AbortSignal} signal
+ */
+const abortReason = (signal) => signal.reason ?? new DOMException("This operation was aborted", "AbortError");
+
+/**
+ * A step of a synchronous prompt, given up when the prompt's signal aborts: the call then rejects with the signal's
+ * reason, as the 1.x client's request did, while what OpenCode was asked to do goes on.
+ * @template T @param {Promise<T>} step @param {AbortSignal | undefined} signal @returns {Promise<T>}
+ */
+function untilAborted(step, signal) {
+  if (signal === undefined) return step;
+  return new Promise((resolve, reject) => {
+    const stop = () => reject(abortReason(signal));
+    if (signal.aborted) stop();
+    signal.addEventListener("abort", stop, { once: true });
+    step.then(resolve, reject).finally(() => signal.removeEventListener("abort", stop));
+  });
+}
+
+/** @param {unknown} value @returns {value is AbortSignal} */
+const isSignal = (value) => value !== null && typeof value === "object" && "aborted" in value && typeof (/** @type {any} */ (value).addEventListener) === "function";
+
+/**
  * The 1.x client's calls that create, prompt and stop sessions, answered through OpenCode 2's session domain. Each
  * reason a prompt is not sent is logged once; each session oh-my-openagent creates or stops is logged.
  * @param {any} ctx the OpenCode 2 plugin context
  * @param {import("./transcript.js").Transcript} transcript
  * @param {(message: string) => void} log
+ * @param {{ catchUpMs?: number }} [options] how long a synchronous answer waits for the transcript (`TRANSCRIPT_CATCH_UP_MS`)
  */
-export function createSessionControl(ctx, transcript, log) {
+export function createSessionControl(ctx, transcript, log, { catchUpMs = TRANSCRIPT_CATCH_UP_MS } = {}) {
   /** @type {Map<string, string>} the system prompt each session's last prompt asked for */
   const systems = new Map();
   /** @type {Set<string>} */
@@ -226,25 +258,54 @@ export function createSessionControl(ctx, transcript, log) {
    * `prompt`: oh-my-openagent's synchronous prompt (`call_omo_agent` in the foreground, `look_at`, the prompt a stop
    * hook injects), sent as `promptAsync` sends it. OpenCode 1.x answered once the session's run ended, with the
    * reply, the last assistant message answering the prompt (`{ info, parts }`); the bridge waits for the run
-   * (`session.wait`) and answers with that reply from the transcript, or with no data when none was recorded. Its
-   * callers only wait for the answer, then read the session's messages and status.
+   * (`session.wait`), then until the transcript, which the bridge's events build and which can trail OpenCode's
+   * answer, holds the run's end, and answers with that reply, or with no data when none was recorded. Its callers
+   * read the session's messages and status right after the answer. The signal oh-my-openagent passes (`look_at`'s
+   * timeout) ends the wait as it ended the 1.x client's request: the call rejects with the signal's reason, and the
+   * session's run goes on.
    * @param {any} input
    */
   const prompt = async (input) => {
-    const sent = await send(input, "prompt");
-    if (sent.answer !== undefined) return sent.answer;
-    const { sessionID, noReply, item } = sent;
-    if (!noReply) {
-      try {
-        await ctx.session.wait({ sessionID });
-      } catch (error) {
-        log(`oh-my-openagent's prompt to session ${sessionID} failed while waiting for its run: ${reason(error)}`);
-        return failed(reason(error));
+    const signal = isSignal(input?.signal) ? input.signal : undefined;
+    const target = input?.path?.id;
+    try {
+      if (signal?.aborted) throw abortReason(signal);
+      const sent = await untilAborted(send(input, "prompt"), signal);
+      if (sent.answer !== undefined) return sent.answer;
+      const { sessionID, noReply, item } = sent;
+      if (!noReply) {
+        try {
+          await untilAborted(Promise.resolve(ctx.session.wait({ sessionID })), signal);
+        } catch (error) {
+          if (signal?.aborted) throw error;
+          log(`oh-my-openagent's prompt to session ${sessionID} failed while waiting for its run: ${reason(error)}`);
+          return failed(reason(error));
+        }
+        if (typeof item?.id === "string" && !(await untilAborted(runRecorded(sessionID, item.id), signal))) {
+          log(`oh-my-openagent's prompt to session ${sessionID}: the transcript had not recorded the end of its run within ${catchUpMs} ms`);
+        }
       }
+      const reply = transcript.messages(sessionID).findLast((message) => message.info.role === "assistant" && message.info.parentID === item?.id);
+      log(`oh-my-openagent's prompt to session ${sessionID} answered after its run, ${reply === undefined ? "with no reply recorded" : `with reply ${reply.info.id}`}`);
+      return { data: reply ?? {} };
+    } catch (error) {
+      if (signal?.aborted) log(`oh-my-openagent's prompt to session ${target} stopped waiting: its signal aborted (${reason(error)})`);
+      throw error;
     }
-    const reply = transcript.messages(sessionID).findLast((message) => message.info.role === "assistant" && message.info.parentID === item?.id);
-    log(`oh-my-openagent's prompt to session ${sessionID} answered after its run, ${reply === undefined ? "with no reply recorded" : `with reply ${reply.info.id}`}`);
-    return { data: reply ?? {} };
+  };
+
+  /**
+   * Whether the transcript holds the end of the run a prompt started: the prompt delivered, and the session idle since
+   * (its idle follows the prompt's delivery in the bridge's events). Waits up to `catchUpMs` for the events to arrive.
+   * @param {string} sessionID @param {string} itemID @returns {Promise<boolean>}
+   */
+  const runRecorded = async (sessionID, itemID) => {
+    const deadline = Date.now() + catchUpMs;
+    for (;;) {
+      if (transcript.message(sessionID, itemID) !== undefined && transcript.statuses()[sessionID] === undefined) return true;
+      if (Date.now() >= deadline) return false;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
   };
 
   return {
