@@ -1,0 +1,4 @@
+#!/bin/sh
+# The OpenCode version oh-my-openagent sees under the Thunderkit bridge: the last OpenCode 1.x release,
+# whose plugin surface the bridge emulates. oh-my-openagent reads it from ../package.json.
+echo 1.19.6

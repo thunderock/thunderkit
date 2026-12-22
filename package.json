@@ -27,11 +27,19 @@
   "license": "MIT",
   "author": "Ashutosh Tiwari (https://github.com/thunderock)",
   "type": "module",
+  "exports": {
+    "./server": "./opencode/server.js",
+    "./tui": "./opencode/tui.js",
+    "./package.json": "./package.json"
+  },
   "bin": {
     "thunderkit": "bin/thunderkit.js"
   },
   "engines": {
     "node": ">=18"
+  },
+  "dependencies": {
+    "oh-my-openagent": "5.1.164"
   },
   "scripts": {
     "test": "make run_tests"

@@ -1,0 +1,6 @@
+{
+  "name": "opencode-version-stub",
+  "version": "1.19.6",
+  "private": true,
+  "description": "The OpenCode version oh-my-openagent sees under the Thunderkit bridge."
+}

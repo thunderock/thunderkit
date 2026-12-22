@@ -14,7 +14,7 @@ from typing import Final, Literal, assert_never
 import unittest
 
 from payload_fixtures import EXPECTED, OWNED_SKILLS, ROOT, PayloadFixture, registered_skills, snapshot
-from resolution_fixtures import mapping, read_json, sequence, text, write_json
+from resolution_fixtures import JsonObject, mapping, read_json, sequence, text, write_json
 import validate_frontmatter
 
 ROOT_FILES: Final = ("package.json", "README.md", "LICENSE", "NORTH_STAR.md", "DEPENDENCIES.md")
@@ -155,12 +155,31 @@ class PackageContentsTests(PayloadFixture):
             with self.subTest(key=key), self.assertRaises(AssertionError):
                 self.assert_metadata(self.source)
 
+    def test_package_when_dependency_is_not_the_exact_runtime_pin_fails(self) -> None:
+        # Given the runtime dependency as a range, beside another package, or missing.
+        original = read_json(self.source / "package.json")
+        pin = text(mapping(original["dependencies"])["oh-my-openagent"])
+        cases: tuple[JsonObject, ...] = ({"oh-my-openagent": f"^{pin}"}, {"oh-my-openagent": "latest"},
+                                         {"oh-my-openagent": pin, "oh-my-opencode": pin}, {})
+        for dependencies in cases:
+            document = deepcopy(original)
+            document["dependencies"] = dependencies
+            write_json(self.source / "package.json", document)
+            # When checking package metadata, then only the exact pin of the one runtime passes.
+            with self.subTest(dependencies=dependencies), self.assertRaises(AssertionError):
+                self.assert_metadata(self.source)
+
     def assert_metadata(self, package: Path) -> None:
         metadata = read_json(package / "package.json")
-        for key in ("dependencies", "peerDependencies", "optionalDependencies", "bundledDependencies", "bundleDependencies"):
+        for key in ("peerDependencies", "optionalDependencies", "bundledDependencies", "bundleDependencies"):
             self.assertFalse(metadata.get(key), key)
+        dependencies = mapping(metadata["dependencies"])
+        self.assertEqual(set(dependencies), {"oh-my-openagent"})
+        self.assertRegex(text(dependencies["oh-my-openagent"]), r"^\d+\.\d+\.\d+$")
         self.assertEqual(set(mapping(metadata["scripts"])), {"test"})
         self.assertEqual(mapping(metadata["bin"]), {"thunderkit": "bin/thunderkit.js"})
+        self.assertEqual(mapping(metadata["exports"]), {"./server": "./opencode/server.js", "./tui": "./opencode/tui.js",
+                                                        "./package.json": "./package.json"})
 
     def test_packed_cli_when_version_requested_reports_package_version(self) -> None:
         # Given the real extracted package outside the checkout.
