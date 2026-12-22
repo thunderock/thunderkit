@@ -5,7 +5,8 @@
 // arguments become a JSON Schema input and each call is checked by them first, the tool stays out of Code Mode
 // (OpenCode 2 keeps plugin tools from the model behind it otherwise), the call gets an OpenCode 1.x tool context,
 // and the result takes OpenCode 2's shape. A call the user stops ends as an error at once, as OpenCode 1.x reported a
-// stopped call, so the after-hooks see it. The metadata a call hands OpenCode goes as JSON (`asJson`).
+// stopped call, so the after-hooks see it. The metadata a call hands OpenCode goes as JSON (`asJson`). Its `skill` tool
+// also answers for OpenCode's own skills that have no file (`openCodeSkills`).
 import { createHash } from "node:crypto";
 import { renamedTools, v2Action } from "./names.js";
 
@@ -22,6 +23,8 @@ import { renamedTools, v2Action } from "./names.js";
 /** @typedef {{ list: () => Promise<readonly Listed[]>, transform: (edit: (editor: ToolEditor) => void) => Promise<unknown> }} ToolDomain */
 /** @typedef {(input: { sessionID: string, agent?: string, action: string, resources: string[], save?: string[], metadata?: Record<string, unknown>, source?: { type: "tool", messageID: string, id: string } }) => Promise<void>} Assert */
 /** @typedef {{ directory: string, worktree: string }} Location */
+/** @typedef {{ id: string, name: string, path: string, content: string }} SkillInfo */
+/** @typedef {{ list: () => Promise<{ data: readonly SkillInfo[] }> }} SkillDomain */
 
 /** What OpenCode 2 tells the model about a tool call stopped before it ended. */
 export const INTERRUPTED = "Tool execution interrupted";
@@ -166,14 +169,15 @@ export function untilStopped(call, signal) {
  * Register oh-my-openagent's tools with OpenCode. Each replaces the tool registered under its name, and the native
  * tool OpenCode 2 renamed from that name (its `task` replaces `subagent`), as it replaced OpenCode 1.x's native tool;
  * OpenCode runs the edit whenever it builds its tool list, and reads each description there. Each renamed tool
- * replaced is logged once.
- * @param {{ location: { directory: string, project?: { directory: string } }, tool: ToolDomain, permission: { assert: Assert } }} ctx
+ * replaced is logged once. Its `skill` tool also serves OpenCode's own skills that have no file (`openCodeSkills`).
+ * @param {{ location: { directory: string, project?: { directory: string } }, tool: ToolDomain, permission: { assert: Assert }, skill?: SkillDomain }} ctx
  * @param {Record<string, V1Tool>} tools oh-my-openagent's `tool` hook
  * @param {(message: string) => void} log
  */
 export async function registerTools(ctx, tools, log) {
   const location = { directory: ctx.location.directory, worktree: ctx.location.project?.directory ?? ctx.location.directory };
   const assert = /** @type {Assert} */ ((input) => ctx.permission.assert(input));
+  const ownSkills = tools.skill === undefined ? undefined : openCodeSkills(ctx, skillServed(tools.skill, location), log);
   /** @type {{ name: string, tool: V1Tool, input: InputSchema, execute: Info["execute"] }[]} */
   const definitions = [];
   for (const [name, tool] of Object.entries(tools)) {
@@ -181,7 +185,13 @@ export async function registerTools(ctx, tools, log) {
     /** @type {Info["execute"]} */
     const execute = async (input, context) => {
       const checked = await checkArgs(name, args, input);
-      return v2Result(await untilStopped(Promise.resolve(tool.execute(checked, v1Context(context, location, assert, log))), context.signal));
+      try {
+        return v2Result(await untilStopped(Promise.resolve(tool.execute(checked, v1Context(context, location, assert, log))), context.signal));
+      } catch (error) {
+        const own = name === "skill" && ownSkills !== undefined && !context.signal.aborted ? await ownSkills(checked.name, context) : undefined;
+        if (own === undefined) throw error;
+        return own;
+      }
     };
     definitions.push({ name, tool, input: await inputSchema(args), execute });
   }
@@ -245,6 +255,36 @@ export function skillServed(skillTool, location) {
       return error === found;
     }
     return false;
+  };
+}
+
+/** OpenCode 2 gives a skill with no file on disk (its own `opencode` and `report`, skills it keeps from URLs) a path under this scheme. */
+const VIRTUAL_SKILL = "skill://";
+
+/**
+ * OpenCode's own skills through oh-my-openagent's `skill` tool, which replaces OpenCode's. A skill OpenCode keeps
+ * without a file never reaches oh-my-openagent, which loads each host skill from its file (`hostSkills` leaves them
+ * out), so a name oh-my-openagent does not serve and OpenCode lists that way is answered from OpenCode's skill domain,
+ * in oh-my-openagent's skill format, after the `skill` permission check oh-my-openagent's tool makes for its own; a
+ * skill oh-my-openagent serves keeps its answer. Each skill served this way is logged once.
+ * @param {{ skill?: SkillDomain, permission: { assert: Assert } }} ctx
+ * @param {(name: string) => Promise<boolean>} served whether oh-my-openagent serves a name (`skillServed`)
+ * @param {(message: string) => void} log
+ * @returns {(name: unknown, context: CallContext) => Promise<Result | undefined>} undefined when OpenCode has no such skill
+ */
+export function openCodeSkills(ctx, served, log) {
+  /** @type {Set<string>} */
+  const logged = new Set();
+  return async (name, context) => {
+    if (typeof name !== "string" || ctx.skill === undefined || (await served(name))) return undefined;
+    const skill = (await ctx.skill.list()).data.find((item) => item.id === name && item.path.startsWith(VIRTUAL_SKILL));
+    if (skill === undefined) return undefined;
+    await ctx.permission.assert({ sessionID: context.sessionID, agent: context.agent, action: "skill", resources: [name], source: { type: "tool", messageID: context.messageID, id: context.id } });
+    if (!logged.has(name)) {
+      logged.add(name);
+      log(`oh-my-openagent's skill tool serves OpenCode's own skill ${name}, which has no file oh-my-openagent could load`);
+    }
+    return { content: `## Skill: ${skill.name}\n\n**Base directory**: ${VIRTUAL_SKILL}${skill.id}\n\n${skill.content.trim()}` };
   };
 }
 

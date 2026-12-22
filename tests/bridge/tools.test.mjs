@@ -288,6 +288,40 @@ test("oh-my-openagent serves a skill when its skill tool reaches the permission 
   assert.ok(contexts[0].abort instanceof AbortSignal);
 });
 
+test("oh-my-openagent's skill tool answers for OpenCode's own skills without a file, after the skill permission check; its own skills keep their answers", async () => {
+  const skillTool = {
+    description: "Load a skill",
+    args: { name: string("The skill") },
+    execute: async (/** @type {{ name: string }} */ args, /** @type {any} */ context) => {
+      if (args.name !== "browser") throw new Error(`Skill or command "${args.name}" not found.`);
+      await context.ask({ permission: "skill", patterns: [args.name], always: [args.name], metadata: { skill: args.name } });
+      return "## Skill: browser\n\n**Base directory**: /omo/skills/browser\n\noh-my-openagent's browser";
+    },
+  };
+  const { ctx, tools, asserted } = fakeTools([{ id: "skill", description: "OpenCode's skill tool", input: { type: "object", properties: {} } }]);
+  const skills = [
+    { id: "opencode", name: "opencode", description: "OpenCode itself", path: "skill://opencode/SKILL.md", content: "\n# OpenCode\n\nHow to use OpenCode.\n" },
+    { id: "browser", name: "browser", description: "OpenCode's browser", path: "skill://browser/SKILL.md", content: "OpenCode's in-app browser" },
+    { id: "tk-plan", name: "tk-plan", description: "Thunderkit's plan", path: "/pkg/skills/tk-plan/SKILL.md", content: "Plan." },
+  ];
+  /** @type {string[]} */
+  const logged = [];
+  await registerTools({ ...ctx, skill: { list: async () => ({ data: skills }) } }, /** @type {any} */ ({ skill: skillTool }), (message) => logged.push(message));
+  const run = (/** @type {string} */ name) => tools.get("skill").execute({ name }, callContext().context);
+  assert.deepEqual(await run("opencode"), { content: "## Skill: opencode\n\n**Base directory**: skill://opencode\n\n# OpenCode\n\nHow to use OpenCode." });
+  assert.deepEqual(asserted.at(-1), { sessionID: "ses_1", agent: "build", action: "skill", resources: ["opencode"], source: { type: "tool", messageID: "msg_1", id: "call_1" } }, "the skill permission is checked as for oh-my-openagent's own");
+  assert.equal(logged.filter((line) => line === "oh-my-openagent's skill tool serves OpenCode's own skill opencode, which has no file oh-my-openagent could load").length, 1);
+  await run("opencode");
+  assert.equal(logged.filter((line) => line.includes("serves OpenCode's own skill opencode")).length, 1, "logged once per skill");
+  assert.deepEqual(await run("browser"), { content: "## Skill: browser\n\n**Base directory**: /omo/skills/browser\n\noh-my-openagent's browser" }, "oh-my-openagent's own skill keeps priority over OpenCode's of that name");
+  await assert.rejects(run("tk-plan"), /Skill or command "tk-plan" not found/, "a skill with a file stays oh-my-openagent's to serve or refuse");
+  await assert.rejects(run("missing"), /Skill or command "missing" not found/);
+  const denying = fakeTools([]);
+  const deny = { ...denying.ctx, permission: { assert: async () => { throw new Error("Permission denied: skill"); } }, skill: { list: async () => ({ data: skills }) } };
+  await registerTools(deny, /** @type {any} */ ({ skill: skillTool }), () => {});
+  await assert.rejects(denying.tools.get("skill").execute({ name: "opencode" }, callContext().context), /Permission denied: skill/, "a denied skill stays denied");
+});
+
 test("Thunderkit's status tool lists every tool OpenCode serves with digests of its definition", async () => {
   const { ctx, tools } = fakeTools([
     { id: "read", name: "read", description: "Read a file\nwith offsets", input: { type: "object", properties: { path: { type: "string" } } }, options: { codemode: false } },
