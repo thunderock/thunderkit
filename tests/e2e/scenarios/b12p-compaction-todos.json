@@ -1,0 +1,25 @@
+{
+  "model": "scripted/m1",
+  "agents": ["OpenCode-Builder", "atlas", "build", "explore", "hephaestus", "librarian", "metis", "momus", "multimodal-looker", "oracle", "plan", "prometheus", "sisyphus", "sisyphus-junior"],
+  "categories": ["artistry", "deep", "quick", "ultrabrain", "unspecified-high", "unspecified-low", "visual-engineering", "writing"],
+  "agent": "build",
+  "todos": [
+    { "content": "Write the parser", "priority": "high" },
+    { "content": "Test the parser", "priority": "medium" }
+  ],
+  "prompt": "Plan the parser work as two todos, then carry on with the first.",
+  "replies": {
+    "summary": "The parser work is planned as two pending todos; the conversation hit the provider's token limit.",
+    "continued": "Continuing with the parser after the compaction.",
+    "enforced": "Still on the parser todos.",
+    "other": "Scenario finished."
+  },
+  "tokenLimitError": "The conversation is over the token limit: 250000 tokens > 200000 maximum.",
+  "summaryDelayMs": 1500,
+  "summaryTemplate": "<template>\n## Objective",
+  "contextMarker": "When summarizing this session, keep the result compact and continuation-focused.",
+  "continuation": "Continue if you have next steps, or stop and ask for clarification if you are unsure how to proceed.",
+  "todoDirective": "Incomplete tasks remain in your todo list.",
+  "quietMs": 9000,
+  "expectedAfterError": ["summary", "continuation", "todo-continuation"]
+}

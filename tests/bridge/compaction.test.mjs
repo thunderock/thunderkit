@@ -148,7 +148,7 @@ test("after a compaction asked for automatically, the autocontinue hook decides,
   hook({ event: { type: "session.idle", properties: { sessionID: "ses_b" } } });
   assert.deepEqual(order, ["session.idle before the continuation"], "another session's events are not held");
   await tick();
-  assert.deepEqual(order, ["session.idle before the continuation", "autocontinue", "session.compacted after the continuation", "session.status after the continuation", "session.idle after the continuation"]);
+  assert.deepEqual(order, ["session.idle before the continuation", "autocontinue", "session.compacted after the continuation"], "the compaction run's own idle is not heard: the session continues");
   assert.equal(asked.length, 1);
   assert.deepEqual(asked[0].output, { enabled: true });
   assert.equal(asked[0].input.sessionID, "ses_a");
@@ -210,4 +210,63 @@ test("a compaction not asked for automatically, or one that failed, does not con
   assert.deepEqual(heard, ["session.compacted", "session.compacted", "session.compaction.failed", "session.compacted"]);
   assert.equal(asked, 0, "the autocontinue hook is not asked");
   assert.equal(calls.filter((call) => call.synthetic).length, 0, "no continuation");
+});
+
+/** The 1.x events of a session's run end, as the bridge gives them. @param {string} sessionID */
+const runEnd = (sessionID) => [
+  { type: "session.status", properties: { sessionID, status: { type: "idle" } } },
+  { type: "session.idle", properties: { sessionID } },
+];
+/** The continuation's message as the bridge gives it once OpenCode delivers it. @param {string} sessionID */
+const continuationMessage = (sessionID) => ({ type: "message.updated", properties: { info: { id: "msg_continue", sessionID, role: "user", agent: "build" } } });
+
+test("a session that continues after oh-my-openagent's compaction gives its event hook no idle between the compaction and the continued run, whichever comes first", async () => {
+  /**
+   * One compaction oh-my-openagent asked for, with `deliver` sending OpenCode's events for the compaction run's end and
+   * the continued run in some order; gives the events the hook heard, as `type` or `type:status`.
+   * @param {(hook: (input: { event: any }) => unknown) => Promise<void>} deliver
+   */
+  const heardWhen = async (deliver, { enabled = true } = {}) => {
+    const { ctx } = sessionContext();
+    /** @type {string[]} */
+    const heard = [];
+    /** @type {string[]} */
+    const logs = [];
+    const compaction = createCompaction(ctx, transcriptWithReply(), (line) => logs.push(line));
+    await compaction.use({ "experimental.compaction.autocontinue": async (/** @type {any} */ _input, /** @type {any} */ output) => void (output.enabled = enabled) });
+    const hook = compaction.events(({ event }) => void heard.push(event.type === "session.status" ? `session.status:${event.properties.status.type}` : event.type));
+    await compaction.summarize({ path: { id: "ses_a" }, body: { auto: true } });
+    await deliver(hook);
+    await tick();
+    return { heard, logs };
+  };
+  const continued = ["session.compacted", "session.status:busy", "message.updated", "session.status:idle", "session.idle"];
+  const busy = { type: "session.status", properties: { sessionID: "ses_a", status: { type: "busy" } } };
+  // The compaction run's end arrives while the continuation is still being decided.
+  const whileHeld = await heardWhen(async (hook) => {
+    for (const event of [{ type: "session.compacted", properties: { sessionID: "ses_a" } }, ...runEnd("ses_a")]) hook({ event });
+    await tick();
+    for (const event of [busy, continuationMessage("ses_a"), ...runEnd("ses_a")]) hook({ event });
+  });
+  assert.deepEqual(whileHeld.heard, continued);
+  assert.ok(whileHeld.logs.includes("session ses_a's compaction run ended without an idle for oh-my-openagent: the session continues, as OpenCode 1.x continued it within the same run"), whileHeld.logs.join("\n"));
+  // The compaction run's end arrives after the continuation was sent.
+  const afterSent = await heardWhen(async (hook) => {
+    hook({ event: { type: "session.compacted", properties: { sessionID: "ses_a" } } });
+    await tick();
+    for (const event of [...runEnd("ses_a"), busy, continuationMessage("ses_a"), ...runEnd("ses_a")]) hook({ event });
+  });
+  assert.deepEqual(afterSent.heard, continued);
+  // OpenCode delivers the continuation within the compaction's own run: the one idle there is its end, and is heard.
+  const withinRun = await heardWhen(async (hook) => {
+    hook({ event: { type: "session.compacted", properties: { sessionID: "ses_a" } } });
+    await tick();
+    for (const event of [continuationMessage("ses_a"), ...runEnd("ses_a")]) hook({ event });
+  });
+  assert.deepEqual(withinRun.heard, ["session.compacted", "message.updated", "session.status:idle", "session.idle"]);
+  // A session that does not continue stops at the compaction run's end, which is heard as on OpenCode 1.x.
+  const stopped = await heardWhen(async (hook) => {
+    for (const event of [{ type: "session.compacted", properties: { sessionID: "ses_a" } }, ...runEnd("ses_a")]) hook({ event });
+  }, { enabled: false });
+  assert.deepEqual(stopped.heard, ["session.compacted", "session.status:idle", "session.idle"]);
 });

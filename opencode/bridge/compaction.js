@@ -117,8 +117,10 @@ export function createCompaction(ctx, transcript, log) {
   /**
    * After a compaction oh-my-openagent asked for automatically: its autocontinue hook gets OpenCode 1.x's input and
    * `{ enabled: true }`; unless it turns that off, OpenCode 1.19.6's continuation goes to the session as a synthetic
-   * message (marked `compaction_continue`, as 1.x marked it), which starts the session's next run.
+   * message (marked `compaction_continue`, as 1.x marked it), which starts the session's next run. Gives the
+   * continuation OpenCode admitted, or undefined when none was sent.
    * @param {string} sessionID @param {string} compactionID
+   * @returns {Promise<{ id?: string } | undefined>}
    */
   const continueAfter = async (sessionID, compactionID) => {
     const messages = transcript.messages(sessionID);
@@ -144,10 +146,12 @@ export function createCompaction(ctx, transcript, log) {
       return;
     }
     try {
-      await ctx.session.synthetic({ sessionID, text: CONTINUE_TEXT, metadata: { compaction_continue: true }, resume: true });
+      const item = dataOf(await ctx.session.synthetic({ sessionID, text: CONTINUE_TEXT, metadata: { compaction_continue: true }, resume: true }));
       log(`session ${sessionID} continues after the compaction oh-my-openagent asked for`);
+      return item !== null && typeof item === "object" ? item : {};
     } catch (error) {
       log(`session ${sessionID} could not continue after the compaction oh-my-openagent asked for: ${reason(error)}`);
+      return undefined;
     }
   };
 
@@ -155,20 +159,48 @@ export function createCompaction(ctx, transcript, log) {
    * oh-my-openagent's event hook, which hears `session.compacted` for a compaction it asked for automatically only
    * after the session's continuation was decided (and sent); the session's later events wait behind it, so the hook
    * hears every session's events in OpenCode's order. A failed compaction gives no continuation. Other events reach the
-   * hook at once, without waiting for it, as before.
+   * hook at once, without waiting for it, as before. OpenCode 1.x compacted and continued a session within one run, so
+   * when the session continues the hook does not hear the compaction's own run end as an idle (`session.status` idle,
+   * then `session.idle`), which OpenCode 2 reports before the continuation's run starts; once the continuation's
+   * message is delivered, which can also happen before that run ends, every later idle reaches the hook.
    * @param {EventHook | undefined} hook
    * @returns {EventHook}
    */
   const events = (hook) => {
     /** @type {Map<string, Promise<void>>} each held session's queue of events not yet given to the hook */
     const held = new Map();
+    /** @type {Map<string, { message: string | undefined, status: boolean, idle: boolean }>} continuing sessions, the continuation's message and which idle events of the compaction's run are still to come */
+    const continuing = new Map();
+    /** Whether the hook does not hear an event: the compaction run's idle of a session that continues. @param {V1Event} event */
+    const withheld = (event) => {
+      const sessionID = sessionOf(event);
+      const entry = sessionID === undefined ? undefined : continuing.get(sessionID);
+      if (sessionID === undefined || entry === undefined) return false;
+      const { type, properties } = event;
+      if (type === "message.updated" && properties.info?.role === "user" && properties.info?.id === entry.message) {
+        continuing.delete(sessionID);
+        return false;
+      }
+      const which = type === "session.status" && properties.status?.type === "idle" ? "status" : type === "session.idle" ? "idle" : undefined;
+      if (which === undefined || !entry[which]) return false;
+      entry[which] = false;
+      if (!entry.status && !entry.idle) continuing.delete(sessionID);
+      if (which === "idle") log(`session ${sessionID}'s compaction run ended without an idle for oh-my-openagent: the session continues, as OpenCode 1.x continued it within the same run`);
+      return true;
+    };
     /** @param {V1Event} event */
     const forward = (event) => {
+      if (withheld(event)) return;
       try {
         Promise.resolve(hook?.({ event })).catch((error) => log(`oh-my-openagent's event hook failed on ${event.type}: ${reason(error)}`));
       } catch (error) {
         log(`oh-my-openagent's event hook failed on ${event.type}: ${reason(error)}`);
       }
+    };
+    /** @param {string} sessionID @param {string} compactionID */
+    const decide = async (sessionID, compactionID) => {
+      const item = await continueAfter(sessionID, compactionID);
+      if (item !== undefined) continuing.set(sessionID, { message: typeof item.id === "string" ? item.id : undefined, status: true, idle: true });
     };
     /** @param {string} sessionID @param {Promise<void>} queue */
     const hold = (sessionID, queue) => {
@@ -185,7 +217,7 @@ export function createCompaction(ctx, transcript, log) {
       if (sessionID !== undefined && event.type === "session.compacted" && automatic.has(sessionID)) {
         const compactionID = automatic.get(sessionID) ?? "";
         automatic.delete(sessionID);
-        hold(sessionID, (queue ?? Promise.resolve()).then(() => continueAfter(sessionID, compactionID)).then(() => forward(event)));
+        hold(sessionID, (queue ?? Promise.resolve()).then(() => decide(sessionID, compactionID)).then(() => forward(event)));
         return;
       }
       if (sessionID !== undefined && queue !== undefined) {
