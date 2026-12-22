@@ -29,18 +29,19 @@
         "sections": ["Delegation", "Model binding", "Procedure", "Fallback", "Source limits", "Discovery and creation", "Output contract"]
       },
       {
-        "name": "Codex host falls back from the OpenCode-only OMO ulw-research target",
+        "name": "resolver call carries --lock .thunderkit/peers.lock.json and admits OMO ulw-research",
         "operation": "research",
-        "config": "sol",
-        "capabilities": "codex_omo_full",
+        "config": "opencode",
+        "capabilities": "opencode_omo_full",
         "expect": {
-          "decision": "fallback",
-          "reason_code": "unsupported_host",
-          "target_ecosystem": null,
-          "target_selector": null,
-          "exit": 0,
-          "requested_bindings": {"planner": "sol", "executors": ["sol"], "reviewers": ["sol"]}
-        }
+          "decision": "delegate",
+          "reason_code": "compatible",
+          "target_ecosystem": "omo",
+          "target_selector": "ulw-research",
+          "target_mode": "component",
+          "exit": 0
+        },
+        "sections": ["Delegation", "Project lock", "Fallback"]
       },
       {
         "name": "research preserves literal all without adding reviewer roles",
@@ -220,18 +221,19 @@
         }
       },
       {
-        "name": "research rejects effective providers from another harness",
+        "name": "OMO tools the bridge has not registered leave research to the owned procedure",
         "operation": "research",
         "config": "opencode",
-        "capabilities": "wrong_host_bindings",
+        "capabilities": "omo_tools_absent",
         "expect": {
           "decision": "fallback",
-          "reason_code": "model_mismatch",
+          "reason_code": "capability_missing",
           "target_ecosystem": "omo",
           "target_selector": "ulw-research",
           "target_mode": "component",
           "exit": 0
-        }
+        },
+        "sections": ["Delegation", "Fallback"]
       },
       {
         "name": "unsupported research host has no native target",
