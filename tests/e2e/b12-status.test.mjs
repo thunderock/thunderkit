@@ -22,7 +22,7 @@ const manifest = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"));
 const mapping = JSON.parse(readFileSync(join(repo, "opencode/bridge/mapping.json"), "utf8"));
 const scenario = JSON.parse(readFileSync(join(repo, "tests/e2e/scenarios/b12-status.json"), "utf8"));
 const pin = manifest.dependencies["oh-my-openagent"];
-const base = Number(process.env.THUNDERKIT_E2E_PORT_BASE ?? "47010");
+const base = Number(process.env.THUNDERKIT_E2E_PORT_BASE ?? "23010");
 const LOADED = /\[thunderkit\] oh-my-openagent (\S+) loaded: (\d+) hook kinds \[([^\]]*)\]; (\d+) tools/;
 const OMO_ENTRY = new RegExp(`msg="loading plugin" id=oh-my-openagent@${pin.replaceAll(".", "\\.")} `);
 

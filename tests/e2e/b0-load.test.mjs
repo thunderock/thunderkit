@@ -17,7 +17,7 @@ const repo = fileURLToPath(new URL("../../", import.meta.url));
 const manifest = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"));
 const mapping = JSON.parse(readFileSync(join(repo, "opencode/bridge/mapping.json"), "utf8"));
 const pin = manifest.dependencies["oh-my-openagent"];
-const base = Number(process.env.THUNDERKIT_E2E_PORT_BASE ?? "47010");
+const base = Number(process.env.THUNDERKIT_E2E_PORT_BASE ?? "23010");
 const prompt = "Say hello from the build agent.";
 
 /** @type {any} */ let run = {};

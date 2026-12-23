@@ -17,7 +17,7 @@ const repo = fileURLToPath(new URL("../../", import.meta.url));
 const tool = join(repo, "tools/omo_conformance.mjs");
 const manifest = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"));
 const mapping = JSON.parse(readFileSync(join(repo, "opencode/bridge/mapping.json"), "utf8"));
-const base = Number(process.env.THUNDERKIT_E2E_PORT_BASE ?? "47010");
+const base = Number(process.env.THUNDERKIT_E2E_PORT_BASE ?? "23010");
 
 /**
  * Run the conformance tool and collect its output, without blocking this process.

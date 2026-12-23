@@ -16,7 +16,7 @@ import { connect } from "./harness/session.mjs";
 const repo = fileURLToPath(new URL("../../", import.meta.url));
 const manifest = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"));
 const scenario = JSON.parse(readFileSync(join(repo, "tests/e2e/scenarios/k1-skill-tk-plan.json"), "utf8"));
-const base = Number(process.env.THUNDERKIT_E2E_PORT_BASE ?? "47010");
+const base = Number(process.env.THUNDERKIT_E2E_PORT_BASE ?? "23010");
 
 /** What each shipped SKILL.md states: its directory, its quoted description and the first heading of its body. */
 const shipped = readdirSync(join(repo, "skills"), { withFileTypes: true })

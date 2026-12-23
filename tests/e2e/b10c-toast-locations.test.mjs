@@ -20,7 +20,7 @@ const repo = fileURLToPath(new URL("../../", import.meta.url));
 const manifest = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"));
 // The ultrawork prompt and its toast, and oh-my-openagent's agents on the scripted model, as the toast test has them.
 const toasts = JSON.parse(readFileSync(join(repo, "tests/e2e/scenarios/b10-toasts.json"), "utf8"));
-const base = Number(process.env.THUNDERKIT_E2E_PORT_BASE ?? "47010");
+const base = Number(process.env.THUNDERKIT_E2E_PORT_BASE ?? "23010");
 const LOADED = /\[thunderkit\] oh-my-openagent \S+ loaded/g;
 const PLUGIN = new RegExp(`msg="loading plugin" id=thunderkit@${manifest.version.replaceAll(".", "\\.")} entrypoint=(\\S+)`);
 const TOAST = "rpc.thunderkit.toast";

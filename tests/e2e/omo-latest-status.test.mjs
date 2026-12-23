@@ -20,7 +20,7 @@ import { connect } from "./harness/session.mjs";
 const repo = fileURLToPath(new URL("../../", import.meta.url));
 const manifest = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"));
 const pin = manifest.dependencies["oh-my-openagent"];
-const base = Number(process.env.THUNDERKIT_E2E_PORT_BASE ?? "47010");
+const base = Number(process.env.THUNDERKIT_E2E_PORT_BASE ?? "23010");
 const LOADED = /\[thunderkit\] oh-my-openagent (\S+) loaded/;
 /** The release after the pin, which npm's `latest` names in the test registry. */
 const NEWER = pin.replace(/\d+$/, (/** @type {string} */ patch) => String(Number(patch) + 1));

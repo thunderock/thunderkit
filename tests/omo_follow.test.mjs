@@ -22,7 +22,7 @@ import { startScriptedProvider } from "./e2e/harness/scripted-provider.mjs";
 const repo = fileURLToPath(new URL("../", import.meta.url));
 const manifest = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"));
 const [pin = "", major = 0, minor = 0, patch = 0] = (manifest.dependencies["oh-my-openagent"].match(/(\d+)\.(\d+)\.(\d+)/) ?? []).map((part, index) => (index === 0 ? part : Number(part)));
-const base = Number(process.env.THUNDERKIT_E2E_PORT_BASE ?? "47010");
+const base = Number(process.env.THUNDERKIT_E2E_PORT_BASE ?? "23010");
 const NEWER = `${major}.${minor}.${Number(patch) + 1000}`;
 const FAILING = `${major}.${minor}.${Number(patch) + 1001}`;
 const OLDER = "0.0.1";

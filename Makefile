@@ -60,6 +60,8 @@ run_tests: check-runtime
 OPENCODE2_BIN ?=
 THUNDERKIT_E2E_TMPDIR ?=
 E2E_TESTS = $(wildcard tests/bridge/*.test.mjs tests/e2e/*.test.mjs tests/omo_follow.test.mjs)
+# The e2e tests listen on fixed ports from THUNDERKIT_E2E_PORT_BASE (default 23010), below Linux's ephemeral
+# range (32768-60999), where a local client connection could already hold one of them.
 e2e: check-runtime
 	@test -n "$(OPENCODE2_BIN)" || { echo "MISSING: OPENCODE2_BIN (OpenCode 2 binary)"; exit 1; }
 	@set -eu; root="$(THUNDERKIT_E2E_TMPDIR)"; \

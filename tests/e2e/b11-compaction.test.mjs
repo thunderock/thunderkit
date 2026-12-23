@@ -23,7 +23,7 @@ import { connect } from "./harness/session.mjs";
 const repo = fileURLToPath(new URL("../../", import.meta.url));
 const manifest = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"));
 const scenario = JSON.parse(readFileSync(join(repo, "tests/e2e/scenarios/b11-compaction.json"), "utf8"));
-const base = Number(process.env.THUNDERKIT_E2E_PORT_BASE ?? "47010");
+const base = Number(process.env.THUNDERKIT_E2E_PORT_BASE ?? "23010");
 const LOADED = /\[thunderkit\] oh-my-openagent \S+ loaded/;
 const COMPACTING = /\[thunderkit\] oh-my-openagent's experimental\.session\.compacting adds its context to OpenCode's compaction requests/;
 const ENDED = /^session\.execution\.(succeeded|failed|interrupted)$/;

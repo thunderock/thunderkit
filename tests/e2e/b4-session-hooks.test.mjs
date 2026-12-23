@@ -24,7 +24,7 @@ import { connect } from "./harness/session.mjs";
 const repo = fileURLToPath(new URL("../../", import.meta.url));
 const manifest = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"));
 const scenario = JSON.parse(readFileSync(join(repo, "tests/e2e/scenarios/b4-session-hooks.json"), "utf8"));
-const base = Number(process.env.THUNDERKIT_E2E_PORT_BASE ?? "47010");
+const base = Number(process.env.THUNDERKIT_E2E_PORT_BASE ?? "23010");
 const LOADED = /\[thunderkit\] oh-my-openagent \S+ loaded/;
 const HOOKED = /\[thunderkit\] oh-my-openagent prompt and request hooks run on every session: chat\.message, chat\.params, chat\.headers, experimental\.chat\.system\.transform, experimental\.chat\.messages\.transform/;
 const { markers, prompts, replies } = scenario;

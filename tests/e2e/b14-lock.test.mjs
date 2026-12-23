@@ -26,7 +26,7 @@ const mapping = JSON.parse(readFileSync(join(repo, "opencode/bridge/mapping.json
 const registry = JSON.parse(readFileSync(join(repo, "skills/references/dependencies.json"), "utf8"));
 const catalog = JSON.parse(readFileSync(join(repo, "skills/references/models.json"), "utf8"));
 const pin = manifest.dependencies["oh-my-openagent"];
-const base = Number(process.env.THUNDERKIT_E2E_PORT_BASE ?? "47010");
+const base = Number(process.env.THUNDERKIT_E2E_PORT_BASE ?? "23010");
 const LOADED = /\[thunderkit\] oh-my-openagent (\S+) loaded: /;
 const WROTE = /\[thunderkit\] wrote the project's oh-my-openagent lock (\S+): oh-my-openagent (\S+) \(gitHead ([0-9a-f]{40})\), (\d+) files of (\d+) skills/;
 /** Turn one: the status tool, then the lock tool without consent, twice; turn two: the lock tool with consent. */
