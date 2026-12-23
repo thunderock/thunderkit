@@ -1,0 +1,16 @@
+{
+  "agent": "build",
+  "prompt": "Check Thunderkit's status and its tools, then load oh-my-openagent's ulw-plan and ulw-research skills.",
+  "policies": [{ "action": "skill.use", "resource": "ulw-plan", "effect": "deny" }],
+  "mcp": { "context7": { "type": "remote", "url": "http://127.0.0.1:9/mcp", "disabled": true } },
+  "omo": { "[opencode]": { "disabled_mcps": ["websearch", "grep_app"] } },
+  "denied": "ulw-plan",
+  "allowed": "ulw-research",
+  "replies": [
+    { "tool": "thunderkit_status", "input": {} },
+    { "tool": "thunderkit_status", "input": { "section": "tools" } },
+    { "tool": "skill", "input": { "name": "ulw-plan" } },
+    { "tool": "skill", "input": { "name": "ulw-research" } },
+    { "text": "Checked Thunderkit's status and loaded the skills OpenCode allows." }
+  ]
+}
