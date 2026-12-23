@@ -1,11 +1,11 @@
 // @ts-check
 // The tool bridge without a host: oh-my-openagent's OpenCode 1.x tools (zod arguments, `execute(args, context)`)
 // become OpenCode 2 tools with a JSON Schema input, checked arguments, an OpenCode 1.x tool context and results in
-// OpenCode 2's shape; its `tool.definition` hook rewrites definitions. Arguments here are Standard Schema fields shaped
-// like zod's.
+// OpenCode 2's shape; its `tool.definition` hook rewrites definitions; its `skill` tool refuses a skill OpenCode no
+// longer lists although the bridge left it there. Arguments here are Standard Schema fields shaped like zod's.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { INTERRUPTED, checkArgs, inputSchema, registerToolDefinitions, registerTools, skillServed, v1Context, v2Result } from "../../opencode/bridge/tools.js";
+import { INTERRUPTED, checkArgs, inputSchema, observeSkills, registerToolDefinitions, registerTools, skillServed, v1Context, v2Result } from "../../opencode/bridge/tools.js";
 
 const SCHEMA = "https://json-schema.org/draft/2020-12/schema";
 
@@ -322,4 +322,49 @@ test("oh-my-openagent's skill tool answers for OpenCode's own skills without a f
   const deny = { ...denying.ctx, permission: { assert: async () => { throw new Error("Permission denied: skill"); } }, skill: { list: async () => ({ data: skills }) } };
   await registerTools(deny, /** @type {any} */ ({ skill: skillTool }), () => {});
   await assert.rejects(denying.tools.get("skill").execute({ name: "opencode" }, callContext().context), /Permission denied: skill/, "a denied skill stays denied");
+});
+
+test("oh-my-openagent's skill tool refuses a skill the bridge left in OpenCode's list once OpenCode no longer lists it, before its own tool runs", async () => {
+  /** @type {string[]} */
+  const ran = [];
+  const skillTool = {
+    description: "Load a skill",
+    args: { name: string("The skill") },
+    execute: async (/** @type {{ name: string }} */ args) => {
+      ran.push(args.name);
+      return `## Skill: ${args.name}`;
+    },
+  };
+  /** @type {{ id: string, name: string, path: string, content: string }[]} */
+  let left = [
+    { id: "ulw-plan", name: "ulw-plan", path: "/omo/skills/ulw-plan/SKILL.md", content: "Plan." },
+    { id: "ulw-research", name: "ulw-research", path: "/omo/skills/ulw-research/SKILL.md", content: "Research." },
+    { id: "browser", name: "browser", path: "/omo/skills/browser/SKILL.md", content: "Browse." },
+  ];
+  /** @type {any[]} */
+  let served = [];
+  /** @type {((editor: any) => void)[]} */
+  const transforms = [];
+  const { ctx, tools } = fakeTools([]);
+  const skill = { list: async () => ({ data: served }), transform: async (/** @type {(editor: any) => void} */ edit) => { transforms.push(edit); } };
+  const seen = await observeSkills({ ...ctx, skill });
+  // OpenCode builds its list: the bridge's skills are there when the observer runs; a policy edit after it removes
+  // ulw-plan, and OpenCode's own browser, registered later, takes that id.
+  transforms.forEach((edit) => edit({ list: () => left }));
+  served = [left[1], { id: "browser", name: "browser", path: "skill://browser/SKILL.md", content: "OpenCode's browser" }];
+  assert.deepEqual(await seen.compare(), { removed: [{ id: "ulw-plan", name: "ulw-plan", path: "/omo/skills/ulw-plan/SKILL.md" }], replaced: [{ id: "browser", path: "skill://browser/SKILL.md" }] });
+  /** @type {string[]} */
+  const logged = [];
+  await registerTools({ ...ctx, skill }, /** @type {any} */ ({ skill: skillTool }), (message) => logged.push(message), { skills: seen });
+  const run = (/** @type {string} */ name) => tools.get("skill").execute({ name }, callContext().context);
+  await assert.rejects(run("ulw-plan"), /Skill "ulw-plan" is not available: OpenCode no longer lists it \(its skill\.use policy denies it, or another plugin removed it\)/);
+  await assert.rejects(run("ulw-plan"));
+  assert.deepEqual(ran, [], "oh-my-openagent's own tool never runs for it");
+  assert.equal(logged.filter((line) => line === "oh-my-openagent's skill tool refused ulw-plan, which OpenCode no longer lists (its skill.use policy denies it, or another plugin removed it)").length, 1, "logged once");
+  assert.deepEqual(await run("ulw-research"), { content: "## Skill: ulw-research" });
+  assert.deepEqual(await run("browser"), { content: "## Skill: browser" }, "a skill another source holds is still oh-my-openagent's to serve");
+  assert.deepEqual(await run("hyperplan"), { content: "## Skill: hyperplan" }, "a skill OpenCode never listed is outside the check");
+  left = [];
+  transforms.forEach((edit) => edit({ list: () => { throw new Error("no list"); } }));
+  assert.equal(await seen.removed("ulw-plan"), true, "a list the observer cannot read leaves what it recorded");
 });

@@ -28,7 +28,7 @@ import { createSessionControl, forgetDeletedSessions, registerPromptSystems, wit
 import { createTodoStore, eventPublisher, forgetDeletedTodos, registerTodoTools } from "./bridge/todos.js";
 import { registerToasts } from "./bridge/toasts.js";
 import { registerToolHooks } from "./bridge/tool-hooks.js";
-import { registerToolDefinitions, registerTools, skillServed } from "./bridge/tools.js";
+import { observeSkills, registerToolDefinitions, registerTools, skillServed } from "./bridge/tools.js";
 import { createTranscript } from "./bridge/transcript.js";
 import { startResponder, v1Input } from "./bridge/v1-input.js";
 import { registerSkills } from "./skills.js";
@@ -41,7 +41,7 @@ const BRIDGED_CONFIG = new Set(["agent", "command", "default_agent", "mcp", "per
 
 export default {
   id: "thunderkit",
-  /** @param {Parameters<typeof v1Input>[0] & Parameters<typeof registerSkills>[0] & Parameters<typeof registerPromptSystems>[0] & Parameters<typeof registerAgents>[0] & Parameters<typeof followHostConfig>[0] & Parameters<typeof holdPrompts>[0] & Parameters<typeof registerSessionHooks>[0] & Parameters<typeof registerCommands>[0] & Parameters<typeof registerMcpServers>[0] & Parameters<typeof registerOmoSkills>[0] & Parameters<typeof registerTools>[0] & Parameters<typeof registerToolHooks>[0] & Parameters<typeof registerEvents>[0] & Parameters<typeof registerTodoTools>[0] & Parameters<typeof registerToasts>[0] & Parameters<typeof registerProviderCache>[0] & Parameters<typeof registerStatusTool>[0] & { storage: Parameters<typeof createTodoStore>[0] }} ctx */
+  /** @param {Parameters<typeof v1Input>[0] & Parameters<typeof registerSkills>[0] & Parameters<typeof registerPromptSystems>[0] & Parameters<typeof registerAgents>[0] & Parameters<typeof followHostConfig>[0] & Parameters<typeof holdPrompts>[0] & Parameters<typeof registerSessionHooks>[0] & Parameters<typeof registerCommands>[0] & Parameters<typeof registerMcpServers>[0] & Parameters<typeof registerOmoSkills>[0] & Parameters<typeof observeSkills>[0] & Parameters<typeof registerTools>[0] & Parameters<typeof registerToolHooks>[0] & Parameters<typeof registerEvents>[0] & Parameters<typeof registerTodoTools>[0] & Parameters<typeof registerToasts>[0] & Parameters<typeof registerProviderCache>[0] & Parameters<typeof registerStatusTool>[0] & { storage: Parameters<typeof createTodoStore>[0] }} ctx */
   async setup(ctx) {
     // Every bridge message goes to the server log through the status, which keeps those it reports.
     const status = createStatus(log);
@@ -99,12 +99,15 @@ export default {
       await registerMcpServers(ctx, config.mcp, say);
       const tools = omo.hooks.tool ?? {};
       await registerOmoSkills(ctx, config, say, tools.skill === undefined ? {} : { served: skillServed(tools.skill, location) });
+      // What the bridge leaves in OpenCode's skill list, against what OpenCode serves: oh-my-openagent's `skill` tool
+      // refuses a skill OpenCode's `skill.use` policy removed, and the status reports both.
+      const skills = await observeSkills(ctx);
       // OpenCode 2 has no todo list; the bridge's todo tools come first, so a tool of oh-my-openagent's with the same
       // name would replace them, and before `tool.definition`, whose rewrites they take.
       await registerTodoTools(ctx, todos, eventPublisher(omo.hooks.event, say), say);
-      await registerTools(ctx, tools, say);
+      await registerTools(ctx, tools, say, { skills });
       await registerToolHooks(ctx, omo.hooks, say);
-      await registerStatusTool(ctx, status, { responder });
+      await registerStatusTool(ctx, status, { skills, responder });
       if (omo.hooks["tool.definition"] !== undefined) await registerToolDefinitions(ctx, omo.hooks["tool.definition"], say);
       const pending = Object.keys(config).filter((key) => !BRIDGED_CONFIG.has(key) && config[key] !== undefined && Object.keys(config[key]).length > 0);
       if (pending.length > 0) say(`oh-my-openagent configuration not bridged: ${pending.join(", ")}`);

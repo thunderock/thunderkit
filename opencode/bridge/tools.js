@@ -6,7 +6,8 @@
 // (OpenCode 2 keeps plugin tools from the model behind it otherwise), the call gets an OpenCode 1.x tool context,
 // and the result takes OpenCode 2's shape. A call the user stops ends as an error at once, as OpenCode 1.x reported a
 // stopped call, so the after-hooks see it. The metadata a call hands OpenCode goes as JSON (`asJson`). Its `skill` tool
-// also answers for OpenCode's own skills that have no file (`openCodeSkills`).
+// also answers for OpenCode's own skills that have no file (`openCodeSkills`), and refuses a skill OpenCode no longer
+// lists once the bridge has registered it, as OpenCode's `skill.use` policy removes it (`observeSkills`).
 import { renamedTools, v2Action } from "./names.js";
 
 /** @typedef {{ message: string, path?: readonly (PropertyKey | { key: PropertyKey })[] }} Issue */
@@ -24,6 +25,7 @@ import { renamedTools, v2Action } from "./names.js";
 /** @typedef {{ directory: string, worktree: string }} Location */
 /** @typedef {{ id: string, name: string, path: string, content: string }} SkillInfo */
 /** @typedef {{ list: () => Promise<{ data: readonly SkillInfo[] }> }} SkillDomain */
+/** @typedef {{ removed: (name: string) => Promise<boolean> }} SkillsSeen */
 
 /** What OpenCode 2 tells the model about a tool call stopped before it ended. */
 export const INTERRUPTED = "Tool execution interrupted";
@@ -168,15 +170,20 @@ export function untilStopped(call, signal) {
  * Register oh-my-openagent's tools with OpenCode. Each replaces the tool registered under its name, and the native
  * tool OpenCode 2 renamed from that name (its `task` replaces `subagent`), as it replaced OpenCode 1.x's native tool;
  * OpenCode runs the edit whenever it builds its tool list, and reads each description there. Each renamed tool
- * replaced is logged once. Its `skill` tool also serves OpenCode's own skills that have no file (`openCodeSkills`).
+ * replaced is logged once. Its `skill` tool also serves OpenCode's own skills that have no file (`openCodeSkills`), and
+ * refuses, before oh-my-openagent's own tool runs, a skill OpenCode no longer lists although the bridge left it there
+ * (`skills`, from `observeSkills`): oh-my-openagent finds its own skills itself, so OpenCode's `skill.use` policy,
+ * which removes a skill from OpenCode's list, would not reach them otherwise. Each skill refused is logged once.
  * @param {{ location: { directory: string, project?: { directory: string } }, tool: ToolDomain, permission: { assert: Assert }, skill?: SkillDomain }} ctx
  * @param {Record<string, V1Tool>} tools oh-my-openagent's `tool` hook
  * @param {(message: string) => void} log
+ * @param {{ skills?: SkillsSeen }} [options]
  */
-export async function registerTools(ctx, tools, log) {
+export async function registerTools(ctx, tools, log, { skills } = {}) {
   const location = { directory: ctx.location.directory, worktree: ctx.location.project?.directory ?? ctx.location.directory };
   const assert = /** @type {Assert} */ ((input) => ctx.permission.assert(input));
   const ownSkills = tools.skill === undefined ? undefined : openCodeSkills(ctx, skillServed(tools.skill, location), log);
+  const refuse = skills === undefined ? undefined : refuseRemoved(skills, log);
   /** @type {{ name: string, tool: V1Tool, input: InputSchema, execute: Info["execute"] }[]} */
   const definitions = [];
   for (const [name, tool] of Object.entries(tools)) {
@@ -184,6 +191,7 @@ export async function registerTools(ctx, tools, log) {
     /** @type {Info["execute"]} */
     const execute = async (input, context) => {
       const checked = await checkArgs(name, args, input);
+      if (name === "skill" && refuse !== undefined) await refuse(checked.name);
       try {
         return v2Result(await untilStopped(Promise.resolve(tool.execute(checked, v1Context(context, location, assert, log))), context.signal));
       } catch (error) {
@@ -284,5 +292,60 @@ export function openCodeSkills(ctx, served, log) {
       log(`oh-my-openagent's skill tool serves OpenCode's own skill ${name}, which has no file oh-my-openagent could load`);
     }
     return { content: `## Skill: ${skill.name}\n\n**Base directory**: ${VIRTUAL_SKILL}${skill.id}\n\n${skill.content.trim()}` };
+  };
+}
+
+/**
+ * OpenCode's skill list as the bridge leaves it, against the list OpenCode serves. A transform registered after the
+ * bridge's own skill registrations (Thunderkit's and oh-my-openagent's) records the skills present at that point each
+ * time OpenCode builds its list; OpenCode's configuration edits run after every plugin's, so a skill its `skill.use`
+ * policy denies is recorded and then missing from the served list, and so is one a later plugin removed; a skill whose
+ * id a later registration took (OpenCode's own `browser`, added seconds after start) is served from another path.
+ * @param {{ skill: SkillDomain & { transform: (edit: (editor: { list: () => readonly SkillInfo[] }) => void) => Promise<unknown> } }} ctx
+ */
+export async function observeSkills(ctx) {
+  /** @type {readonly { id: string, name: string, path: string }[]} */
+  let left = [];
+  await ctx.skill.transform((editor) => {
+    // A transform that throws would undo every registration of the plugin, so a list it cannot read is skipped.
+    try {
+      left = editor.list().map(({ id, name, path }) => ({ id, name, path }));
+    } catch {
+      // keep what was recorded last
+    }
+  });
+  const compare = async () => {
+    const served = new Map((await ctx.skill.list()).data.map((skill) => [skill.id, skill]));
+    return {
+      removed: left.filter((skill) => !served.has(skill.id)),
+      replaced: left.flatMap((skill) => {
+        const now = served.get(skill.id);
+        return now !== undefined && now.path !== skill.path ? [{ id: skill.id, path: now.path }] : [];
+      }),
+    };
+  };
+  return {
+    compare,
+    /** Whether the bridge left a skill of this id or name in OpenCode's list and OpenCode no longer lists it. @param {string} name */
+    removed: async (name) => (await compare()).removed.some((skill) => skill.id === name || skill.name === name),
+  };
+}
+
+/**
+ * A check that throws, as oh-my-openagent's skill tool reports a skill it cannot serve, for a skill OpenCode no longer
+ * lists although the bridge left it there; each such skill is logged once.
+ * @param {SkillsSeen} skills @param {(message: string) => void} log
+ * @returns {(name: unknown) => Promise<void>}
+ */
+function refuseRemoved(skills, log) {
+  /** @type {Set<string>} */
+  const logged = new Set();
+  return async (name) => {
+    if (typeof name !== "string" || !(await skills.removed(name))) return;
+    if (!logged.has(name)) {
+      logged.add(name);
+      log(`oh-my-openagent's skill tool refused ${name}, which OpenCode no longer lists (its skill.use policy denies it, or another plugin removed it)`);
+    }
+    throw new Error(`Skill "${name}" is not available: OpenCode no longer lists it (its skill.use policy denies it, or another plugin removed it), so oh-my-openagent's skill tool does not serve it.`);
   };
 }
