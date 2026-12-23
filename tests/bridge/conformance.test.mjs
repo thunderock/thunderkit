@@ -1,19 +1,42 @@
 // @ts-check
 // The conformance scan of oh-my-openagent's npm `latest` lists the keys its runtime returns, the client methods its
-// bundle calls and the event types its handlers compare, and writes them to a fixture.
+// bundle calls and the event types its handlers compare, and writes them to a fixture. Its check holds a release
+// against the bridge's mapping: it passes `latest` and fails a release with a hook kind the mapping does not name.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { scanBundle } from "../../tools/omo_conformance.mjs";
+import { bundleNames, check, scanBundle } from "../../tools/omo_conformance.mjs";
+import { UNKNOWN_HOOK, packFakeOmo } from "../e2e/harness/fake-omo.mjs";
+import { startRegistry } from "../e2e/harness/registry.mjs";
 
 const repo = fileURLToPath(new URL("../../", import.meta.url));
 const tool = join(repo, "tools/omo_conformance.mjs");
 const manifest = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"));
 const mapping = JSON.parse(readFileSync(join(repo, "opencode/bridge/mapping.json"), "utf8"));
+const base = Number(process.env.THUNDERKIT_E2E_PORT_BASE ?? "47010");
+
+/**
+ * Run the conformance tool and collect its output, without blocking this process.
+ * @param {string[]} args @returns {Promise<{ status: number | null, stdout: string, stderr: string }>}
+ */
+function runTool(args) {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [tool, ...args], { cwd: repo, stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (chunk) => { stdout += chunk; });
+    child.stderr.on("data", (chunk) => { stderr += chunk; });
+    const timer = setTimeout(() => child.kill(), 600_000);
+    child.on("close", (status) => {
+      clearTimeout(timer);
+      resolve({ status, stdout, stderr });
+    });
+  });
+}
 
 test("the bundle scan finds client calls and compared event types, and nothing else", () => {
   const bundle = `await ctx.client.session.messages({ path });
@@ -24,6 +47,37 @@ test("the bundle scan finds client calls and compared event types, and nothing e
     if (part.type === "text") {}
     switch (type) { case "message.part.updated": break; case "tool": break; }`;
   assert.deepEqual(scanBundle(bundle), { client: ["session.messages", "tui.showToast"], events: ["message.part.updated", "session.idle"] });
+  assert.deepEqual(bundleNames("const send = session.prompt.bind(session); session.promptAsync(x);", ["session.prompt", "session.fork"]), { "session.prompt": true, "session.fork": false });
+});
+
+test("the check fails a release whose surfaces the mapping does not name or leaves unmapped, and a mapping that breaks its rules", () => {
+  /** @type {any} */
+  const small = {
+    omo: "1.0.0",
+    gitHead: "a".repeat(40),
+    surfaces: { hooks: { config: "partial", event: "bridged" }, client: { "model.list": "absent", "session.stop": "unmapped" }, events: { "session.idle": "bridged" } },
+    unscannedClient: { "session.prompt": "bridged" },
+    reasons: { "hooks.config": "Some of it.", "client.model.list": "Not on 1.x." },
+  };
+  const scanned = { package: "oh-my-openagent", version: "1.0.0", hooks: ["config", "event"], tools: [], client: ["model.list", "session.stop"], events: ["session.idle"], named: { "session.prompt": true } };
+  const ok = { ...scanned, client: ["model.list"] };
+  const clean = check({ ...small, surfaces: { ...small.surfaces, client: { "model.list": "absent" } } }, ok, { gitHead: "a".repeat(40) });
+  assert.equal(clean.ok, true, JSON.stringify(clean));
+  assert.deepEqual(clean.counts, { bridged: 3, partial: 1, unavailable: 0, absent: 1, unmapped: 0 });
+  const marked = check(small, scanned, { gitHead: "a".repeat(40) });
+  assert.deepEqual([marked.ok, marked.unmapped], [false, ["client.session.stop"]], "a surface the mapping leaves unmapped fails");
+  const added = check({ ...small, surfaces: { ...small.surfaces, client: { "model.list": "absent" } } }, { ...ok, hooks: ["config", "event", UNKNOWN_HOOK] }, { gitHead: "a".repeat(40) });
+  assert.deepEqual([added.ok, added.unmapped], [false, [`hooks.${UNKNOWN_HOOK}`]], "a hook kind the mapping does not name fails");
+  const gone = check({ ...small, surfaces: { ...small.surfaces, client: { "model.list": "absent" } } }, { ...ok, events: [], named: { "session.prompt": false } }, { gitHead: "a".repeat(40) });
+  assert.deepEqual([gone.ok, gone.stale], [true, ["events.session.idle", "unscannedClient.session.prompt"]], "surfaces the release no longer has are listed, not failed");
+  const broken = check({ ...small, surfaces: { hooks: { config: "partly", event: "unavailable" }, client: { "model.list": "absent" }, events: { "session.idle": "bridged" } } }, ok, { gitHead: "b".repeat(40) });
+  assert.equal(broken.ok, false);
+  assert.deepEqual(broken.problems, [
+    "hooks.config: unknown state \"partly\"",
+    "hooks.event: unavailable without a reason",
+    `gitHead: the mapping records ${"a".repeat(40)} for 1.0.0, the registry ${"b".repeat(40)}`,
+  ]);
+  assert.equal(check(small, { ...ok, version: "1.0.1" }, {}).problems.length, 0, "a gitHead is checked only for the release the mapping describes");
 });
 
 test("the scan of oh-my-openagent latest lists its runtime keys, client methods and event types", () => {
@@ -45,6 +99,39 @@ test("the scan of oh-my-openagent latest lists its runtime keys, client methods 
       assert.deepEqual(Object.keys(mapping.surfaces.events).sort(), surfaces.events);
     }
   } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+test("the mapping describes the release Thunderkit pins, with the gitHead the registry gives it", () => {
+  assert.equal(mapping.omo, manifest.dependencies["oh-my-openagent"]);
+  assert.match(mapping.gitHead, /^[0-9a-f]{40}$/);
+  assert.equal(mapping.gitHead, execFileSync("npm", ["view", `oh-my-openagent@${mapping.omo}`, "gitHead"], { encoding: "utf8" }).trim());
+});
+
+test("the check passes oh-my-openagent latest against the bridge's mapping", async (t) => {
+  const result = await runTool(["--check", "opencode/bridge/mapping.json"]);
+  t.diagnostic(result.stdout);
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr.slice(-2000)}`);
+  assert.match(result.stdout, /^unmapped: none$/m);
+  assert.match(result.stdout, /^conformance: ok$/m);
+});
+
+test("the check fails a release with a hook kind the bridge's mapping does not name, and names it", async (t) => {
+  const scratch = mkdtempSync(join(process.env.THUNDERKIT_E2E_TMPDIR ?? tmpdir(), "conformance-fake-"));
+  const fake = packFakeOmo(scratch, { version: mapping.omo, gitHead: mapping.gitHead });
+  const registry = await startRegistry({ port: base + 1, packages: [fake] });
+  try {
+    // The registry answers from this process, so the check runs without blocking it.
+    const result = await runTool(["--check", "opencode/bridge/mapping.json", "--registry", registry.url]);
+    t.diagnostic(result.stdout);
+    assert.ok(registry.requests.includes("GET /oh-my-openagent"), "the check resolved oh-my-openagent through the registry serving the stand-in");
+    assert.equal(result.status, 1, `${result.stdout}\n${result.stderr.slice(-2000)}`);
+    assert.match(result.stdout, new RegExp(`^unmapped: hooks\\.${UNKNOWN_HOOK.replaceAll(".", "\\.")}$`, "m"));
+    assert.match(result.stdout, /^problems: none$/m, "the stand-in fails for its hook kind alone");
+    assert.match(result.stdout, /^conformance: failed$/m);
+  } finally {
+    await registry.close();
     rmSync(scratch, { recursive: true, force: true });
   }
 });
