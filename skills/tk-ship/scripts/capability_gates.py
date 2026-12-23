@@ -121,7 +121,7 @@ def _provenance(candidate: JsonObject, snapshot: JsonObject) -> None:
     need(ecosystem in peers, "peer_missing", "No peer evidence")
     peer = expect_object(peers[ecosystem], "peer")
     pin = expect_object(candidate.get("pin"), "pin")
-    need(candidate.get("lock") is not None, "peer_unlocked", "No peer lock; run the printed lock command")
+    need(candidate.get("lock") is not None, "peer_unlocked", "No peer lock; with the user's consent, record one with the thunderkit_lock tool and pass it with --lock")
     lock = expect_object(candidate.get("lock"), "lock")
     for field in ("package", "source"):
         value = expect_text(evidence(peer, field), field)

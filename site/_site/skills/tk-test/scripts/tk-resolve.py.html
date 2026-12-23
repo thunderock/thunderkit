@@ -248,6 +248,9 @@ def resolve(argv: Sequence[str]) -&gt; JsonObject:
         compatible = [target for target in candidates if host in expect_strings(target.get(&quot;hosts&quot;), &quot;hosts&quot;)]
         if not compatible:
             return finish(&quot;fallback&quot;, &quot;unsupported_host&quot;, f&quot;No enabled target supports host {host!r}&quot;)
+        if args.lock is not None and not Path(path_text(args.lock, &quot;lock&quot;)).exists():
+            raise model_config.ConfigError(f&quot;No project lock at {args.lock}: with the user&#x27;s consent, record it with the &quot;
+                                           &quot;thunderkit_lock tool ({\&quot;consent\&quot;: true}), or resolve without --lock&quot;)
         raw_lock = consume(args.lock, &quot;lock&quot;) if args.lock is not None else None
         removed = peer_lock.removed_peer(raw_lock, expect_object(manifest.get(&quot;hosts&quot;), &quot;manifest.hosts&quot;))
         lock = peer_lock.validate_lock(raw_lock) if raw_lock is not None and removed is None else None
