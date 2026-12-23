@@ -3,7 +3,6 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { registerSkills } from "../opencode/skills.js";
 
 const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 const PLUGIN_ADD = ["plugin", "add", "thunderkit@latest"];
@@ -200,6 +199,8 @@ function install() {
 
 /** Print each skill the plugin registers with OpenCode: its registration, collected here instead of sent to OpenCode. */
 async function list() {
+  // Loaded here, not at the top: the other commands run without the plugin's files.
+  const { registerSkills } = await import("../opencode/skills.js");
   /** @type {{ id: string, description?: string }[]} */
   const skills = [];
   await registerSkills({ skill: { transform: async (edit) => edit({ add: (skill) => skills.push(skill) }) } }, () => {});
