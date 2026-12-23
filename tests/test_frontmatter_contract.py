@@ -211,7 +211,7 @@ class FrontmatterContractTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_repo_policy_accepts_valid_delegates_and_length_boundaries(self) -> None:
-        for delegates in ("none", "omo:planner", "omh:tools/agent-2", "omo:0 omh:tools/agent-2"):
+        for delegates in ("none", "omo:planner", "omo:ulw-plan", "omo:0 omo:tools-2"):
             for length in (40, 500):
                 with self.subTest(delegates=delegates, length=length):
                     fm = replace(parse_skill_md(HEADER), description="Use " + "x" * (length - 4),
@@ -259,8 +259,16 @@ class FrontmatterContractTests(unittest.TestCase):
                     validate_thunderkit(fm, "tk-example")
 
     def test_repo_policy_rejects_invalid_delegate_tokens(self) -> None:
-        for delegates in ("omc:foo", "", "none omo:planner", "omo:-foo", "omo:Upper",
-                          "omo:a/b/c", "omh:foo/", "omo:foo\tomh:bar", "omo:foo\nomh:bar"):
+        for delegates in ("omc:foo", "", "none omo:planner", "omo:-foo", "omo:Upper", "omo:a/b/c", "omo:foo/",
+                          "omo:foo\tomo:bar", "omo:foo\nomo:bar"):
+            with self.subTest(delegates=delegates):
+                fm = replace(parse_skill_md(HEADER), metadata={**METADATA, "thunderkit-delegates": delegates})
+                with self.assertRaisesRegex(FrontmatterError, "thunderkit-delegates"):
+                    validate_thunderkit(fm, "tk-example")
+
+    def test_repo_policy_accepts_only_oh_my_openagent_skill_names_as_delegates(self) -> None:
+        # oh-my-openagent targets are bare skill names; any other ecosystem or a categorized selector is invalid.
+        for delegates in ("peer:ulw-plan", "omo:ultrawork/ulw-plan", "omo:ulw-plan peer:ulw-plan", "omo:ulw-plan/x"):
             with self.subTest(delegates=delegates):
                 fm = replace(parse_skill_md(HEADER), metadata={**METADATA, "thunderkit-delegates": delegates})
                 with self.assertRaisesRegex(FrontmatterError, "thunderkit-delegates"):

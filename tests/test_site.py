@@ -20,7 +20,7 @@ compatibility: "Python 3.11+ & a supported host"
 metadata:
   thunderkit-role: "planner"
   thunderkit-tier: "prep"
-  thunderkit-delegates: "omo:ulw-plan omh:ultrawork/ulw-plan"
+  thunderkit-delegates: "omo:ulw-plan"
   thunderkit-contract: "1"
 ---
 '''
@@ -72,10 +72,19 @@ class SiteTests(unittest.TestCase):
 
     def test_real_metadata_and_manifest(self) -> None:
         page = self.render()
-        for value in ("planner", "prep", "omo:ulw-plan", "omh:ultrawork/ulw-plan", "Contract: 1"):
+        for value in ("planner", "prep", "Delegates: omo:ulw-plan", "Contract: 1"):
             self.assertIn(value, page)
         self.assertIn("Python 3.11+ &amp; a supported host", page)
         self.assertEqual(json.loads((self.published / "skills.json").read_text()), ["tk-example"])
+
+    def test_delegates_outside_the_oh_my_openagent_grammar_fail_the_build(self) -> None:
+        for delegates in ("omo:ultrawork/ulw-plan", "peer:ulw-plan"):
+            with self.subTest(delegates=delegates):
+                shutil.rmtree(self.published, ignore_errors=True)
+                self.skill.write_text(HEADER.replace('"omo:ulw-plan"', f'"{delegates}"') + BODY, encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "thunderkit-delegates"):
+                    self.render()
+                self.assertFalse(self.published.exists())
 
     def test_links_resolve_to_local_payload_not_shared_copy(self) -> None:
         page = self.render()
