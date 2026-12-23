@@ -1,10 +1,11 @@
 // @ts-check
 // Thunderkit's skills load from the installed plugin: OpenCode 2 lists every skill the package ships, and when the
 // scripted model calls the `skill` tool for tk-plan, the follow-up request carries that skill's text. The first request
-// carries oh-my-openagent's `skill` description as oh-my-openagent built it, as on OpenCode 1.19.6: it leaves out the
-// project's skills only the oracle agent may load. The call rebuilds that description, which then also leaves out the
-// skills OpenCode lists itself; the follow-up request carries the rebuilt description, not the copy OpenCode took at
-// setup.
+// carries oh-my-openagent's `skill` description as oh-my-openagent built it when it loaded, as on OpenCode 1.19.6: it
+// leaves out the project's skills only the oracle agent may load, and the project's other skills, which OpenCode lists
+// itself (OpenCode 2 lists them only after setup). The call rebuilds that description, which then also leaves out the
+// other skills OpenCode lists itself; the follow-up request carries the rebuilt description, not the copy OpenCode took
+// at setup.
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -23,6 +24,8 @@ const scenario = JSON.parse(readFileSync(join(repo, "tests/e2e/scenarios/k1-skil
 const base = Number(process.env.THUNDERKIT_E2E_PORT_BASE ?? "23010");
 /** Project skills only the oracle agent may load, one in each project folder OpenCode and oh-my-openagent read. */
 const ORACLE_SKILLS = [[".agents", "oracle-notes"], [".claude", "oracle-review"]];
+/** Project skills any agent may load, one in each of those folders. */
+const OPEN_SKILLS = [[".agents", "heron-notes"], [".claude", "heron-guide"]];
 
 /** What each shipped SKILL.md states: its directory, its quoted description and the first heading of its body. */
 const shipped = readdirSync(join(repo, "skills"), { withFileTypes: true })
@@ -49,6 +52,10 @@ before(async () => {
   for (const [folder, name] of ORACLE_SKILLS) {
     mkdirSync(join(sandbox.work, folder, "skills", name), { recursive: true });
     writeFileSync(join(sandbox.work, folder, "skills", name, "SKILL.md"), `---\nname: ${name}\ndescription: A project skill only the oracle agent may load.\nagent: oracle\n---\n\n# ${name}\n`);
+  }
+  for (const [folder, name] of OPEN_SKILLS) {
+    mkdirSync(join(sandbox.work, folder, "skills", name), { recursive: true });
+    writeFileSync(join(sandbox.work, folder, "skills", name, "SKILL.md"), `---\nname: ${name}\ndescription: A project skill any agent may load.\n---\n\n# ${name}\n`);
   }
   const server = await startServer(sandbox, { port: base + 2 });
   run.server = server;
@@ -108,6 +115,15 @@ test("the first request's skill description is oh-my-openagent's own, as on Open
     assert.ok(!listed(first).includes(name), `the first request's skill description leaves out ${name}, which only the oracle agent may load`);
   }
   assert.ok(listed(first).includes("ulw-plan"), "it lists oh-my-openagent's skills");
+});
+
+test("the first request's skill description leaves out the project's skills OpenCode lists itself, as on OpenCode 1.19.6, which listed them when oh-my-openagent loaded", () => {
+  const [first] = run.provider.chats().map(skillDescription);
+  for (const [, name] of OPEN_SKILLS) {
+    assert.ok(run.projectSkills.includes(name), `OpenCode lists the project skill ${name}`);
+    assert.ok(!listed(first).includes(name), `the first request's skill description leaves out ${name}`);
+  }
+  for (const { id } of shipped) assert.ok(!listed(first).includes(id), `and Thunderkit's ${id}`);
 });
 
 test("after the skill call rebuilds oh-my-openagent's skill description, the follow-up request carries the rebuilt one, not the copy OpenCode took at setup", (t) => {

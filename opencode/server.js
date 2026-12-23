@@ -5,7 +5,8 @@
 // (with files, and waiting for the run where it asks) and stops sessions for it (its subagents and background tasks
 // among them; its tmux panes stay off), registers its agents with their settings and permissions, its prompt and
 // request hooks (on every session, OpenCode's own agents included), its commands (each running its
-// `command.execute.before` hooks), its MCP servers, its skills, its tools (its `task` in place of OpenCode's
+// `command.execute.before` hooks), its MCP servers, its skills (the reads of OpenCode's skills it makes while it loads
+// wait for the first prompt, when OpenCode lists its sources' skills), its tools (its `task` in place of OpenCode's
 // `subagent`, with the descriptions it last built) and its tool hooks (on every tool call, OpenCode's own included), and
 // Thunderkit's status tool. Its toasts
 // go out as RPC events, which Thunderkit's terminal-UI plugin (`tui.js`) shows. Its compaction context joins OpenCode's
@@ -34,7 +35,7 @@ import { registerToasts } from "./bridge/toasts.js";
 import { registerToolHooks } from "./bridge/tool-hooks.js";
 import { observeSkills, registerToolDefinitions, registerTools, skillServed } from "./bridge/tools.js";
 import { createTranscript } from "./bridge/transcript.js";
-import { startResponder, v1Input } from "./bridge/v1-input.js";
+import { createSkillListing, startResponder, v1Input } from "./bridge/v1-input.js";
 import { registerSkills } from "./skills.js";
 
 /** @param {string} message */
@@ -70,7 +71,10 @@ export default {
       // oh-my-openagent's tmux panes would show child sessions through OpenCode 1.x's `opencode attach`, which OpenCode
       // 2 lacks: it loads without the pane it would split, so it opens none.
       const quiet = { active: false };
-      const omo = await withoutTmuxPane(() => loadOmo(v1Input(ctx, say, { transcript, serverUrl: responder.url, todos, sessions, toasts, compaction, quiet }), say), say);
+      // OpenCode lists the skills of its sources (the project's among them) only once this setup has returned, so the
+      // reads of the host's skills oh-my-openagent makes while it loads wait for the first prompt.
+      const listing = createSkillListing();
+      const omo = await withoutTmuxPane(() => listing.load(() => loadOmo(v1Input(ctx, say, { transcript, serverUrl: responder.url, todos, sessions, toasts, compaction, quiet, listing }), say)), say);
       status.loaded(omo);
       const location = { directory: ctx.location.directory, worktree: ctx.location.project?.directory ?? ctx.location.directory };
       stopEvents = registerEvents(ctx, compaction.events(forgetDeletedSessions(forgetDeletedTodos(omo.hooks.event, todos, say), sessions)), transcript, location, say);
@@ -102,7 +106,7 @@ export default {
       await registerCommands(ctx, config.command, omo.hooks["command.execute.before"], say, hold === undefined ? {} : { hold });
       await registerMcpServers(ctx, config.mcp, say);
       const tools = omo.hooks.tool ?? {};
-      await registerOmoSkills(ctx, config, say, tools.skill === undefined ? {} : { served: skillServed(tools.skill, location) });
+      await registerOmoSkills({ skill: listing.registering(ctx.skill) }, config, say, tools.skill === undefined ? {} : { served: skillServed(tools.skill, location) });
       // What the bridge leaves in OpenCode's skill list, against what OpenCode serves: oh-my-openagent's `skill` tool
       // refuses a skill OpenCode's `skill.use` policy removed, and the status reports both.
       const skills = await observeSkills(ctx);
@@ -111,8 +115,12 @@ export default {
       await registerTodoTools(ctx, todos, eventPublisher(omo.hooks.event, say), say);
       const descriptions = await registerTools(ctx, tools, say, { skills });
       // OpenCode copies a tool's description when it builds its tool list; oh-my-openagent rebuilds its skill tool's
-      // description after setup, so a prompt first has OpenCode rebuild the list when a description changed since.
-      await ctx.session.hook("prompt", () => descriptions.sync());
+      // description after setup (once the first prompt has answered its reads of the host's skills), so a prompt first
+      // has OpenCode rebuild the list when a description changed since.
+      await ctx.session.hook("prompt", async () => {
+        await listing.listed();
+        await descriptions.sync();
+      });
       await registerToolHooks(ctx, omo.hooks, say);
       await registerStatusTool(ctx, status, { skills, responder });
       // The lock it writes names the release loaded here; it writes nothing without the user's consent.

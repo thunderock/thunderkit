@@ -1,5 +1,6 @@
 // @ts-check
 // The OpenCode 1.x plugin input oh-my-openagent's runtime expects, built from the OpenCode 2 plugin context.
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createServer } from "node:http";
 import { createSessionControl, v1Session, withPermission } from "./subagents.js";
 
@@ -356,16 +357,97 @@ export function v1Client(ctx, transcript, log, { todos, sessions = createSession
 /** OpenCode 2 gives a skill with no file on disk (its own built-in skills, skills a plugin adds with their contents) a path under this scheme. */
 const VIRTUAL_SKILL = "skill://";
 
+/** @param {{ id: string, path: string }} skill */
+const skillKey = (skill) => `${skill.id}\0${skill.path}`;
+
+/** The longest a read oh-my-openagent made while it loaded waits for the first prompt, in ms. */
+export const LISTING_WAIT_MS = 10_000;
+
+/**
+ * @typedef {{ add: (skill: SkillInfo, files?: Record<string, Uint8Array>) => void }} SkillAdder
+ * @typedef {{ transform: (edit: (editor: SkillAdder) => void) => Promise<unknown> }} SkillRegistration
+ * @typedef {{
+ *   load: <T>(run: () => T) => T,
+ *   registering: (skill: SkillRegistration) => SkillRegistration,
+ *   read: (read: () => Promise<readonly SkillInfo[]>) => Promise<readonly SkillInfo[]>,
+ *   listed: () => Promise<void>,
+ * }} SkillListing
+ */
+
+/**
+ * When OpenCode lists the skills of its own sources, for the reads oh-my-openagent makes of the host's skills while it
+ * loads. During a plugin's setup OpenCode 2 lists only its own skills and those plugins registered before; the skills
+ * of its sources (a project's `.agents/skills` and `.claude/skills`, the user's) it lists once setup has returned,
+ * together with those plugins registered during setup. OpenCode 1.19.6 listed them when oh-my-openagent loaded, and
+ * oh-my-openagent's `skill` tool builds the description it starts with from that read, leaving out what the host lists
+ * itself. So a read oh-my-openagent starts while it loads (`load`) waits until OpenCode lists its sources' skills:
+ * until the first prompt (`listed`), at most `waitMs`. It is answered with OpenCode's skills less those the bridge
+ * registered with OpenCode after oh-my-openagent loaded (`registering`): oh-my-openagent's own, which no host listed
+ * when it read. Every other read is answered at once, the bridge's own runs of oh-my-openagent's tools among them.
+ * @param {{ waitMs?: number }} [options]
+ * @returns {SkillListing}
+ */
+export function createSkillListing({ waitMs = LISTING_WAIT_MS } = {}) {
+  const loading = new AsyncLocalStorage();
+  /** @type {Set<string>} */
+  const registered = new Set();
+  /** @type {() => void} */
+  let release = () => {};
+  /** @type {Promise<void>} */
+  const opened = new Promise((resolve) => { release = () => resolve(); });
+  let open = false;
+  /** @type {Promise<unknown>[]} the answers of the reads that wait */
+  const answers = [];
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let timer;
+  const listed = async () => {
+    if (open) return;
+    open = true;
+    clearTimeout(timer);
+    release();
+    if (answers.length === 0) return;
+    await Promise.allSettled(answers);
+    // oh-my-openagent goes on with each answer in the same turn: it has once the next one starts.
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  return {
+    load: (run) => loading.run(true, run),
+    registering: (skill) => ({
+      transform: (edit) =>
+        skill.transform((editor) =>
+          edit({
+            add: (info, files) => {
+              registered.add(skillKey(info));
+              editor.add(info, files);
+            },
+          }),
+        ),
+    }),
+    read: (read) => {
+      if (open || loading.getStore() !== true) return read();
+      if (answers.length === 0) timer = setTimeout(() => void listed(), waitMs);
+      const answer = opened.then(read).then((skills) => skills.filter((skill) => !registered.has(skillKey(skill))));
+      answers.push(answer);
+      return answer;
+    },
+    listed,
+  };
+}
+
 /**
  * OpenCode's skills as oh-my-openagent reads the host's skills (under OpenCode 1.x its `app.skills` call): its
  * runtime takes them from the input's `skills` before it builds a client of its own. Each skill goes by its
- * OpenCode 2 id; the list is read when oh-my-openagent asks, so it holds what OpenCode lists at that time. Skills
- * without a file (`skill://` paths) are left out: oh-my-openagent loads a host skill from its file, which every host
- * skill had under OpenCode 1.x, and drops one it cannot open with a "Skill load error" toast.
+ * OpenCode 2 id; the list is read when oh-my-openagent asks, so it holds what OpenCode lists at that time, except for
+ * the reads it makes while it loads (`createSkillListing`). Skills without a file (`skill://` paths) are left out:
+ * oh-my-openagent loads a host skill from its file, which every host skill had under OpenCode 1.x, and drops one it
+ * cannot open with a "Skill load error" toast.
  * @param {{ skill: { list: () => Promise<{ data: readonly SkillInfo[] }> } }} ctx
+ * @param {SkillListing} [listing]
  */
-export function hostSkills(ctx) {
-  const all = async () => (await ctx.skill.list()).data.filter((skill) => !skill.path.startsWith(VIRTUAL_SKILL)).map((skill) => ({ name: skill.id, description: skill.description ?? "", location: skill.path, content: skill.content }));
+export function hostSkills(ctx, listing) {
+  const read = async () => (await ctx.skill.list()).data;
+  const all = async () =>
+    (await (listing === undefined ? read() : listing.read(read))).filter((skill) => !skill.path.startsWith(VIRTUAL_SKILL)).map((skill) => ({ name: skill.id, description: skill.description ?? "", location: skill.path, content: skill.content }));
   return {
     all,
     /** @param {string} name */
@@ -377,13 +459,14 @@ export function hostSkills(ctx) {
 /**
  * @param {{ location: { directory: string, project?: { id: string, directory: string } }, skill: { list: () => Promise<{ data: readonly SkillInfo[] }> } }} ctx
  * @param {(message: string) => void} log
- * @param {{ transcript?: import("./transcript.js").Transcript, serverUrl?: URL, todos?: import("./todos.js").TodoStore, sessions?: import("./subagents.js").SessionControl, toasts?: import("./toasts.js").Toasts, compaction?: import("./compaction.js").Compaction, quiet?: { active: boolean } }} [options] with a
+ * @param {{ transcript?: import("./transcript.js").Transcript, serverUrl?: URL, todos?: import("./todos.js").TodoStore, sessions?: import("./subagents.js").SessionControl, toasts?: import("./toasts.js").Toasts, compaction?: import("./compaction.js").Compaction, quiet?: { active: boolean }, listing?: SkillListing }} [options] with a
  *   transcript, the client serves session reads from it and agent, model and provider reads from OpenCode's domains,
  *   with a todo store too, `session.todo` from it, with a session control, the sessions oh-my-openagent creates,
  *   prompts and stops, with toasts, its `tui.showToast`, and with compactions, its `session.summarize`; `serverUrl` is
- *   where oh-my-openagent's own HTTP clients go (`startResponder`), by default `SERVER_URL`
+ *   where oh-my-openagent's own HTTP clients go (`startResponder`), by default `SERVER_URL`; with a skill listing, the
+ *   host's skills it reads while it loads wait for OpenCode's (`createSkillListing`)
  */
-export function v1Input(ctx, log, { transcript, serverUrl = new URL(SERVER_URL), todos, sessions, toasts, compaction, quiet } = {}) {
+export function v1Input(ctx, log, { transcript, serverUrl = new URL(SERVER_URL), todos, sessions, toasts, compaction, quiet, listing } = {}) {
   const directory = ctx.location.directory;
   const worktree = ctx.location.project?.directory ?? directory;
   return {
@@ -391,7 +474,7 @@ export function v1Input(ctx, log, { transcript, serverUrl = new URL(SERVER_URL),
     project: { id: ctx.location.project?.id ?? "global", worktree, time: { created: Date.now() } },
     directory,
     worktree,
-    skills: hostSkills(ctx),
+    skills: hostSkills(ctx, listing),
     serverUrl,
     // @ts-ignore OpenCode 2 runs plugins on Bun, whose shell is the 1.x `$`.
     $: globalThis.Bun?.$,
