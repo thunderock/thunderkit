@@ -9,7 +9,7 @@ const PLUGIN_ADD = ["plugin", "add", "thunderkit@latest"];
 const DEPS_NOTE = "deps and peers only print these hints; thunderkit install runs opencode plugin add thunderkit@latest.";
 
 /** @typedef {{package: string, channel: string, license: string, hosts: string[], runtime?: Record<string, string>, install_hint: string, doctor_hint?: string}} Ecosystem */
-/** @typedef {{schema_version: number, hosts: Record<string, string>, ecosystems: Record<string, Ecosystem>, distribution_cli: {package: string, version: string, node: string}} DependencyManifest */
+/** @typedef {{schema_version: number, hosts: Record<string, string>, ecosystems: Record<string, Ecosystem>}} DependencyManifest */
 
 /** @param {unknown} value @returns {value is Record<string, unknown>} */
 const isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -17,14 +17,13 @@ const isRecord = (value) => typeof value === "object" && value !== null && !Arra
 /** @param {DependencyManifest} manifest @param {{json?: boolean}} options @returns {string} */
 export function renderDeps(manifest, { json = false } = {}) {
   if (manifest?.schema_version !== 2 || !isRecord(manifest.hosts) || !isRecord(manifest.ecosystems)
-      || Object.keys(manifest.ecosystems).length === 0 || !manifest.distribution_cli) {
+      || Object.keys(manifest.ecosystems).length === 0) {
     throw new TypeError("unsupported or incomplete dependency manifest");
   }
   const output = {
     schema_version: 2,
     hosts: manifest.hosts,
     ecosystems: manifest.ecosystems,
-    distribution_cli: manifest.distribution_cli,
     note: DEPS_NOTE,
   };
   if (json) return JSON.stringify(output, null, 2) + "\n";
@@ -42,8 +41,7 @@ export function renderDeps(manifest, { json = false } = {}) {
       "",
     );
   }
-  const cli = output.distribution_cli;
-  lines.push(DEPS_NOTE, `distribution_cli: ${cli.package}@${cli.version} (Node ${cli.node})`, "");
+  lines.push(DEPS_NOTE, "");
   return lines.join("\n");
 }
 

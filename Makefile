@@ -23,7 +23,7 @@ export PYTHONPATH := $(CURDIR)/tests:$(CURDIR)
 
 setup: check-runtime
 	@echo "Offline development: Python 3.12.x, Node 24.x, npm 11.19.1; no project dependencies."
-	@echo "Agent installation is separate: skills@1.7.0 requires Node >=22.20.0."
+	@echo "Install the plugin into OpenCode 2 with: opencode plugin add thunderkit@latest"
 
 private-temp:
 	@umask 077; mkdir -p "$(TMPDIR)" "$(THUNDERKIT_TEST_TMPDIR)" "$(PYTHONPYCACHEPREFIX)"

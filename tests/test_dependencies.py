@@ -331,10 +331,14 @@ class DependencyTests(unittest.TestCase):
             validate_provenance("omo", "ulw-execute", provenance)
 
     def test_rejects_malformed_json_shapes(self) -> None:
-        mutations: tuple[tuple[str, JsonValue], ...] = (("ecosystems", None), ("skills", False), ("distribution_cli", []))
+        mutations: tuple[tuple[str, JsonValue], ...] = (("ecosystems", None), ("skills", False))
         for key, value in mutations:
             with self.subTest(field=key), patch.dict(self.doc, {key: value}):
                 self.assert_invalid("expected JSON object")
+
+    def test_rejects_a_distribution_cli_entry(self) -> None:
+        with patch.dict(self.doc, {"distribution_cli": {"package": "skills", "version": "1.7.0"}}):
+            self.assert_invalid("no distribution CLI")
 
     def test_accepts_flat_and_legacy_headers(self) -> None:
         for metadata in ('  thunderkit-role: "planner"\n', "  thunderkit:\n    role: planner\n    tier: plan\n"):

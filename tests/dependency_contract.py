@@ -72,8 +72,7 @@ def validate_manifest(raw: JsonValue, skill_dirs: set[str]) -> None:
     assert set(skills) == skill_dirs == set(OPERATIONS), "skill inventory mismatch"
     assert len(skill_dirs) == 22
     assert doc.get("excluded") == ["omc"]
-    cli = json_object(doc.get("distribution_cli"))
-    assert (cli.get("package"), cli.get("version"), cli.get("node")) == ("skills", "1.7.0", ">=22.20.0")
+    assert "distribution_cli" not in doc, "the plugin registers the skills: no distribution CLI"
     restricted = []
     for ecosystem, (package, channel) in CHANNELS.items():
         peer = json_object(peers[ecosystem])

@@ -51,14 +51,14 @@ const opencodeStub = () => commandStub("opencode");
 
 test("renderDeps returns only the dependency JSON contract", () => {
   const output = JSON.parse(cli.renderDeps(manifest, { json: true }));
-  assert.deepEqual(Object.keys(output).sort(), ["distribution_cli", "ecosystems", "hosts", "note", "schema_version"]);
+  assert.deepEqual(Object.keys(output).sort(), ["ecosystems", "hosts", "note", "schema_version"]);
   assert.equal(output.schema_version, 2);
   assert.deepEqual(output.hosts, { opencode: "omo" });
   assert.deepEqual(Object.keys(output.ecosystems), ["omo"]);
   assert.equal(`${output.ecosystems.omo.package} ${output.ecosystems.omo.channel}`, "oh-my-openagent dist-tag:latest");
   for (const field of ["version", "integrity", "source_commit", "license_url"]) assert.ok(!(field in output.ecosystems.omo), field);
   assert.deepEqual(output.ecosystems, manifest.ecosystems);
-  assert.deepEqual(output.distribution_cli, manifest.distribution_cli);
+  assert.ok(!("distribution_cli" in manifest), "the registry names no skills CLI");
   assert.match(output.note, /thunderkit install runs opencode plugin add thunderkit@latest/);
 });
 
@@ -70,7 +70,8 @@ test("renderDeps describes the dependency and its hints", () => {
     assert.ok(output.includes(value), `missing dependency detail: ${value}`);
   }
   assert.match(output, /runtime:.*host-managed/i);
-  assert.match(output, /thunderkit install runs[^\n]+\n(?:\n)?distribution_cli: skills@1\.7\.0.*Node >=22\.20\.0/);
+  assert.match(output, /\n\ndeps and peers only print these hints; thunderkit install runs opencode plugin add thunderkit@latest\.\n$/);
+  assert.doesNotMatch(output, /distribution_cli|skills@/);
 });
 
 test("parseArgs accepts deps and rejects every option except --json", () => {
@@ -94,12 +95,11 @@ test("deps --json emits exactly one object from outside the package directory", 
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stderr, "");
   const output = JSON.parse(result.stdout);
-  assert.deepEqual(Object.keys(output).sort(), ["distribution_cli", "ecosystems", "hosts", "note", "schema_version"]);
+  assert.deepEqual(Object.keys(output).sort(), ["ecosystems", "hosts", "note", "schema_version"]);
   assert.equal(output.schema_version, 2);
   assert.deepEqual(output.hosts, { opencode: "omo" });
   assert.deepEqual(Object.keys(output.ecosystems), ["omo"]);
   assert.equal(output.ecosystems.omo.channel, "dist-tag:latest");
-  assert.equal(output.distribution_cli.version, "1.7.0");
 });
 
 test("deps prints the one peer with its release channel", () => {
