@@ -5,15 +5,15 @@
 // both hooks each call under the tool's 1.x name and field names (`names.js`) and carries their changes back. A call
 // that fails, a stopped one included, reaches the after-hooks the way oh-my-openagent's 1.x tools reported failure,
 // as the output `Error: <message>`, in OpenCode 1.x's wording where the hooks look for it; a change the hooks make to
-// that text becomes the error's message, which keeps OpenCode 2's own wording. Metadata the hooks leave goes to
-// OpenCode as JSON.
+// that text becomes the error's message, which keeps OpenCode 2's own wording, and the message of each error it wraps
+// (`wrapped`), which OpenCode 2.6.7 shows in its place. Metadata the hooks leave goes to OpenCode as JSON.
 import { v1Args, v1Tool, v2Input } from "./names.js";
 import { asJson } from "./tools.js";
 
 /** @typedef {{ type: "text", text: string } | { type: "file", uri: string, mime: string, name?: string }} Content */
 /** @typedef {{ output?: unknown, content?: string | readonly Content[], metadata?: Record<string, unknown> }} Result */
 /** @typedef {{ tool: string, sessionID: string, id: string, input: unknown }} Call */
-/** @typedef {Call & ({ status: "completed", result: Result } | { status: "error", error: { message: string, metadata?: Record<string, unknown> } })} Ended */
+/** @typedef {Call & ({ status: "completed", result: Result } | { status: "error", error: { message: string, metadata?: Record<string, unknown>, error?: unknown } })} Ended */
 /** @typedef {{ title: string, output: string, metadata: Record<string, unknown> }} V1Output */
 /** @typedef {{ tool: string, sessionID: string, callID: string, args: unknown }} V1AfterInput */
 /** @typedef {(input: { tool: string, sessionID: string, callID: string }, output: { args: unknown }) => Promise<void>} V1Before */
@@ -78,6 +78,24 @@ function v1Title(result, args) {
 }
 
 /**
+ * The errors a failed call's tool error wraps, each wrapping the next, that carry a message. OpenCode wraps what a
+ * plugin's tool throws (a stopped call's error included) in a tool error with the same message; OpenCode 2.6.6 showed
+ * the model the tool error's own message, OpenCode 2.6.7 shows the innermost wrapped error's, unless that one is empty.
+ * @param {{ error?: unknown }} error @returns {{ message: string }[]}
+ */
+function wrapped(error) {
+  /** @type {{ message: string }[]} */
+  const found = [];
+  /** @type {Set<unknown>} */
+  const seen = new Set();
+  for (let cause = /** @type {any} */ (error.error); cause !== null && typeof cause === "object" && !seen.has(cause); cause = cause.error) {
+    seen.add(cause);
+    if (typeof cause.message === "string" && cause.message !== "") found.push(cause);
+  }
+  return found;
+}
+
+/**
  * Run oh-my-openagent's `tool.execute.before` on a call: the hooks see the 1.x tool name and arguments, the call runs
  * with the arguments they leave, and a hook that throws refuses the call with its message.
  * @param {V1Before} hook @param {Call} call
@@ -91,8 +109,8 @@ export async function beforeCall(hook, call) {
 /**
  * Run oh-my-openagent's `tool.execute.after` on a call that ended and carry the hooks' changes back: to the result's
  * text, title and metadata (as JSON: its hook copies a call's stored metadata, `undefined` fields included, into the
- * result), or to the error's message. The call never fails here: a hook that throws, or leaves something other than
- * text, is reported and the call stays as it ended.
+ * result), or to the error's message and to the message of each error it wraps (`wrapped`). The call never fails here:
+ * a hook that throws, or leaves something other than text, is reported and the call stays as it ended.
  * @param {V1After} hook @param {Ended} call @param {(message: string) => void} log
  */
 export async function afterCall(hook, call, log) {
@@ -110,8 +128,11 @@ export async function afterCall(hook, call, log) {
       if (typeof output.output !== "string") throw new Error("the output is no longer text");
       if (output.output === text) return;
       const changed = output.output.startsWith(FAILED) ? output.output.slice(FAILED.length) : output.output;
-      // What the hooks kept of the 1.x wording goes back to OpenCode's own.
-      call.error.message = message === own ? changed : changed.replace(message, () => own);
+      // What the hooks kept of the text they read goes back in each message's own wording: the tool error's, which
+      // OpenCode 2.6.6 shows the model, and each wrapped error's, which OpenCode 2.6.7 shows.
+      const carry = (/** @type {string} */ wording) => changed.replace(message, () => wording);
+      for (const cause of wrapped(call.error)) cause.message = carry(cause.message);
+      call.error.message = carry(own);
       return;
     }
     const text = resultText(call.result);

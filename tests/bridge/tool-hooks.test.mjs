@@ -9,15 +9,30 @@ import { afterCall, beforeCall, registerToolHooks, resultText, v1ErrorMessage } 
 /** A call as OpenCode 2's tool hooks pass it. @param {string} tool @param {unknown} input */
 const call = (tool, input) => ({ tool, sessionID: "ses_1", agent: "build", messageID: "msg_1", id: "call_1", codemode: false, input });
 
-/** OpenCode 2's tool error: a class of its own, with a message and metadata. */
+/** OpenCode 2's tool error: a class of its own, with a message, metadata and the error it wraps, if any. */
 class ToolError extends Error {
-  /** @param {{ message: string, metadata?: Record<string, unknown> }} fields */
+  /** @param {{ message: string, metadata?: Record<string, unknown>, error?: unknown }} fields */
   constructor(fields) {
     super(fields.message);
     this._tag = "Tool.Error";
     this.metadata = fields.metadata;
+    this.error = fields.error;
   }
 }
+
+/** What OpenCode 2.6.6 showed the model for a failed call: the tool error's own message. @param {ToolError} error */
+const shownBy266 = (error) => error.message;
+
+/**
+ * What OpenCode 2.6.7 shows: the message of the error a tool error wraps, through tool errors wrapped in turn, unless
+ * that message is empty, then the tool error's own.
+ * @param {ToolError} error @returns {string}
+ */
+const shownBy267 = (error) => {
+  if (error.error === undefined) return error.message;
+  const inner = error.error instanceof ToolError ? shownBy267(error.error) : /** @type {Error} */ (error.error).message;
+  return inner === "" ? error.message : inner;
+};
 
 test("the before-hooks see a native call under its 1.x names and the call runs with the arguments they leave", async () => {
   /** @type {any[]} */
@@ -88,6 +103,38 @@ test("a failed call, a stopped one included, reaches the after-hooks as a 1.x er
   const same = new ToolError({ message: "Could not find oldString" });
   await afterCall(async () => {}, { ...call("edit", { path: "a.md" }), status: "error", error: same }, () => {});
   assert.equal(same.message, "Could not find oldString");
+});
+
+test("the after-hooks' text reaches a stopped call's error whether OpenCode shows the tool error's message or the error it wraps", async () => {
+  // OpenCode wraps what a plugin's tool throws in a tool error with the same message, as it wraps the bridge's stop.
+  const thrown = new Error("Tool execution interrupted");
+  const stopped = new ToolError({ message: thrown.message, error: thrown });
+  /** @type {string[]} */
+  const seen = [];
+  await afterCall(async (_input, output) => {
+    seen.push(output.output);
+    output.output += "\n[Agent Usage Reminder]";
+  }, { ...call("grep", { pattern: "x" }), status: "error", error: stopped }, () => {});
+  assert.deepEqual(seen, ["Error: Tool execution interrupted"]);
+  assert.equal(stopped.error, thrown, "the wrapped error keeps its class");
+  assert.equal(shownBy266(stopped), "Tool execution interrupted\n[Agent Usage Reminder]");
+  assert.equal(shownBy267(stopped), "Tool execution interrupted\n[Agent Usage Reminder]");
+  // A wrapped error with its own wording keeps it, with what the hooks added.
+  const failed = new ToolError({ message: "Unable to execute command: echo hi", error: new ToolError({ message: "spawn failed", error: new Error("Working directory does not exist: /w/missing") }) });
+  await afterCall(async (_input, output) => { output.output += "\n[reminder]"; }, { ...call("shell", { command: "echo hi" }), status: "error", error: failed }, () => {});
+  assert.equal(shownBy266(failed), "Unable to execute command: echo hi\n[reminder]");
+  assert.equal(shownBy267(failed), "Working directory does not exist: /w/missing\n[reminder]");
+  // Text the hooks replace whole replaces every message; a wrapped error without a message stays without one.
+  const empty = new Error("");
+  const replaced = new ToolError({ message: "Tool execution interrupted", error: new ToolError({ message: "Tool execution interrupted", error: empty }) });
+  await afterCall(async (_input, output) => { output.output = "Error: stopped by the user"; }, { ...call("glob", { pattern: "*" }), status: "error", error: replaced }, () => {});
+  assert.equal(shownBy266(replaced), "stopped by the user");
+  assert.equal(shownBy267(replaced), "stopped by the user");
+  assert.equal(empty.message, "");
+  // Hooks that change nothing leave every message as it was.
+  const untouched = new Error("Tool execution interrupted");
+  await afterCall(async () => {}, { ...call("grep", { pattern: "x" }), status: "error", error: new ToolError({ message: untouched.message, error: untouched }) }, () => {});
+  assert.equal(untouched.message, "Tool execution interrupted");
 });
 
 test("after-hooks that throw leave the call as it ended, so the session goes on", async () => {
