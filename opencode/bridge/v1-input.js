@@ -1,7 +1,7 @@
 // @ts-check
 // The OpenCode 1.x plugin input oh-my-openagent's runtime expects, built from the OpenCode 2 plugin context.
 import { createServer } from "node:http";
-import { createSessionControl, v1Session } from "./subagents.js";
+import { createSessionControl, v1Session, withPermission } from "./subagents.js";
 
 /** Where oh-my-openagent's own HTTP clients go when no loopback responder can listen: nothing listens there. */
 export const SERVER_URL = "http://127.0.0.1:1";
@@ -230,16 +230,21 @@ export function v1Client(ctx, transcript, log, { todos, sessions = createSession
   };
   /** @param {string} sessionID */
   const notFound = (sessionID) => ({ data: undefined, error: { name: "NotFoundError", data: { message: `Session not found: ${sessionID}` } } });
-  /** @param {string} sessionID */
+  /**
+   * A session's 1.x info: the transcript's, else OpenCode's, with the permission rules OpenCode holds for the session
+   * now, as OpenCode 1.x read them from its storage (the events that carry new rules can trail OpenCode's answer).
+   * @param {string} sessionID
+   */
   const sessionInfo = async (sessionID) => {
     const known = transcript.session(sessionID);
-    if (known !== undefined) return known;
+    let session;
     try {
-      const session = dataOf(await ctx.session.get({ sessionID }));
-      return session?.id === undefined ? undefined : v1Session(session);
+      session = dataOf(await ctx.session.get({ sessionID }));
     } catch {
-      return undefined;
+      session = undefined;
     }
+    if (session?.id === undefined) return known;
+    return known === undefined ? v1Session(session) : withPermission(known, session.permissions);
   };
   /** @type {Set<string>} */
   const notes = new Set();
@@ -265,10 +270,11 @@ export function v1Client(ctx, transcript, log, { todos, sessions = createSession
       prompt: sessions.prompt,
       abort: sessions.abort,
       list: async () => {
-        const listed = /** @type {any[]} */ (dataOf(await ctx.session.list()) ?? []).map(v1Session);
-        const known = transcript.sessions();
+        const opencode = /** @type {any[]} */ (dataOf(await ctx.session.list()) ?? []);
+        const rules = new Map(opencode.map((session) => [session.id, session.permissions]));
+        const known = transcript.sessions().map((info) => (rules.has(info.id) ? withPermission(info, rules.get(info.id)) : info));
         const ids = new Set(known.map((session) => session.id));
-        return { data: [...known, ...listed.filter((session) => !ids.has(session.id))] };
+        return { data: [...known, ...opencode.map(v1Session).filter((session) => !ids.has(session.id))] };
       },
       get: async (/** @type {any} */ input) => {
         const info = await sessionInfo(input?.path?.id);

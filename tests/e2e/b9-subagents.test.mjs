@@ -8,6 +8,8 @@
 // - when the child finishes, oh-my-openagent wakes the parent, whose `background_output` call returns the child's text;
 // - a second background task whose model request stalls is cancelled with `background_cancel`: the child's work ends
 //   interrupted and its model request is dropped;
+// - a quick task in the foreground runs in a child session whose permission rules (oh-my-openagent's own and its tool
+//   switches) reach oh-my-openagent as on OpenCode 1.19.6, so the child's native prompt frame leaves the denied tools out;
 // - oh-my-openagent's tmux integration stays off: no pane is opened for either child.
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
@@ -49,18 +51,21 @@ function reply({ body }) {
   const user = lastOf(body, "user");
   if (user.includes("EXPLORE-FIND")) return { text: scenario.replies.explore };
   if (user.includes("EXPLORE-STALL")) return { stall: true };
+  if (user.includes("QUICK-CHECK")) return { text: scenario.replies.quick };
   const tail = body.messages.at(-1);
   const text = textOf(tail?.content);
   if (tail?.role === "user") {
     if (text.includes(scenario.prompts.delegate)) return { tool: "task", input: scenario.tasks.find };
     if (text.includes(scenario.prompts.slow)) return { tool: "task", input: scenario.tasks.slow };
     if (text.includes(scenario.prompts.cancel)) return { tool: "background_cancel", input: { taskId: taskIDs(body).at(-1) } };
+    if (text.includes(scenario.prompts.quick)) return { tool: "task", input: scenario.tasks.quick };
     if (text.includes("[BACKGROUND TASK COMPLETED]")) return { tool: "background_output", input: { task_id: taskIDs(body)[0] } };
   }
   if (tail?.role === "tool") {
     if (text.includes("EXPLORE-RESULT")) return { text: scenario.replies.found };
     if (text.includes("Background task launched")) return { text: taskIDs(body).length > 1 ? scenario.replies.launched : scenario.replies.waiting };
     if (text.includes("Task cancelled successfully")) return { text: scenario.replies.cancelled };
+    if (text.includes("QUICK-RESULT")) return { text: scenario.replies.confirmed };
   }
   return { text: scenario.replies.noted };
 }
@@ -152,6 +157,13 @@ before(async () => {
   await settled(run.slow, 1, "the cancelled child's turn");
   await until(() => (run.stalled.aborted === true ? true : undefined), "the stalled model request is dropped", 30_000);
   await quiet(parent, "the parent's cancelling turn");
+  // A quick task in the foreground: oh-my-openagent creates its child (Sisyphus-Junior, whose prompt has a native
+  // frame) with permission rules and switches tools off for it.
+  await run.client.prompt(parent, scenario.prompts.quick);
+  run.confirmed = await until(() => answered("QUICK-RESULT"), "the quick task's result reaches the parent's model");
+  await quiet(parent, "the parent's quick task turn");
+  run.quick = children(parent).find((/** @type {string} */ id) => id !== run.child && id !== run.slow);
+  run.quickInfo = (await run.client.request("GET", `/api/session/${run.quick}`)).data;
   run.childInfo = (await run.client.request("GET", `/api/session/${run.child}`)).data;
   [run.skillFile] = globSync(join(run.sandbox.cache, "opencode/npm/**/node_modules/oh-my-opencode/packages/shared-skills/skills", scenario.tasks.find.load_skills[0], "SKILL.md"));
   run.slowInfo = (await run.client.request("GET", `/api/session/${run.slow}`)).data;
@@ -176,6 +188,10 @@ after(async () => {
 
 /** The chat requests of a child, found by its task prompt. @param {string} marker */
 const childChats = (marker) => run.provider.chats().filter((/** @type {any} */ chat) => lastOf(chat.body, "user").includes(marker));
+/** oh-my-openagent's native prompt frame in a recorded request's system text. @param {any} chat */
+const frameOf = (chat) => chat.body.messages.filter((/** @type {any} */ message) => message.role === "system").map((/** @type {any} */ message) => textOf(message.content)).join("\n").match(/<omo-model-core ref="[0-9a-f]{16}">\n([\s\S]*?)<\/omo-model-core>/)?.[1];
+/** The tools a native prompt frame lists under its available tools. @param {string} frame */
+const frameTools = (frame) => [...(frame.split("## Available Tools")[1]?.split(/\n## /)[0] ?? "").matchAll(/^- ([\w-]+): /gm)].map((match) => match[1]);
 
 test("Sisyphus's model gets oh-my-openagent's task in place of OpenCode's subagent and launches explore in the background", (t) => {
   const first = run.provider.chats()[0];
@@ -245,6 +261,25 @@ test("background_cancel on a stalled child leaves it interrupted and drops its m
   assert.equal(ends(run.slow)[0].type, "session.execution.interrupted");
   assert.equal(run.slowInfo.outcome, "interrupted");
   assert.match(run.server.log(), new RegExp(`\\[thunderkit\\] oh-my-openagent stopped session ${run.slow}`));
+});
+
+test("a child session gets oh-my-openagent's native prompt frame without the tools its session rules deny, as on OpenCode 1.19.6", (t) => {
+  const [chat] = childChats("QUICK-CHECK");
+  assert.ok(chat, "the quick task's child sent its model request");
+  const frame = frameOf(chat);
+  assert.ok(frame !== undefined, "the child's request carries oh-my-openagent's native prompt frame");
+  const listed = frameTools(frame);
+  t.diagnostic(`the child's frame lists: ${listed.join(", ")}`);
+  // oh-my-openagent reads the child's rules through session.get and session.updated, in OpenCode 1.19.6's shape.
+  const denied = run.quickInfo.permissions.filter((/** @type {any} */ rule) => rule.resource === "*" && rule.effect === "deny").map((/** @type {any} */ rule) => rule.action);
+  t.diagnostic(`the child's session rules deny: ${denied.join(", ")}`);
+  const parent = frameTools(frameOf(run.provider.chats()[0]));
+  t.diagnostic(`the parent's frame lists: ${parent.join(", ")}`);
+  const dropped = denied.filter((name) => parent.includes(name));
+  assert.ok(dropped.includes("question"), "the child's rules deny a tool the parent's frame lists");
+  for (const name of dropped) assert.ok(!listed.includes(name), `${name}, which the child's rules deny, is left out of its frame`);
+  assert.ok(listed.includes("read"), "tools the child keeps stay in its frame");
+  assert.match(run.server.log(), new RegExp(`\\[thunderkit\\] oh-my-openagent created session ${run.quick} under ${run.session.id}`));
 });
 
 test("oh-my-openagent's tmux integration is off: no pane for either child", () => {

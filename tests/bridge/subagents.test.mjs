@@ -7,8 +7,10 @@
 // without the tmux pane it would split.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createSessionControl, forgetDeletedSessions, registerPromptSystems, sessionRules, toolRules, v2Prompt, withoutTmuxPane } from "../../opencode/bridge/subagents.js";
+import { createSessionControl, forgetDeletedSessions, registerPromptSystems, sessionRules, toolRules, v1Rules, v2Prompt, withoutTmuxPane } from "../../opencode/bridge/subagents.js";
+import { createTranslator } from "../../opencode/bridge/events.js";
 import { createTranscript } from "../../opencode/bridge/transcript.js";
+import { v1Client } from "../../opencode/bridge/v1-input.js";
 
 /**
  * A plugin context recording every session call in order; sessions OpenCode knows carry the agent and model they were
@@ -68,6 +70,103 @@ test("1.x permission rules and tool switches become OpenCode 2 rules, a renamed 
     { action: "write", resource: "*", effect: "deny" },
     { action: "call_omo_agent", resource: "*", effect: "allow" },
   ]);
+});
+
+test("OpenCode 2 session rules come back as the 1.x rules they were made from, under 1.x names", () => {
+  const rules = [
+    { permission: "task", pattern: "*", action: "deny" },
+    { permission: "bash", pattern: "git *", action: "allow" },
+    { permission: "apply_patch", pattern: "*", action: "ask" },
+    { permission: "question", pattern: "*", action: "deny" },
+    { permission: "*", pattern: "*.env", action: "deny" },
+  ];
+  assert.deepEqual(v1Rules(sessionRules(rules)), rules);
+  assert.deepEqual(v1Rules([{ action: "subagent", resource: "*", effect: "allow" }, { action: "task", resource: "*", effect: "deny" }]), [
+    { permission: "task", pattern: "*", action: "allow" },
+    { permission: "task", pattern: "*", action: "deny" },
+  ], "rules that differ stay two");
+  assert.deepEqual(v1Rules([{ action: "shell", resource: "*", effect: "deny" }]), [{ permission: "bash", pattern: "*", action: "deny" }]);
+});
+
+/**
+ * OpenCode 2's session domain as oh-my-openagent's child sessions use it: sessions keep the permission rules set when
+ * they are created and when they are updated, and each change is published as OpenCode 2 publishes it
+ * (`session.created` with the rules, `session.permissions`).
+ */
+function openCodeSessions() {
+  /** @type {any[]} */
+  const published = [];
+  /** @type {Record<string, any>} */
+  const sessions = { ses_parent: { id: "ses_parent", projectID: "prj", slug: "parent", agent: "Sisyphus - ultraworker", version: "2.6.6", location: { directory: "/work" }, time: { created: 1, updated: 1 } } };
+  let clock = 1;
+  const ctx = {
+    location: { directory: "/work" },
+    agent: { list: async () => [{ id: "Sisyphus - ultraworker" }, { id: "explore" }] },
+    session: {
+      get: async (/** @type {any} */ { sessionID }) => {
+        if (sessions[sessionID] === undefined) throw new Error(`Session not found: ${sessionID}`);
+        return structuredClone(sessions[sessionID]);
+      },
+      list: async () => Object.values(sessions).map((session) => structuredClone(session)),
+      create: async (/** @type {any} */ input) => {
+        clock += 1;
+        const data = { sessionID: "ses_child", projectID: "prj", slug: "child", parentID: input.parentID, title: input.title, version: "2.6.6", location: { directory: "/work" }, ...(input.permissions === undefined ? {} : { permissions: input.permissions }) };
+        published.push({ type: "session.created", created: clock, data });
+        const { sessionID, ...rest } = data;
+        sessions.ses_child = { id: sessionID, ...rest, time: { created: clock, updated: clock } };
+        return structuredClone(sessions.ses_child);
+      },
+      update: async (/** @type {any} */ { sessionID, permissions }) => {
+        clock += 1;
+        sessions[sessionID].permissions = permissions;
+        published.push({ type: "session.permissions", created: clock, data: { sessionID, permissions } });
+      },
+      switchAgent: async () => undefined,
+      prompt: async () => ({ id: "msg_1" }),
+    },
+  };
+  return { ctx, published };
+}
+
+test("a session's permission rules reach oh-my-openagent as OpenCode 1.19.6 carried them: in session.get, session.list, session.created and session.updated", async () => {
+  const { ctx, published } = openCodeSessions();
+  const transcript = createTranscript();
+  const translate = createTranslator({ directory: "/work", worktree: "/work" });
+  /** @type {any[]} */
+  const seen = [];
+  // The bridge's event path: OpenCode's events become 1.x events, recorded in the transcript before oh-my-openagent sees them.
+  const deliver = () => {
+    for (const event of published.splice(0)) {
+      for (const v1 of translate(event)) {
+        transcript.record(v1);
+        seen.push(v1);
+      }
+    }
+  };
+  const client = v1Client(ctx, transcript, () => {});
+  const get = async () => (await client.session.get({ path: { id: "ses_child" } })).data;
+  const denyTask = [{ permission: "task", pattern: "*", action: "deny" }];
+  const created = await client.session.create({ body: { parentID: "ses_parent", title: "Find notes (@explore subagent)", permission: denyTask } });
+  assert.deepEqual(created.data.permission, denyTask, "session.create answers with the session's rules");
+  deliver();
+  assert.deepEqual(seen.map((event) => [event.type, event.properties.info.permission]), [["session.created", denyTask]]);
+  assert.deepEqual((await get()).permission, denyTask);
+  // A prompt's tool switches replace the session's rules, as on 1.19.6, and session.updated carries them.
+  await client.session.promptAsync({ path: { id: "ses_child" }, body: { tools: { task: false }, parts: [{ type: "text", text: "Find the notes." }] } });
+  assert.deepEqual((await get()).permission, denyTask);
+  deliver();
+  assert.deepEqual(seen.slice(1).map((event) => [event.type, event.properties.info.permission]), [["session.updated", denyTask]]);
+  const switched = [{ permission: "task", pattern: "*", action: "allow" }, { permission: "bash", pattern: "*", action: "deny" }];
+  await client.session.promptAsync({ path: { id: "ses_child" }, body: { tools: { task: true, bash: false }, parts: [{ type: "text", text: "Go on." }] } });
+  assert.deepEqual((await get()).permission, switched, "session.get reads OpenCode's rules, also before the event that carries them arrives");
+  deliver();
+  assert.deepEqual(seen.at(-1).properties.info.permission, switched);
+  assert.deepEqual((await get()).permission, switched);
+  const listed = (await client.session.list()).data;
+  assert.deepEqual(listed.find((/** @type {any} */ session) => session.id === "ses_child").permission, switched);
+  // A session without session rules carries none, as on 1.19.6.
+  assert.equal("permission" in listed.find((/** @type {any} */ session) => session.id === "ses_parent"), false);
+  assert.equal("permission" in (await client.session.get({ path: { id: "ses_parent" } })).data, false);
 });
 
 test("session.create makes a child session with the title, model and permission rules given, in the 1.x shape", async () => {

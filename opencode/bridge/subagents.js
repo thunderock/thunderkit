@@ -5,11 +5,12 @@
 // files or no reply, either answered at once (`promptAsync`) or once the session's run ended (`prompt`), and stop it
 // (`session.abort`). OpenCode 2 keeps child sessions, but a prompt carries only its text and attachments: the bridge
 // selects the prompt's agent and model on the session first (OpenCode 1.x also kept a prompt's model for the
-// session's later prompts), turns tool switches into the session's permission rules as OpenCode 1.19.6 did, adds the
+// session's later prompts), turns tool switches into the session's permission rules as OpenCode 1.19.6 did (and gives
+// a session's rules back in 1.19.6's shape, `v1Rules`), adds the
 // system prompt to the session's requests, sends file parts as attachments, admits a no-reply prompt without starting
 // a turn, and answers a synchronous prompt once the session's run has ended and the transcript holds its end, or as
 // soon as the abort signal that came with it fires.
-import { v2Actions } from "./names.js";
+import { v1Tool, v2Actions } from "./names.js";
 
 /** @typedef {{ action: string, resource: string, effect: string }} Rule */
 /** @typedef {{ permission: string, pattern?: string, action: string }} V1Rule */
@@ -45,6 +46,38 @@ export function sessionRules(rules) {
 export const toolRules = (tools) => sessionRules(Object.entries(tools).map(([permission, enabled]) => ({ permission, pattern: "*", action: enabled ? "allow" : "deny" })));
 
 /**
+ * OpenCode 2 permission rules as OpenCode 1.19.6 carried a session's rules, in order: `{ permission, pattern, action }`
+ * under 1.x names (`names.js`). The rules `sessionRules` makes for one 1.x rule (the same resource and effect under
+ * each of its actions, in that order) become that one rule again.
+ * @param {readonly Rule[]} rules
+ * @returns {Required<V1Rule>[]}
+ */
+export function v1Rules(rules) {
+  /** @type {Required<V1Rule>[]} */
+  const v1 = [];
+  for (let index = 0; index < rules.length;) {
+    const { action, resource, effect } = rules[index];
+    const permission = v1Tool(action);
+    const actions = v2Actions(permission);
+    const whole = actions.length > 1 && actions.every((name, offset) => rules[index + offset]?.action === name && rules[index + offset].resource === resource && rules[index + offset].effect === effect);
+    v1.push({ permission, pattern: resource, action: effect });
+    index += whole ? actions.length : 1;
+  }
+  return v1;
+}
+
+/**
+ * A 1.x session's info with the given OpenCode 2 session rules as its `permission`, as OpenCode 1.19.6 carried them
+ * (`v1Rules`); a session without session rules carries no `permission`, as on 1.19.6.
+ * @template {Record<string, unknown>} T @param {T} info @param {readonly Rule[] | undefined} rules
+ */
+export function withPermission(info, rules) {
+  const { permission: _replaced, ...rest } = info;
+  const permission = v1Rules(Array.isArray(rules) ? rules : []);
+  return permission.length > 0 ? { ...rest, permission } : rest;
+}
+
+/**
  * A 1.x prompt's parts as OpenCode 2 takes a prompt: the text parts as its text, joined by a blank line, and the file
  * parts (`file:` and `data:` URLs) as attachments under their file names; OpenCode reads each attachment's type from
  * its content and name, as 1.x's mime said. Synthetic when every part is synthetic text. Undefined when a part has no
@@ -67,11 +100,11 @@ export function v2Prompt(parts) {
 }
 
 /**
- * An OpenCode 2 session as OpenCode 1.x listed it.
+ * An OpenCode 2 session as OpenCode 1.x listed it, its session permission rules included (`withPermission`).
  * @param {any} session
  */
 export function v1Session(session) {
-  return {
+  return withPermission({
     id: session.id,
     ...(typeof session.slug === "string" ? { slug: session.slug } : {}),
     projectID: session.projectID,
@@ -80,7 +113,7 @@ export function v1Session(session) {
     title: session.title ?? "",
     version: session.version,
     time: { created: session.time?.created ?? 0, updated: session.time?.updated ?? session.time?.created ?? 0 },
-  };
+  }, session.permissions);
 }
 
 /** @param {string} sessionID */

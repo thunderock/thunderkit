@@ -1,14 +1,16 @@
 // @ts-check
 // OpenCode 2's events as the OpenCode 1.x events oh-my-openagent's `event` hook reads. OpenCode 1.x published a
-// session's lifetime (`session.created`, `session.deleted`), its messages and parts (`message.updated`,
-// `message.part.updated`, `message.part.delta`) and its state (`session.status`, `session.idle`, `session.error`);
-// OpenCode 2 publishes inbox, step, text, reasoning, tool and execution events instead. The translation keeps what
+// session's lifetime (`session.created`, `session.updated`, `session.deleted`, each with the session's permission
+// rules), its messages and parts (`message.updated`, `message.part.updated`, `message.part.delta`) and its state
+// (`session.status`, `session.idle`, `session.error`); OpenCode 2 publishes inbox, step, text, reasoning, tool and
+// execution events instead, and a session's new rules as `session.permissions`. The translation keeps what
 // a 1.x event needs from earlier ones (a prompt's text while it waits in the inbox, each session's agent, model and
 // last prompt, each tool call's name and input). Every 1.x event is recorded in the transcript before
 // oh-my-openagent sees it, as OpenCode 1.x stored what it published, and events reach the hook in the order
 // OpenCode 2 published them, without waiting for the hook, as OpenCode 1.x delivered them.
 import { setTimeout as delay } from "node:timers/promises";
 import { v1Args, v1Tool } from "./names.js";
+import { withPermission } from "./subagents.js";
 
 /** @typedef {import("./transcript.js").V1Event} V1Event */
 /** @typedef {{ id?: string, type: string, created?: number, data: Record<string, any> }} V2Event */
@@ -100,7 +102,7 @@ export function createTranslator(location) {
       case "session.created": {
         session.agent = data.agent;
         if (data.model !== undefined) session.model = { providerID: data.model.providerID, modelID: data.model.id };
-        session.info = {
+        session.info = withPermission({
           id: sessionID,
           slug: data.slug,
           projectID: data.projectID,
@@ -109,12 +111,17 @@ export function createTranslator(location) {
           title: data.title ?? "",
           version: data.version,
           time: { created, updated: created },
-        };
+        }, data.permissions);
         return [{ type: "session.created", properties: { info: structuredClone(session.info) } }];
       }
       case "session.renamed": {
         if (session.info === undefined) return [];
         session.info = { ...session.info, title: data.title, time: { ...session.info.time, updated: created } };
+        return [{ type: "session.updated", properties: { info: structuredClone(session.info) } }];
+      }
+      case "session.permissions": {
+        if (session.info === undefined) return [];
+        session.info = withPermission({ ...session.info, time: { ...session.info.time, updated: created } }, data.permissions);
         return [{ type: "session.updated", properties: { info: structuredClone(session.info) } }];
       }
       case "session.agent.selected":

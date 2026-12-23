@@ -5,11 +5,13 @@
   "prompts": {
     "delegate": "Find where the heron notes live; delegate the search to explore in the background.",
     "slow": "Start the slow archive search in the background as well.",
-    "cancel": "The slow search is not needed any more; cancel it."
+    "cancel": "The slow search is not needed any more; cancel it.",
+    "quick": "Have a quick task confirm the heron notes in the foreground."
   },
   "tasks": {
     "find": { "subagent_type": "explore", "run_in_background": true, "load_skills": ["git"], "description": "Find heron notes", "prompt": "EXPLORE-FIND: where do the heron notes live?" },
-    "slow": { "subagent_type": "explore", "run_in_background": true, "load_skills": [], "description": "Search the archive", "prompt": "EXPLORE-STALL: search the whole archive." }
+    "slow": { "subagent_type": "explore", "run_in_background": true, "load_skills": [], "description": "Search the archive", "prompt": "EXPLORE-STALL: search the whole archive." },
+    "quick": { "category": "quick", "run_in_background": false, "load_skills": [], "description": "Confirm heron notes", "prompt": "QUICK-CHECK: confirm the heron notes live in notes/heron.md." }
   },
   "replies": {
     "explore": "EXPLORE-RESULT: the heron notes live in notes/heron.md.",
@@ -17,6 +19,8 @@
     "found": "The explore task found the heron notes in notes/heron.md.",
     "launched": "The archive search is running in the background.",
     "cancelled": "The archive search is cancelled.",
+    "quick": "QUICK-RESULT: the heron notes live in notes/heron.md.",
+    "confirmed": "The quick task confirmed the heron notes.",
     "noted": "Noted."
   },
   "marker": "<!-- OMO_INTERNAL_INITIATOR -->",
