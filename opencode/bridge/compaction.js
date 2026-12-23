@@ -115,7 +115,8 @@ export function createCompaction(ctx, transcript, log) {
   };
 
   /**
-   * After a compaction oh-my-openagent asked for automatically: its autocontinue hook gets OpenCode 1.x's input and
+   * After a compaction oh-my-openagent asked for automatically: its autocontinue hook gets OpenCode 1.x's input (its
+   * `message` a user message naming the session's agent and model with the variant inside, as 1.19.6 gave it) and
    * `{ enabled: true }`; unless it turns that off, OpenCode 1.19.6's continuation goes to the session as a synthetic
    * message (marked `compaction_continue`, as 1.x marked it), which starts the session's next run. Gives the
    * continuation OpenCode admitted, or undefined when none was sent.
@@ -126,7 +127,7 @@ export function createCompaction(ctx, transcript, log) {
     const messages = transcript.messages(sessionID);
     const agent = messages.findLast((message) => typeof message.info.agent === "string")?.info.agent;
     const assistant = messages.findLast((message) => message.info.role === "assistant")?.info;
-    const model = assistant === undefined ? undefined : { providerID: String(assistant.providerID), modelID: String(assistant.modelID) };
+    const model = assistant === undefined ? undefined : { providerID: String(assistant.providerID), modelID: String(assistant.modelID), ...(typeof assistant.variant === "string" ? { variant: assistant.variant } : {}) };
     const input = {
       sessionID,
       agent,

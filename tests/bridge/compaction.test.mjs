@@ -50,10 +50,12 @@ function sessionContext() {
 }
 
 /** A transcript holding a `build` session's prompt and its reply on `scripted/m1`. */
-function transcriptWithReply() {
+/** A transcript holding a prompt and its reply, on the given variant of the scripted model. @param {string} [variant] */
+function transcriptWithReply(variant) {
   const transcript = createTranscript();
-  transcript.record({ type: "message.updated", properties: { info: { id: "msg_1", sessionID: "ses_a", role: "user", agent: "build", model: { providerID: "scripted", modelID: "m1" } } } });
-  transcript.record({ type: "message.updated", properties: { info: { id: "msg_2", sessionID: "ses_a", role: "assistant", agent: "build", mode: "build", providerID: "scripted", modelID: "m1", parentID: "msg_1" } } });
+  const chosen = variant === undefined ? {} : { variant };
+  transcript.record({ type: "message.updated", properties: { info: { id: "msg_1", sessionID: "ses_a", role: "user", agent: "build", model: { providerID: "scripted", modelID: "m1", ...chosen } } } });
+  transcript.record({ type: "message.updated", properties: { info: { id: "msg_2", sessionID: "ses_a", role: "assistant", agent: "build", mode: "build", providerID: "scripted", modelID: "m1", ...chosen, parentID: "msg_1" } } });
   return transcript;
 }
 
@@ -163,6 +165,21 @@ test("after a compaction asked for automatically, the autocontinue hook decides,
   await tick();
   assert.equal(calls.filter((call) => call.synthetic).length, 1);
   assert.equal(asked.length, 1);
+});
+
+test("the autocontinue hook's message names the session's model with its variant inside, as OpenCode 1.19.6 gave it", async () => {
+  const { ctx } = sessionContext();
+  /** @type {any[]} */
+  const asked = [];
+  const compaction = createCompaction(ctx, transcriptWithReply("high"), () => {});
+  await compaction.use({ "experimental.compaction.autocontinue": async (/** @type {any} */ input) => void asked.push(structuredClone(input)) });
+  const hook = compaction.events(() => {});
+  await compaction.summarize({ path: { id: "ses_a" }, body: { providerID: "scripted", modelID: "m1", auto: true } });
+  hook({ event: { type: "session.compacted", properties: { sessionID: "ses_a" } } });
+  await tick();
+  assert.equal(asked.length, 1);
+  assert.deepEqual(asked[0].message.model, { providerID: "scripted", modelID: "m1", variant: "high" });
+  assert.equal("variant" in asked[0].message, false, "nothing beside the model");
 });
 
 test("an autocontinue hook that turns the continuation off, or fails, leaves the session stopped", async () => {
