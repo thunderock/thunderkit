@@ -67,6 +67,17 @@ class Home(StrEnum):
     SHARED = "shared"
 
 
+class LockState(StrEnum):
+    """The project lock a recipe's snapshot is resolved with: current, none at all, or one for an earlier release."""
+    CURRENT = "current"
+    MISSING = "missing"
+    STALE = "stale"
+
+
+# The release a stale lock names: not the one the recipe installs, so the resolver answers version_mismatch.
+STALE_LOCK_VERSION: Final = "0.9.0-fixture"
+
+
 @dataclass(frozen=True, slots=True)
 class CaseInputs:
     skill: str
@@ -91,10 +102,11 @@ class Recipe:
     home: Home
     fault: Fault
     tools: tuple[str, ...]
+    lock: LockState
 
     @classmethod
     def parse(cls, raw: JsonObject) -> Recipe:
-        if raw.keys() - {"host", "peers", "bindings", "binding_host", "method", "home", "fault", "tools"}:
+        if raw.keys() - {"host", "peers", "bindings", "binding_host", "method", "home", "fault", "tools", "lock"}:
             raise ConfigError("unknown capabilities recipe field")
         host = text_value(raw.get("host"), "host")
         peers = tuple(text_value(item, "peers") for item in items(raw.get("peers"), "peers"))
@@ -111,10 +123,11 @@ class Recipe:
         try:
             home = Home(text_value(raw.get("home", "none"), "home"))
             fault = Fault(text_value(raw.get("fault", "none"), "fault"))
+            lock = LockState(text_value(raw.get("lock", "current"), "lock"))
         except ValueError as exc:
             raise ConfigError(f"invalid capabilities recipe: {exc}") from None
         return cls(host, peers, text_value(raw.get("bindings"), "bindings"),
-                   text_value(raw.get("binding_host", host), "binding_host"), method, home, fault, tools)
+                   text_value(raw.get("binding_host", host), "binding_host"), method, home, fault, tools, lock)
 
 
 def _mutate(fault: Fault, targets: list[JsonObject], snapshot: JsonObject, pins: JsonObject) -> None:
@@ -209,8 +222,10 @@ class FixtureLibrary:
                 pin = mapping(pins[ecosystem])
                 peer_root = root / "peers" / ecosystem
                 digests = materialize_peer(peer_root, pin, matching)
-                if mapping(self.manifest["hosts"]).get(recipe.host) == ecosystem:
+                if mapping(self.manifest["hosts"]).get(recipe.host) == ecosystem and recipe.lock is not LockState.MISSING:
                     lock = fixture_lock(recipe.host, ecosystem, pin, peer_root, digests)
+                    if recipe.lock is LockState.STALE:
+                        lock["version"] = STALE_LOCK_VERSION
                 loaded: JsonObject = {}
                 for target in matching:
                     selector, entry = text(target["selector"]), text(mapping(target["provenance"])["entrypoint"])

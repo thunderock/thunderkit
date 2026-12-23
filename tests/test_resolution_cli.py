@@ -13,6 +13,7 @@ import unittest
 from resolution_fixtures import (BAD_PATHS, CONFIGLESS_ROWS, KEYS, REFERENCES, SCRATCH,
                                  SCRIPT, SHAPE_ROWS, Fixture, JsonObject, JsonValue,
                                  mapping, sequence, text)
+import scenario_fixtures
 
 
 class ResolutionCliTests(unittest.TestCase):
@@ -249,6 +250,22 @@ class ResolutionCliTests(unittest.TestCase):
                 self.assertEqual(result["evidence_paths"], ["config.json", "capabilities.json"])
         outside = self.cli([*args[:index + 1], str(REFERENCES / "dependencies.json"), *args[index + 2:]], 2)
         self.assertIn("must be inside --project-root", text(outside["detail"]))
+
+    def test_lock_recipes_when_the_project_lock_is_missing_or_stale(self) -> None:
+        library = scenario_fixtures.FixtureLibrary.load(Path(__file__).resolve().parent / "fixtures")
+        for skill, definition in mapping(library.manifest["skills"]).items():
+            targets = [mapping(target) for target in sequence(mapping(definition)["targets"]) if mapping(target)["ecosystem"] == "omo"]
+            operation = text(sequence(targets[0]["operations"])[0]) if targets else None
+            rows = (("opencode_omo_full", True, "delegate", "compatible"), ("opencode_omo_unlocked", False, "fallback", "peer_unlocked"),
+                    ("opencode_omo_stale_lock", True, "fallback", "version_mismatch"))
+            for recipe, locked, decision, reason in rows if operation is not None else ():
+                with self.subTest(skill=skill, recipe=recipe):
+                    root = self.root / f"{skill}-{recipe}"
+                    root.mkdir()
+                    prepared = library.prepare(root, scenario_fixtures.CaseInputs(skill, operation, "opencode", recipe))
+                    self.assertEqual("--lock" in prepared.argv, locked)
+                    result = self.cli(list(prepared.argv))
+                    self.assertEqual((result["decision"], result["reason_code"]), (decision, reason))
 
     def test_denial_when_forged_loaded_digest_matches_tampered_bytes(self) -> None:
         f = self.fixture

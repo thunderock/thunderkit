@@ -4,6 +4,12 @@
     "opencode_omo_full": {
       "host": "opencode", "peers": ["omo"], "bindings": "opencode"
     },
+    "opencode_omo_unlocked": {
+      "host": "opencode", "peers": ["omo"], "bindings": "opencode", "lock": "missing"
+    },
+    "opencode_omo_stale_lock": {
+      "host": "opencode", "peers": ["omo"], "bindings": "opencode", "lock": "stale"
+    },
     "opencode_omo_sol": {
       "host": "opencode", "peers": ["omo"], "bindings": "sol"
     },
