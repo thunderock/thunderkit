@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -130,6 +130,36 @@ test("the check fails a release with a hook kind the bridge's mapping does not n
     assert.match(result.stdout, new RegExp(`^unmapped: hooks\\.${UNKNOWN_HOOK.replaceAll(".", "\\.")}$`, "m"));
     assert.match(result.stdout, /^problems: none$/m, "the stand-in fails for its hook kind alone");
     assert.match(result.stdout, /^conformance: failed$/m);
+  } finally {
+    await registry.close();
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+test("pinning a release records its version and the gitHead its registry gives it, and keeps the rest of the mapping", async () => {
+  const scratch = mkdtempSync(join(process.env.THUNDERKIT_E2E_TMPDIR ?? tmpdir(), "conformance-pin-"));
+  const gitHead = "c".repeat(40);
+  const release = packFakeOmo(scratch, { version: "9.9.9", gitHead });
+  const registry = await startRegistry({ port: base + 1, packages: [release] });
+  try {
+    const file = join(scratch, "mapping.json");
+    writeFileSync(file, `${JSON.stringify({ ...mapping, omo: "0.0.1", gitHead: "d".repeat(40) }, null, 2)}\n`);
+    const result = await runTool(["--pin", file, "--registry", registry.url]);
+    assert.equal(result.status, 0, result.stderr.slice(-2000));
+    const pinned = JSON.parse(readFileSync(file, "utf8"));
+    assert.deepEqual([pinned.omo, pinned.gitHead], ["9.9.9", gitHead]);
+    assert.deepEqual({ ...pinned, omo: mapping.omo, gitHead: mapping.gitHead }, mapping);
+    assert.deepEqual(Object.keys(pinned).slice(0, 2), ["omo", "gitHead"]);
+    const none = packFakeOmo(join(scratch, "none"), { version: "9.9.8" });
+    const bare = await startRegistry({ port: base + 2, packages: [none] });
+    try {
+      const refused = await runTool(["--pin", file, "--registry", bare.url]);
+      assert.equal(refused.status, 1);
+      assert.match(refused.stderr, /the registry records no gitHead for oh-my-openagent 9\.9\.8/);
+      assert.equal(JSON.parse(readFileSync(file, "utf8")).omo, "9.9.9", "nothing is recorded without a gitHead");
+    } finally {
+      await bare.close();
+    }
   } finally {
     await registry.close();
     rmSync(scratch, { recursive: true, force: true });
