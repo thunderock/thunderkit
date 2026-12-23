@@ -11,7 +11,7 @@
 [![License](https://img.shields.io/badge/license-MIT-blue?style=for-the-badge)](LICENSE)
 [![format](https://img.shields.io/badge/format-Agent_Skills-181717?style=for-the-badge&logo=markdown&logoColor=white)](#install)
 
-**Portable skill files · Host-qualified native workflows · User-selected models**
+**One OpenCode 2 plugin · oh-my-openagent inside · User-selected models**
 
 [Install](#install) · [The loop](#how-it-works--the-phase-loop-made-parallel) · [Model classes](#the-three-model-classes) · [Dependencies](DEPENDENCIES.md) · [Docs site](https://thunderock.github.io/thunderkit/) · [North Star](NORTH_STAR.md)
 
@@ -59,31 +59,31 @@ class. The workflow records genuine resume IDs when available, explicitly markin
 as unavailable. A merge conflict stops integration for a fresh ownership check; it is not an
 excuse to overwrite another lane.
 
-### Policy stays here; native implementation is optional
+### One plugin, with oh-my-openagent inside
+
+Thunderkit is an OpenCode 2 plugin. Its single dependency,
+[oh-my-openagent](https://github.com/code-yeongyu/oh-my-openagent) (OMO), runs inside it through a
+bridge Thunderkit owns: OMO's agents, tools, skills, commands, hooks and MCP servers work on
+OpenCode 2 as they did on OpenCode 1.x, with the differences
+[Dependencies](DEPENDENCIES.md#known-differences-from-opencode-1x) lists.
 
 Thunderkit owns model choice, lifecycle routing, portable project context, cross-family review,
-and completion gates. Stage skills may reuse a separately installed, pinned native peer:
-
-| Active host | Eligible native peer | Without a qualified peer |
-|---|---|---|
-| OpenCode | OMO (`oh-my-openagent`) | Thunderkit-owned portable procedure |
-| Codex | OMO (`oh-my-openagent`) | Thunderkit-owned portable procedure |
-| Hermes | OMH (`oh-my-hermes`) | Thunderkit-owned portable procedure |
-| Claude Code or another skill-compatible host | None declared | Thunderkit-owned portable procedure |
-
-This is the host filter from [`dependencies.json`](skills/references/dependencies.json), not a
-claim that every operation or selected model works on each host. A native route also requires
-the exact version, loaded source fingerprints, required tools, enforceable model bindings, and
-safety controls. A missing peer produces a named fallback, not a native success. If the owned
-procedure cannot meet the same model, review, or safety requirements, the stage stays blocked.
+and completion gates. A stage skill hands an operation to an OMO skill (tk-plan to OMO's
+`ulw-plan`, for one) only when [`dependencies.json`](skills/references/dependencies.json) declares
+that target, the project lock matches the OMO OpenCode loaded, the bridge registered the OMO tools
+the target calls, and the model bindings and safety controls hold. Otherwise the skill runs its
+Thunderkit-owned procedure: a missing lock or tool produces a named fallback, not a native success.
+If the owned procedure cannot meet the same model, review, or safety requirements, the stage stays
+blocked.
 
 A native planning or execution handoff has **one workflow owner** until it returns. Thunderkit
 does not start a second execution loop alongside it. Native artifacts stay in their native
 locations; Thunderkit references them and checks their identity. A timeout with uncertain
 in-flight work blocks a duplicate launch. Delivery still needs separate user approval.
 
-See [Dependencies](DEPENDENCIES.md) for exact pins, licenses, installation boundaries and
-qualification details. Set `delegation: "off"` to use owned procedures without invoking peers.
+See [Dependencies](DEPENDENCIES.md) for the pin, the license, updates, the bridge's feature matrix,
+the status tool and the project lock. Set `delegation: "off"` to use owned procedures without
+delegating to OMO.
 
 ## The three model classes
 
@@ -93,8 +93,8 @@ per project, then it remembers in `.thunderkit/config.json`):
 
 | Class | Cardinality | Does | Example choice — requires confirmation |
 |---|---|---|---|
-| 🧠 **Planner** | exactly **one** — the most capable model | spec, discuss, plan, root-cause | `Opus 4.8` |
-| 🔨 **Executors** | a **set** — lanes spread by weight | map, research, implement, docs | `Opus 4.8 · Opus 5 · Fable 5.1` |
+| 🧠 **Planner** | exactly **one** — the most capable model | spec, discuss, plan, root-cause | `Opus 5` |
+| 🔨 **Executors** | a **set** — lanes spread by weight | map, research, implement, docs | `Opus 5 · Fable 5.1` |
 | 🔍 **Reviewers + verifiers** | `"all"` or a nonempty unique model list | plan-check, review, verify, UAT, audit | `"all"` |
 
 *Planning is a single point of failure → one best brain. Execution is a throughput problem → many
@@ -106,11 +106,11 @@ The three classes have **no automatic defaults**. `reviewers: "all"` considers e
 model, not just the planner and executors; preflight forms the reviewer set from successful
 responses and reports unavailable optional candidates. Every explicitly selected model must
 respond, and at least `review_families_min` distinct families must answer independently.
-`opus48`, `opus5` and `fable51` are one Anthropic family; `sol` is the OpenAI family.
+`opus5` and `fable51` are one Anthropic family; `sol` is the OpenAI family.
 
 Canonical configuration uses `schema_version: 2` and `classes.planner`, `classes.executors`,
 and `classes.reviewers`. Missing operational fields default **in memory** to
-`review_families_min: 2`, `max_layers: 3`, `frozen_paths: []`, `ecosystems: ["omo", "omh", "gsd"]`, and
+`review_families_min: 2`, `max_layers: 3`, `frozen_paths: []`, `ecosystems: ["omo"]`, and
 `delegation: "auto"`. Existing versionless `classes` files remain readable without rewriting.
 A supplied `decided_at` is preserved; readers never invent one. See the
 [configuration contract](skills/references/config.schema.json) and
@@ -126,7 +126,7 @@ mappings are reported explicitly; changing a choice requires the user, not an au
 | **entry** | `tk-router` | Sizes the work, gets the three model classes chosen, routes the lifecycle. |
 | **restore** | `tk-restore` | Model-free context load and verified backup export to a new/empty destination; never resumes work. |
 | **handoff** | `tk-handoff` | Save portable context; validate model, artifact, repository and original-harness identity before an approved resume. |
-| **preflight** | `tk-test` | Pings every configured model through its real harness CLI — proves the fleet is reachable and ≥2 review families answer before work starts. |
+| **preflight** | `tk-test` | Pings every configured model through OpenCode — proves the fleet is reachable and ≥2 review families answer before work starts. |
 | **intake** | `tk-ask` | Answer discipline — yes/no, one word, a number, a path, or `unknown`. No prose. Routes each `unknown` to map/learn/user. |
 | **intake** | `tk-grill` | Interrogates you *and* the harness with closed questions until the brief has no unknowns (`--learn` mode frames what to learn). |
 | **pre-plan** | `tk-spec` | Ambiguity-scored Socratic loop pinning *what* the change delivers. |
@@ -136,7 +136,7 @@ mappings are reported explicitly; changing a choice requires the user, not an au
 | **pre-plan** | `tk-learn` | Research a topic online → source-backed knowledge note → optionally draft a new validated skill. |
 | **plan** | `tk-plan` | Decompose into **disjoint, dependency-layered lanes**, each with acceptance + a verify command. |
 | **execute** | `tk-execute` | One execution owner: a qualified native handoff or portable lane dispatch, with worktree and genuine session evidence. |
-| **execute** | `tk-fast` | Trivial inline edit: no model choice, plan, subagents or review; targeted test and one atomic commit. Uses GSD `gsd-fast` where installed. |
+| **execute** | `tk-fast` | Trivial inline edit: no model choice, plan, subagents or review; targeted test and one atomic commit. |
 | **execute** | `tk-quick` | Small task on one chosen model (planner default or `model=<key>`), atomic commits and tests, one different-family review before each commit. |
 | **verify** | `tk-review` | **Cross-family review + evidence gate** (also `--plan` for pre-execution plan-check). |
 | **verify** | `tk-verify-work` | Conversational UAT — walk each acceptance criterion through the real user surface. |
@@ -147,59 +147,58 @@ mappings are reported explicitly; changing a choice requires the user, not an au
 | **memory** | `tk-memory` | Project north star, decision log, and the router's per-project `config.json`. |
 
 Shared sources: [`models.json`](skills/references/models.json) defines model IDs, families and
-supported harness mappings; [`model-roster.md`](skills/references/model-roster.md) is its human
-reference. [`dependencies.json`](skills/references/dependencies.json) defines per-operation native
-targets and fallbacks; [`delegation.md`](skills/references/delegation.md) defines their gates.
-Standalone skills include local copies of these Thunderkit-owned references and helpers.
+their OpenCode mappings; [`model-roster.md`](skills/references/model-roster.md) is its human
+reference. [`dependencies.json`](skills/references/dependencies.json) defines per-operation
+oh-my-openagent targets and fallbacks; [`delegation.md`](skills/references/delegation.md) defines
+their gates. Each skill includes local copies of these Thunderkit-owned references and helpers.
+
+Skills that need your decision ask through OpenCode's `question` tool
+([asking](skills/references/asking.md)). Each option's label is the exact value it stands for and
+the recommendation goes in its description: OpenCode's tool asks the model to append
+"(Recommended)" to a recommended label, which would break the exact match.
 
 ## Install
 
-Thunderkit distributes [Agent Skills](https://agentskills.io) (`skills/<name>/SKILL.md`) with
-small local Python helpers. The npm command is a pointer to the pinned
-[Vercel `skills`](https://github.com/vercel-labs/skills) distribution CLI, **`skills@1.7.0`**.
-Installing a skill file is not proof that the host can execute its workflow.
-
-**Toolchains:** Thunderkit help, version and dependency display require Node **≥18**.
-Install and list delegate to `skills@1.7.0` and require Node **≥22.20.0**, even though listing
-does not install skills. The local resolver/model helpers require Python **≥3.11**.
+Thunderkit is one OpenCode 2 plugin:
 
 ```sh
-# whole pack through the npm pointer (Thunderkit only)
+opencode plugin add thunderkit@latest
+
+# the same command through Thunderkit's npm CLI
 npx thunderkit install
-
-# equivalent direct distribution command
-npx -y skills@1.7.0 add thunderock/thunderkit --all
-
-# whole pack, but only for named harnesses
-npx -y skills@1.7.0 add thunderock/thunderkit -s '*' -g --agent claude-code codex opencode hermes-agent
-
-# one skill
-npx -y skills@1.7.0 add thunderock/thunderkit -s tk-router -g
-
-# what's in the repo, without installing
-npx thunderkit list
 ```
 
-Choose the intended agents and scope through the distribution CLI. A single-skill installation
-contains its own support files but does not install sibling `tk-*` stages. The router names a
-missing stage and stops there rather than guessing commands or installing it automatically.
+**Thunderkit is MIT; installing it installs oh-my-openagent under SUL-1.0.** That license allows
+use only for your own internal business purposes or for non-commercial or personal use; read
+[Dependencies](DEPENDENCIES.md#license) before installing.
 
-**Native peers are separate and optional.** Installing Thunderkit does not install or activate
-OMO or OMH, authenticate providers, or change model selections. To display the registry without
-running peer installers or doctors:
+The plugin entry loads all 22 skills and oh-my-openagent, Thunderkit's single runtime dependency,
+pinned to the release Thunderkit tested. List only `thunderkit` in OpenCode's `plugins`; OMO comes
+with it. OpenCode updates a `thunderkit@latest` entry on startup and every 24 hours, and Thunderkit
+follows OMO's npm `latest` with tested patch releases
+([updates](DEPENDENCIES.md#staying-on-oh-my-openagents-latest)).
+
+**Requirements:** OpenCode 2 (CI tests 2.6.6). The skills' local resolver, model and recovery
+helpers need Python **≥3.11**; `npx thunderkit` needs Node **≥18**.
 
 ```sh
+# the skills the plugin registers, without installing anything
+npx thunderkit list
+
+# the dependency facts, without running an installer
 npx thunderkit deps --json
 
 # from an existing checkout, without npx package retrieval
 node bin/thunderkit.js deps --json
 ```
 
-The output is information, not a live readiness test. [Dependencies](DEPENDENCIES.md) documents
-the separately approved native install, activation and doctor steps. Then invoke `tk-router`
-through your host's skill interface (e.g. `tk-router: refactor the auth layer`), choose the model
-classes, and run `tk-test` before model-bearing dispatch. A different host must recheck support;
-portable project context does not make native sessions or model mappings interchangeable.
+Then start OpenCode. OMO's default agent (Sisyphus) replaces your default agent; choose another
+agent per session when you want one. Invoke `tk-router` through the skill tool (e.g. `tk-router:
+refactor the auth layer`), choose the model classes, and run `tk-test` before model-bearing dispatch.
+Ask the agent to run `thunderkit_status` to see the OMO release in use and what the bridge carries.
+
+OMO sends its own telemetry by default; start OpenCode with `OMO_DISABLE_TELEMETRY=1` to turn it off
+([telemetry](DEPENDENCIES.md#telemetry)).
 
 ## Project memory — `.thunderkit/`
 
@@ -222,9 +221,13 @@ re-litigating settled choices:
   UAT.md · AUDIT.md · debug/*.md · runs/*.json
 ```
 
+`.thunderkit/peers.lock.json`, which the `thunderkit_lock` tool writes with your consent, is the
+exception: it names this machine's oh-my-openagent install, so keep it out of commits
+([project lock](DEPENDENCIES.md#the-project-lock)).
+
 ## Recovery and preservation
 
-`tk-restore` reads context without model configuration, a native peer or the original checkout.
+`tk-restore` reads context without model configuration, oh-my-openagent or the original checkout.
 Load is inert: saved commands, approvals, model choices and next actions never authorize
 execution. `tk-handoff restore` still requires current repository/branch/HEAD, artifact hashes,
 model bindings, the original harness/session and permission before any continuation.
@@ -638,15 +641,17 @@ operator gates; installing a skill or running project setup establishes none of 
 ## Development
 
 ```sh
-make run_tests   # frontmatter validator + roster/leakage checks + site drift gate
-make lint        # py_compile + shellcheck (best-effort)
-make site        # regenerate the static docs site → site/_site
+make run_tests   # frontmatter validator + unit tests + scenarios + CLI/release tests + copy/site drift gates
+make lint        # py_compile + node --check + shellcheck (best-effort)
+make site        # regenerate the skill copies and the static docs site → site/_site
+OPENCODE2_BIN=<OpenCode 2 binary> make e2e   # the bridge's end-to-end tests (network)
 ```
 
-The test/build helpers use stdlib-only Python; the npm pointer uses Node built-ins.
+The test/build helpers use stdlib-only Python; the npm CLI uses Node built-ins.
 `make run_tests` works offline on a fresh checkout. CI runs the
 tests, a secrets/leakage denylist grep, and the site build on every push; a separate workflow
-publishes the docs site to GitHub Pages.
+publishes the docs site to GitHub Pages. `make e2e` installs the packed build and oh-my-openagent
+into isolated OpenCode 2 sandboxes with a scripted model; CI runs it as the `bridge-e2e` job.
 
 ## Why it works
 
@@ -664,6 +669,11 @@ The **Release** workflow automatically publishes stable releases on pushes and m
 `master` in `thunderock/thunderkit`. Feature branches cannot publish. There is no release PR or
 version commit: canonical `v<version>` Git tags are the version authority, not the source
 `package.json`. Release history continues in [GitHub Releases](https://github.com/thunderock/thunderkit/releases).
+
+**Following oh-my-openagent.** The `omo-follow.yml` workflow tests each new oh-my-openagent
+`latest` every 6 hours. When every check passes, it commits the pin bump to `master` and dispatches
+this Release workflow, which publishes a patch release; a failing check opens an issue instead
+([details](DEPENDENCIES.md#staying-on-oh-my-openagents-latest)).
 
 **Automatic versions.** The highest stable canonical tag is the base; prerelease tags are ignored.
 Conventional Commits in the non-merge range since that base determine the strongest bump:
