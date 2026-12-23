@@ -2,16 +2,19 @@
   "model": "scripted/m1",
   "agents": ["OpenCode-Builder", "atlas", "build", "explore", "hephaestus", "librarian", "metis", "momus", "multimodal-looker", "oracle", "plan", "prometheus", "sisyphus", "sisyphus-junior"],
   "categories": ["artistry", "deep", "quick", "ultrabrain", "unspecified-high", "unspecified-low", "visual-engineering", "writing"],
+  "variants": { "quick": "high" },
   "prompts": {
     "delegate": "Find where the heron notes live; delegate the search to explore in the background.",
     "slow": "Start the slow archive search in the background as well.",
     "cancel": "The slow search is not needed any more; cancel it.",
-    "quick": "Have a quick task confirm the heron notes in the foreground."
+    "quick": "Have a quick task confirm the heron notes in the foreground.",
+    "again": "Have the same quick task check the heron notes once more."
   },
   "tasks": {
     "find": { "subagent_type": "explore", "run_in_background": true, "load_skills": ["git"], "description": "Find heron notes", "prompt": "EXPLORE-FIND: where do the heron notes live?" },
     "slow": { "subagent_type": "explore", "run_in_background": true, "load_skills": [], "description": "Search the archive", "prompt": "EXPLORE-STALL: search the whole archive." },
-    "quick": { "category": "quick", "run_in_background": false, "load_skills": [], "description": "Confirm heron notes", "prompt": "QUICK-CHECK: confirm the heron notes live in notes/heron.md." }
+    "quick": { "category": "quick", "run_in_background": false, "load_skills": [], "description": "Confirm heron notes", "prompt": "QUICK-CHECK: confirm the heron notes live in notes/heron.md." },
+    "again": { "run_in_background": false, "load_skills": [], "description": "Recheck heron notes", "prompt": "QUICK-AGAIN: check the heron notes once more." }
   },
   "replies": {
     "explore": "EXPLORE-RESULT: the heron notes live in notes/heron.md.",
@@ -21,6 +24,8 @@
     "cancelled": "The archive search is cancelled.",
     "quick": "QUICK-RESULT: the heron notes live in notes/heron.md.",
     "confirmed": "The quick task confirmed the heron notes.",
+    "again": "QUICK-RECHECKED: the heron notes are still in notes/heron.md.",
+    "rechecked": "The quick task checked the heron notes again.",
     "noted": "Noted."
   },
   "marker": "<!-- OMO_INTERNAL_INITIATOR -->",

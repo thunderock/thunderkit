@@ -105,6 +105,38 @@ test("OpenCode 2's tool names and input fields reach oh-my-openagent in OpenCode
   assert.equal(failed.properties.part.state.error, "no such file");
 });
 
+test("a model's variant reaches oh-my-openagent's 1.x messages as OpenCode 1.19.6 gave it: in the user message's model and on the assistant message", () => {
+  const translate = createTranslator(location);
+  const transcript = createTranscript();
+  const sessionID = "ses_v";
+  /** @param {any} event */
+  const play = (event) => { for (const v1 of translate(event)) transcript.record(v1); };
+  /** A prompt delivered, then the step that answers it on a model. @param {string} user @param {string} assistant @param {any} model @param {number} at */
+  const turn = (user, assistant, model, at) => {
+    play({ type: "session.inbox.enqueued", created: at, data: { sessionID, inboxID: user, item: { type: "user", payload: { text: "Go on." } } } });
+    play({ type: "session.inbox.delivered", created: at + 1, data: { sessionID, inboxID: user } });
+    play({ type: "session.step.started", created: at + 2, data: { sessionID, assistantMessageID: assistant, agent: "build", model } });
+  };
+  const high = { providerID: "scripted", id: "m1", variant: "high" };
+  play({ type: "session.created", created: 1, data: { sessionID, slug: "s", projectID: "p", version: "2.6.6", agent: "build", model: high } });
+  turn("msg_u1", "msg_a1", high, 10);
+  play({ type: "session.model.selected", created: 20, data: { sessionID, model: { providerID: "scripted", id: "m1", variant: "low" } } });
+  turn("msg_u2", "msg_a2", { providerID: "scripted", id: "m1", variant: "low" }, 30);
+  play({ type: "session.model.selected", created: 40, data: { sessionID, model: { providerID: "scripted", id: "m1" } } });
+  turn("msg_u3", "msg_a3", { providerID: "scripted", id: "m1" }, 50);
+  const info = (/** @type {string} */ id) => /** @type {any} */ (transcript.message(sessionID, id)?.info);
+  assert.deepEqual(info("msg_u1").model, { providerID: "scripted", modelID: "m1", variant: "high" }, "the session's model from session.created");
+  assert.equal(info("msg_a1").variant, "high", "the step's model from session.step.started");
+  assert.deepEqual(info("msg_u2").model, { providerID: "scripted", modelID: "m1", variant: "low" }, "the model from session.model.selected");
+  assert.equal(info("msg_a2").variant, "low");
+  assert.deepEqual(info("msg_u3").model, { providerID: "scripted", modelID: "m1" }, "a model without a variant names none");
+  assert.equal("variant" in info("msg_a3"), false);
+  // What oh-my-openagent reads back when it continues a session: the newest message's variant (its task continuation),
+  // the newest user model's variant (its boulder continuation) and either (resolveValidatedModel).
+  const infos = transcript.messages(sessionID).slice(0, 2).map((message) => /** @type {any} */ (message.info));
+  assert.deepEqual(infos.map((entry) => entry.model?.variant ?? entry.variant), ["high", "high"]);
+});
+
 test("failed and stopped executions reach oh-my-openagent as session.error, then idle", () => {
   const translate = createTranslator(location);
   const failed = translate({ type: "session.execution.failed", data: { sessionID: "ses_a", error: { type: "api", message: "overloaded", status: 529 } } });

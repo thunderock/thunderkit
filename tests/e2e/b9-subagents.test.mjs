@@ -10,6 +10,7 @@
 //   interrupted and its model request is dropped;
 // - a quick task in the foreground runs in a child session whose permission rules (oh-my-openagent's own and its tool
 //   switches) reach oh-my-openagent as on OpenCode 1.19.6, so the child's native prompt frame leaves the denied tools out;
+//   the child runs on its category's `high` variant, and continuing the task with its `task_id` keeps that variant;
 // - oh-my-openagent's tmux integration stays off: no pane is opened for either child.
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
@@ -52,6 +53,7 @@ function reply({ body }) {
   if (user.includes("EXPLORE-FIND")) return { text: scenario.replies.explore };
   if (user.includes("EXPLORE-STALL")) return { stall: true };
   if (user.includes("QUICK-CHECK")) return { text: scenario.replies.quick };
+  if (user.includes("QUICK-AGAIN")) return { text: scenario.replies.again };
   const tail = body.messages.at(-1);
   const text = textOf(tail?.content);
   if (tail?.role === "user") {
@@ -59,12 +61,14 @@ function reply({ body }) {
     if (text.includes(scenario.prompts.slow)) return { tool: "task", input: scenario.tasks.slow };
     if (text.includes(scenario.prompts.cancel)) return { tool: "background_cancel", input: { taskId: taskIDs(body).at(-1) } };
     if (text.includes(scenario.prompts.quick)) return { tool: "task", input: scenario.tasks.quick };
+    if (text.includes(scenario.prompts.again)) return { tool: "task", input: { ...scenario.tasks.again, task_id: run.quick } };
     if (text.includes("[BACKGROUND TASK COMPLETED]")) return { tool: "background_output", input: { task_id: taskIDs(body)[0] } };
   }
   if (tail?.role === "tool") {
     if (text.includes("EXPLORE-RESULT")) return { text: scenario.replies.found };
     if (text.includes("Background task launched")) return { text: taskIDs(body).length > 1 ? scenario.replies.launched : scenario.replies.waiting };
     if (text.includes("Task cancelled successfully")) return { text: scenario.replies.cancelled };
+    if (text.includes("QUICK-RECHECKED")) return { text: scenario.replies.rechecked };
     if (text.includes("QUICK-RESULT")) return { text: scenario.replies.confirmed };
   }
   return { text: scenario.replies.noted };
@@ -73,7 +77,7 @@ function reply({ body }) {
 /** oh-my-openagent's user configuration: every agent and category on the scripted model. */
 const userConfig = {
   agents: Object.fromEntries(scenario.agents.map((/** @type {string} */ name) => [name, { model: scenario.model }])),
-  categories: Object.fromEntries(scenario.categories.map((/** @type {string} */ name) => [name, { model: scenario.model }])),
+  categories: Object.fromEntries(scenario.categories.map((/** @type {string} */ name) => [name, { model: scenario.model, ...(scenario.variants[name] === undefined ? {} : { variant: scenario.variants[name] }) }])),
 };
 
 /** @type {any} */ let run = {};
@@ -164,6 +168,11 @@ before(async () => {
   await quiet(parent, "the parent's quick task turn");
   run.quick = children(parent).find((/** @type {string} */ id) => id !== run.child && id !== run.slow);
   run.quickInfo = (await run.client.request("GET", `/api/session/${run.quick}`)).data;
+  // The same task continued with its task_id: oh-my-openagent prompts the child again with the model and variant it reads
+  // back from the child's messages.
+  await run.client.prompt(parent, scenario.prompts.again);
+  run.rechecked = await until(() => answered("QUICK-RECHECKED"), "the continued quick task's result reaches the parent's model");
+  await quiet(parent, "the parent's continuation turn");
   run.childInfo = (await run.client.request("GET", `/api/session/${run.child}`)).data;
   [run.skillFile] = globSync(join(run.sandbox.cache, "opencode/npm/**/node_modules/oh-my-opencode/packages/shared-skills/skills", scenario.tasks.find.load_skills[0], "SKILL.md"));
   run.slowInfo = (await run.client.request("GET", `/api/session/${run.slow}`)).data;
@@ -280,6 +289,17 @@ test("a child session gets oh-my-openagent's native prompt frame without the too
   for (const name of dropped) assert.ok(!listed.includes(name), `${name}, which the child's rules deny, is left out of its frame`);
   assert.ok(listed.includes("read"), "tools the child keeps stay in its frame");
   assert.match(run.server.log(), new RegExp(`\\[thunderkit\\] oh-my-openagent created session ${run.quick} under ${run.session.id}`));
+});
+
+test("a task continued with its task_id keeps the child's model variant, as oh-my-openagent reads it back from the child's messages", (t) => {
+  const [first] = childChats("QUICK-CHECK");
+  const [again] = childChats("QUICK-AGAIN");
+  assert.ok(again, "the continuation reached the child's model");
+  assert.equal(first.body.scripted_variant, "high", "the quick task's child runs on its category's high variant");
+  assert.equal(again.body.scripted_variant, "high", "the continued child still runs on the high variant");
+  const selected = run.stream.recorded.filter((/** @type {any} */ event) => event.type === "session.model.selected" && event.data?.sessionID === run.quick).map((/** @type {any} */ event) => event.data.model);
+  t.diagnostic(`the child's model selections: ${JSON.stringify(selected)}`);
+  assert.ok(selected.every((/** @type {any} */ model) => model.variant === "high"), "nothing switched the child to the model without its variant");
 });
 
 test("oh-my-openagent's tmux integration is off: no pane for either child", () => {

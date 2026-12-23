@@ -4,8 +4,8 @@
 // rules), its messages and parts (`message.updated`, `message.part.updated`, `message.part.delta`) and its state
 // (`session.status`, `session.idle`, `session.error`); OpenCode 2 publishes inbox, step, text, reasoning, tool and
 // execution events instead, and a session's new rules as `session.permissions`. The translation keeps what
-// a 1.x event needs from earlier ones (a prompt's text while it waits in the inbox, each session's agent, model and
-// last prompt, each tool call's name and input). Every 1.x event is recorded in the transcript before
+// a 1.x event needs from earlier ones (a prompt's text while it waits in the inbox, each session's agent, model with its
+// variant and last prompt, each tool call's name and input). Every 1.x event is recorded in the transcript before
 // oh-my-openagent sees it, as OpenCode 1.x stored what it published, and events reach the hook in the order
 // OpenCode 2 published them, without waiting for the hook, as OpenCode 1.x delivered them.
 import { setTimeout as delay } from "node:timers/promises";
@@ -44,6 +44,13 @@ export function v1Error(error) {
 
 /** @param {readonly any[] | undefined} content tool result content @returns {string} */
 const textOf = (content) => (content ?? []).filter((item) => item?.type === "text").map((item) => item.text).join("\n");
+
+/**
+ * An OpenCode 2 model reference as OpenCode 1.19.6's messages named a model: provider and model, and the variant when
+ * the session runs one.
+ * @param {{ providerID: string, id: string, variant?: string }} model
+ */
+const v1Model = (model) => ({ providerID: model.providerID, modelID: model.id, ...(typeof model.variant === "string" ? { variant: model.variant } : {}) });
 
 /**
  * A part id in OpenCode 1.x's form, the same for every event about that part.
@@ -101,7 +108,7 @@ export function createTranslator(location) {
     switch (event.type) {
       case "session.created": {
         session.agent = data.agent;
-        if (data.model !== undefined) session.model = { providerID: data.model.providerID, modelID: data.model.id };
+        if (data.model !== undefined) session.model = v1Model(data.model);
         session.info = withPermission({
           id: sessionID,
           slug: data.slug,
@@ -128,7 +135,7 @@ export function createTranslator(location) {
         session.agent = data.agent;
         return [];
       case "session.model.selected":
-        session.model = { providerID: data.model.providerID, modelID: data.model.id };
+        session.model = v1Model(data.model);
         return [];
       case "session.deleted": {
         const info = session.info ?? { id: sessionID };
@@ -164,7 +171,7 @@ export function createTranslator(location) {
         return [{ type: "session.status", properties: { sessionID, status: { type: "retry", attempt: data.attempt, message: data.error?.message ?? "", next: data.at } } }];
       case "session.step.started": {
         session.agent = data.agent;
-        session.model = { providerID: data.model.providerID, modelID: data.model.id };
+        session.model = v1Model(data.model);
         const info = {
           id: message,
           sessionID,
@@ -173,6 +180,7 @@ export function createTranslator(location) {
           parentID: session.lastUser,
           modelID: data.model.id,
           providerID: data.model.providerID,
+          ...(typeof data.model.variant === "string" ? { variant: data.model.variant } : {}),
           mode: data.agent,
           agent: data.agent,
           path: { cwd: location.directory, root: location.worktree },
