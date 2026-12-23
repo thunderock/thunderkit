@@ -13,12 +13,15 @@
 // comes from OpenCode's providers and models. Its `config` hook runs again with OpenCode's default model and providers
 // once OpenCode lists them, and a prompt or one of its commands that arrives before that waits for it. The status tool
 // reports the release and what the bridge carries of each of its surfaces (`bridge/mapping.json`); a surface the
-// mapping does not name, and an `oh-my-openagent` entry in OpenCode's plugins beside Thunderkit, are logged too.
+// mapping does not name, and an `oh-my-openagent` entry in OpenCode's plugins beside Thunderkit, are logged too. The
+// lock tool records the release it loaded as the project's lock, which Thunderkit's skills check oh-my-openagent's
+// skills against, once the user has agreed (`bridge/lock.js`).
 import { createHold, followHostConfig, holdPrompts, registerAgents } from "./bridge/agents.js";
 import { registerCommands } from "./bridge/commands.js";
 import { createCompaction } from "./bridge/compaction.js";
 import { registerEvents } from "./bridge/events.js";
 import { loadOmo } from "./bridge/load-omo.js";
+import { registerLockTool } from "./bridge/lock.js";
 import { registerMcpServers } from "./bridge/mcp.js";
 import { registerOmoSkills } from "./bridge/omo-skills.js";
 import { registerProviderCache } from "./bridge/provider-cache.js";
@@ -41,7 +44,7 @@ const BRIDGED_CONFIG = new Set(["agent", "command", "default_agent", "mcp", "per
 
 export default {
   id: "thunderkit",
-  /** @param {Parameters<typeof v1Input>[0] & Parameters<typeof registerSkills>[0] & Parameters<typeof registerPromptSystems>[0] & Parameters<typeof registerAgents>[0] & Parameters<typeof followHostConfig>[0] & Parameters<typeof holdPrompts>[0] & Parameters<typeof registerSessionHooks>[0] & Parameters<typeof registerCommands>[0] & Parameters<typeof registerMcpServers>[0] & Parameters<typeof registerOmoSkills>[0] & Parameters<typeof observeSkills>[0] & Parameters<typeof registerTools>[0] & Parameters<typeof registerToolHooks>[0] & Parameters<typeof registerEvents>[0] & Parameters<typeof registerTodoTools>[0] & Parameters<typeof registerToasts>[0] & Parameters<typeof registerProviderCache>[0] & Parameters<typeof registerStatusTool>[0] & { storage: Parameters<typeof createTodoStore>[0] }} ctx */
+  /** @param {Parameters<typeof v1Input>[0] & Parameters<typeof registerSkills>[0] & Parameters<typeof registerPromptSystems>[0] & Parameters<typeof registerAgents>[0] & Parameters<typeof followHostConfig>[0] & Parameters<typeof holdPrompts>[0] & Parameters<typeof registerSessionHooks>[0] & Parameters<typeof registerCommands>[0] & Parameters<typeof registerMcpServers>[0] & Parameters<typeof registerOmoSkills>[0] & Parameters<typeof observeSkills>[0] & Parameters<typeof registerTools>[0] & Parameters<typeof registerToolHooks>[0] & Parameters<typeof registerEvents>[0] & Parameters<typeof registerTodoTools>[0] & Parameters<typeof registerToasts>[0] & Parameters<typeof registerProviderCache>[0] & Parameters<typeof registerStatusTool>[0] & Parameters<typeof registerLockTool>[0] & { storage: Parameters<typeof createTodoStore>[0] }} ctx */
   async setup(ctx) {
     // Every bridge message goes to the server log through the status, which keeps those it reports.
     const status = createStatus(log);
@@ -108,6 +111,8 @@ export default {
       await registerTools(ctx, tools, say, { skills });
       await registerToolHooks(ctx, omo.hooks, say);
       await registerStatusTool(ctx, status, { skills, responder });
+      // The lock it writes names the release loaded here; it writes nothing without the user's consent.
+      await registerLockTool(ctx, say, { loaded: omo.version });
       if (omo.hooks["tool.definition"] !== undefined) await registerToolDefinitions(ctx, omo.hooks["tool.definition"], say);
       const pending = Object.keys(config).filter((key) => !BRIDGED_CONFIG.has(key) && config[key] !== undefined && Object.keys(config[key]).length > 0);
       if (pending.length > 0) say(`oh-my-openagent configuration not bridged: ${pending.join(", ")}`);
