@@ -128,7 +128,7 @@ OMO's runtime and carries each part of it to OpenCode 2:
 | Tools and `tool.definition` | bridged | OMO's tools, with `interactive_bash` when tmux is on `PATH` |
 | Tool hooks (`tool.execute.before`, `tool.execute.after`) | bridged | they act on OpenCode's own tools too; `read` keeps OpenCode 2's output layout (unavailable to OMO's read enhancer) |
 | Prompt and request hooks (`chat.message`, `chat.params`, `chat.headers`, system and message transforms) | bridged; `chat.message` partial | a model or variant switch applies within the session's provider only |
-| Events | bridged | OpenCode 2's events become the 1.x events OMO reads; message removals (reverts) and 1.x's newer `session.next.*` events are unavailable; `session.stop` is absent, as on 1.19.6 |
+| Events | bridged | OpenCode 2's events become the 1.x events OMO reads, sessions with their permission rules; message removals (reverts) are unavailable; 1.x's newer `session.next.*` events and `session.stop` are absent, as on 1.19.6, which does not publish them by default |
 | Session reads and prompts (`session.*` client calls) | bridged | answered from a transcript of the events since the server started |
 | Todos (`todowrite`, `todoread`, `session.todo`) | bridged | kept in Thunderkit's plugin storage per session and deleted with the session |
 | Commands (`command.execute.before`) | partial | OMO's commands are OpenCode commands; the hook runs for OMO's commands, not OpenCode's own |

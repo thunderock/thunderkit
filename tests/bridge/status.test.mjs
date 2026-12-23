@@ -50,6 +50,12 @@ test("the mapping gives every surface a state from the vocabulary and every one 
   assert.equal(report.absent["client.model.list"], mapping.reasons["client.model.list"], "a surface OpenCode 1.19.6 lacked too is absent, not unmapped");
 });
 
+test("1.x's newer session events are absent, as OpenCode 1.19.6 does not publish them by default, and the mapping's counts follow", () => {
+  const report = surfaceReport(mapping);
+  for (const name of ["retried", "synthetic", "tool.called"]) assert.match(report.absent[`events.session.next.${name}`], /OpenCode 1\.19\.6 does not publish by default/);
+  assert.deepEqual(report.counts, { bridged: 46, partial: 7, unavailable: 7, absent: 5, unmapped: 0 });
+});
+
 test("a hook kind the mapping does not name is unmapped: logged when the release loads, and reported with a warning", async () => {
   /** @type {string[]} */
   const logged = [];

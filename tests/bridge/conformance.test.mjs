@@ -114,6 +114,7 @@ test("the check passes oh-my-openagent latest against the bridge's mapping", asy
   t.diagnostic(result.stdout);
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr.slice(-2000)}`);
   assert.match(result.stdout, /^unmapped: none$/m);
+  assert.match(result.stdout, /^surfaces: bridged 46, partial 7, unavailable 7, absent 5, unmapped 0$/m);
   assert.match(result.stdout, /^conformance: ok$/m);
 });
 

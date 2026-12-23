@@ -191,6 +191,14 @@ test("client.model.list is absent, as on OpenCode 1.19.6, and not counted as unm
   assert.match(run.status.surfaces.absent["client.model.list"], /no model namespace/);
 });
 
+test("1.x's newer session events are absent, as OpenCode 1.19.6 does not publish them by default (surfaces.absent[events.session.next.*])", () => {
+  for (const name of ["retried", "synthetic", "tool.called"]) {
+    assert.match(run.status.surfaces.absent[`events.session.next.${name}`], /OpenCode 1\.19\.6 does not publish by default/);
+    assert.equal(run.status.surfaces.unavailable[`events.session.next.${name}`], undefined);
+  }
+  assert.deepEqual(run.status.surfaces.counts, { bridged: 46, partial: 7, unavailable: 7, absent: 5, unmapped: 0 });
+});
+
 test("the config hook is partial, with what it carries and what not (surfaces.partial[hooks.config])", () => {
   assert.match(run.status.surfaces.partial["hooks.config"], /Carried: .*default model.*Not carried: the shell and formatter inputs, and the user's own agent, command, MCP and skill entries/);
 });
