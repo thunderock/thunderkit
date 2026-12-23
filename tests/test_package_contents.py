@@ -151,7 +151,7 @@ class PackageContentsTests(PayloadFixture):
         original = read_json(self.source / "package.json")
         for key in ("dependencies", "peerDependencies", "optionalDependencies", "scripts"):
             document = deepcopy(original)
-            document[key] = {"install": "false"} if key == "scripts" else {"oh-my-hermes": "2.0.3"}
+            document[key] = {"install": "false"} if key == "scripts" else {"example-peer": "2.0.3"}
             write_json(self.source / "package.json", document)
             # When checking package metadata, then installation cannot be implicit.
             with self.subTest(key=key), self.assertRaises(AssertionError):
@@ -170,6 +170,12 @@ class PackageContentsTests(PayloadFixture):
             # When checking package metadata, then only the exact pin of the one runtime passes.
             with self.subTest(dependencies=dependencies), self.assertRaises(AssertionError):
                 self.assert_metadata(self.source)
+
+    def test_package_metadata_presents_one_opencode_plugin_with_oh_my_openagent(self) -> None:
+        # npm search shows the description and keywords: they name the one host and the one dependency.
+        metadata = read_json(ROOT / "package.json")
+        self.assertIn("OpenCode 2 plugin with oh-my-openagent", text(metadata["description"]))
+        self.assertLessEqual({"opencode", "opencode-plugin", "oh-my-openagent"}, set(sequence(metadata["keywords"])))
 
     def assert_metadata(self, package: Path) -> None:
         metadata = read_json(package / "package.json")
