@@ -1,6 +1,8 @@
 // @ts-check
 // A local npm registry for installing an unpublished build: it serves the given package tarballs and forwards every
-// other request to the public registry, so the build's own dependencies resolve as users get them.
+// other request to the public registry, so the build's own dependencies resolve as users get them. `distTags` answers
+// npm's dist-tags request for a package with the given tags (a newer `latest`, say), while its versions still come
+// from the public registry.
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
@@ -8,9 +10,9 @@ import { readFileSync } from "node:fs";
 /** @typedef {{ manifest: Record<string, unknown> & { name: string, version: string }, tarball: string }} Hosted */
 
 /**
- * @param {{ port: number, packages: readonly Hosted[], upstream?: string }} options
+ * @param {{ port: number, packages: readonly Hosted[], upstream?: string, distTags?: Record<string, Record<string, string>> }} options
  */
-export async function startRegistry({ port, packages, upstream = "https://registry.npmjs.org" }) {
+export async function startRegistry({ port, packages, upstream = "https://registry.npmjs.org", distTags = {} }) {
   const url = `http://127.0.0.1:${port}`;
   /** @type {string[]} */
   const requests = [];
@@ -40,7 +42,8 @@ export async function startRegistry({ port, packages, upstream = "https://regist
   const server = createServer(async (req, res) => {
     const path = decodeURIComponent((req.url ?? "/").split("?")[0] ?? "/");
     requests.push(`${req.method} ${path}`);
-    const document = documents.get(path);
+    const tagged = /^\/-\/package\/(.+)\/dist-tags$/.exec(path)?.[1];
+    const document = tagged !== undefined && Object.hasOwn(distTags, tagged) ? distTags[tagged] : documents.get(path);
     const bytes = files.get(path);
     if (document !== undefined || bytes !== undefined) {
       const body = bytes ?? Buffer.from(JSON.stringify(document));
