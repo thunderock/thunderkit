@@ -108,7 +108,7 @@
   },
   "differences": {
     "authJson": "oh-my-openagent reads OpenCode 1.x's auth.json from OpenCode's data directory itself while it starts (only which credential types it holds). OpenCode 2 keeps no such file; one left by OpenCode 1.x is still read, and the bridge cannot stop that. Delete it once OpenCode 1.x is gone.",
-    "browserSkill": "OpenCode 2 denies the browser skill (and its browser tools) to every agent while its in-app browser is off, so oh-my-openagent's browser skill answers \"Permission denied\" unless the user's OpenCode permission configuration allows skill browser.",
+    "browserSkill": "OpenCode 2's built-in in-app browser plugin denies the browser skill (and its browser tools) to every agent, after the user's own permission rules, so oh-my-openagent's browser skill answers \"Permission denied\" even where the user allows it; with that plugin turned off (\"-opencode.browser\" in the plugins list) oh-my-openagent serves its own browser skill.",
     "childWake": "When a child session ends, OpenCode 2 sends its parent its own notice and wake beside oh-my-openagent's [BACKGROUND TASK COMPLETED] wake.",
     "commandTemplates": "oh-my-openagent's command templates run as OpenCode 1.x ran them, with two differences: @file references in a template are not attached, and its shell commands run with $SHELL (else /bin/sh), since the plugin API cannot read OpenCode's configured shell.",
     "defaultAgent": "oh-my-openagent's default agent replaces the default agent the user configured: OpenCode 2 gives plugins no way to read the user's agent settings, so oh-my-openagent's config hook never sees them (it gets only OpenCode's default model and providers).",

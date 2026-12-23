@@ -316,7 +316,8 @@ test("hooks keyed on OpenCode 1.x tool output: read's layout is not translated (
 });
 
 test("OpenCode denies the browser skill by default (differences.browserSkill)", () => {
-  assert.match(run.status.differences.browserSkill, /"Permission denied" unless the user's OpenCode permission configuration allows skill browser/);
+  assert.match(run.status.differences.browserSkill, /"Permission denied" even where the user allows it/);
+  assert.match(run.status.differences.browserSkill, /"-opencode\.browser" in the plugins list/);
 });
 
 test("the tools section lists every tool OpenCode serves with digests, the status tool among them as a direct tool", () => {
