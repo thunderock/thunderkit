@@ -5,7 +5,7 @@
 // they match.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { registerTools } from "../../opencode/bridge/tools.js";
+import { registerTools, skillServed } from "../../opencode/bridge/tools.js";
 
 /**
  * OpenCode 2's tool list as it treats plugin tools: each build runs every transform and keeps a copy of each tool
@@ -98,4 +98,29 @@ test("a rebuild OpenCode refuses is logged, and the call's result still goes bac
   await registerTools(/** @type {any} */ (ctx), /** @type {any} */ ({ skill: skillTool({ text: "Skills: a, b", next: "Skills: a" }) }), (message) => logged.push(message));
   assert.deepEqual(await held().get("skill").execute({}, call()), { content: "## Skill: tk-plan" });
   assert.deepEqual(logged.filter((line) => line.startsWith("oh-my-openagent rebuilt")), ["oh-my-openagent rebuilt the description of skill, and OpenCode's tool list was not rebuilt: tool list busy"]);
+});
+
+test("the bridge's own check of oh-my-openagent's skill tool leaves OpenCode the description oh-my-openagent built; a call from a session brings its rebuilt one", async () => {
+  const { ctx, state, held } = copyingTools();
+  // oh-my-openagent's skill tool: the description it builds after loading leaves out a skill only the oracle agent may
+  // load; each run of the tool rebuilds it, that skill included.
+  const omo = { text: "Skills: ulw-plan" };
+  const skill = {
+    get description() { return omo.text; },
+    args: {},
+    execute: async (/** @type {any} */ _args, /** @type {any} */ context) => {
+      omo.text = "Skills: ulw-plan, oracle-notes";
+      await context.ask({ permission: "skill", patterns: ["ulw-plan"] });
+      return "## Skill: ulw-plan";
+    },
+  };
+  assert.equal(await skillServed(/** @type {any} */ (skill), { directory: "/work", worktree: "/work" })("ulw-plan"), true);
+  assert.equal(omo.text, "Skills: ulw-plan, oracle-notes", "the check's run rebuilt oh-my-openagent's description");
+  const descriptions = await registerTools(/** @type {any} */ (ctx), /** @type {any} */ ({ skill }), () => {});
+  assert.equal(held().get("skill").description, "Skills: ulw-plan", "OpenCode copies the description from before the check");
+  await descriptions.sync();
+  assert.equal(state.reloads, 0, "the check's rebuild is not brought to OpenCode");
+  assert.deepEqual(await held().get("skill").execute({}, call()), { content: "## Skill: ulw-plan" });
+  assert.equal(state.reloads, 1);
+  assert.equal(held().get("skill").description, "Skills: ulw-plan, oracle-notes", "a call from a session brings oh-my-openagent's rebuilt description");
 });

@@ -170,9 +170,9 @@ export function untilStopped(call, signal) {
  * OpenCode's copies of the descriptions of oh-my-openagent's tools. OpenCode copies a plugin tool's description when it
  * builds its tool list (at setup and on `ctx.tool.reload()`), never per request, while oh-my-openagent rebuilds its
  * `skill` tool's description after setup (once it has read OpenCode's skills) and on calls of that tool. `copy` gives
- * OpenCode a tool's description and records it as OpenCode's copy; `sync` rebuilds OpenCode's tool list once when a
- * description no longer matches OpenCode's copy, so the model's next request carries oh-my-openagent's current one, and
- * rebuilds nothing while they match. A rebuild that fails is logged.
+ * OpenCode a tool's description (as oh-my-openagent has it, `ownDescription`) and records it as OpenCode's copy; `sync`
+ * rebuilds OpenCode's tool list once when a description no longer matches OpenCode's copy, so the model's next request
+ * carries oh-my-openagent's current one, and rebuilds nothing while they match. A rebuild that fails is logged.
  * @param {{ tool: ToolDomain }} ctx @param {(message: string) => void} log
  */
 export function createDescriptions(ctx, log) {
@@ -183,13 +183,13 @@ export function createDescriptions(ctx, log) {
   return {
     /** The description OpenCode copies of a tool now, recorded as its copy. @param {string} name @param {V1Tool} tool */
     copy(name, tool) {
-      const copy = tool.description;
+      const copy = ownDescription(tool);
       copies.set(name, { tool, copy });
       return copy;
     },
     async sync() {
       while (reloading !== undefined) await reloading;
-      const changed = [...copies].filter(([, { tool, copy }]) => tool.description !== copy);
+      const changed = [...copies].filter(([, { tool, copy }]) => ownDescription(tool) !== copy);
       if (changed.length === 0) return;
       const names = changed.map(([name]) => name).join(", ");
       reloading = (async () => {
@@ -240,7 +240,9 @@ export async function registerTools(ctx, tools, log, { skills } = {}) {
       const checked = await checkArgs(name, args, input);
       if (name === "skill" && refuse !== undefined) await refuse(checked.name);
       try {
-        return v2Result(await untilStopped(Promise.resolve(tool.execute(checked, v1Context(context, location, assert, log))), context.signal));
+        // The description the call leaves is oh-my-openagent's own, whatever the bridge's checks left before it.
+        const call = Promise.resolve(tool.execute(checked, v1Context(context, location, assert, log))).finally(() => checks.delete(tool));
+        return v2Result(await untilStopped(call, context.signal));
       } catch (error) {
         const own = name === "skill" && ownSkills !== undefined && !context.signal.aborted ? await ownSkills(checked.name, context) : undefined;
         if (own === undefined) throw error;
@@ -298,21 +300,46 @@ export async function registerToolDefinitions(ctx, hook, log) {
 /**
  * Whether oh-my-openagent's `skill` tool serves a skill: it asks for the `skill` permission once it has found the
  * skill, so a check that stops at that request tells, by oh-my-openagent's own configuration (disabled skills and
- * their aliases), without loading the skill.
+ * their aliases), without loading the skill. The tool rebuilds its description whenever it runs, so a check leaves
+ * the description its run built; the description from before the check stays the tool's own (`ownDescription`).
  * @param {V1Tool} skillTool @param {Location} location
  * @returns {(name: string) => Promise<boolean>}
  */
 export function skillServed(skillTool, location) {
   return async (name) => {
+    const before = ownDescription(skillTool);
     const found = new Error("found");
     const context = { ...location, abort: new AbortController().signal, metadata() {}, ask: async () => { throw found; } };
     try {
       await skillTool.execute({ name }, context);
     } catch (error) {
       return error === found;
+    } finally {
+      const left = skillTool.description;
+      if (left !== before) checks.set(skillTool, { left, before });
     }
     return false;
   };
+}
+
+/**
+ * The descriptions oh-my-openagent's skill tool had before the bridge's own checks of it (`skillServed`), each kept
+ * while the tool still holds the description the checks left. oh-my-openagent rebuilds that description each time the
+ * tool runs, and a run's rebuild also lists the skills only one agent may load, which the description it builds after
+ * loading leaves out; OpenCode 1.x ran the tool only for the model's calls. A call from a session drops what is kept
+ * here: the description is then oh-my-openagent's own again.
+ * @type {WeakMap<V1Tool, { left: string, before: string }>}
+ */
+const checks = new WeakMap();
+
+/**
+ * A tool's description as oh-my-openagent has it, without what the bridge's own checks of its skill tool changed.
+ * @param {V1Tool} tool
+ */
+export function ownDescription(tool) {
+  const text = tool.description;
+  const kept = checks.get(tool);
+  return kept !== undefined && kept.left === text ? kept.before : text;
 }
 
 /** OpenCode 2 gives a skill with no file on disk (its own `opencode` and `report`, skills it keeps from URLs) a path under this scheme. */

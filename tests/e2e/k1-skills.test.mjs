@@ -1,9 +1,10 @@
 // @ts-check
 // Thunderkit's skills load from the installed plugin: OpenCode 2 lists every skill the package ships, and when the
-// scripted model calls the `skill` tool for tk-plan, the follow-up request carries that skill's text. That call
-// rebuilds the description of oh-my-openagent's `skill` tool, which then leaves out the project's skills OpenCode lists
-// itself (two skills only the oracle agent may load); the follow-up request carries the rebuilt description, not the
-// copy OpenCode took at setup.
+// scripted model calls the `skill` tool for tk-plan, the follow-up request carries that skill's text. The first request
+// carries oh-my-openagent's `skill` description as oh-my-openagent built it, as on OpenCode 1.19.6: it leaves out the
+// project's skills only the oracle agent may load. The call rebuilds that description, which then also leaves out the
+// skills OpenCode lists itself; the follow-up request carries the rebuilt description, not the copy OpenCode took at
+// setup.
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -96,14 +97,28 @@ test("OpenCode lists every skill the package ships, read from the installed pack
 
 /** The description of the `skill` tool a recorded chat request offers. @param {any} chat */
 const skillDescription = (chat) => chat.body.tools.find((/** @type {any} */ tool) => tool.function?.name === "skill")?.function.description;
+/** The skills and commands oh-my-openagent's skill description lists. @param {string} text */
+const listed = (text) => [...text.matchAll(/<name>\/([^<]+)<\/name>/g)].map((match) => match[1]);
+
+test("the first request's skill description is oh-my-openagent's own, as on OpenCode 1.19.6: no skill only the oracle agent may load", (t) => {
+  const [first] = run.provider.chats().map(skillDescription);
+  t.diagnostic(`the first request's skill description (${first.length} characters) lists: ${listed(first).join(", ")}`);
+  for (const [, name] of ORACLE_SKILLS) {
+    assert.ok(run.projectSkills.includes(name), `OpenCode lists the project skill ${name}`);
+    assert.ok(!listed(first).includes(name), `the first request's skill description leaves out ${name}, which only the oracle agent may load`);
+  }
+  assert.ok(listed(first).includes("ulw-plan"), "it lists oh-my-openagent's skills");
+});
 
 test("after the skill call rebuilds oh-my-openagent's skill description, the follow-up request carries the rebuilt one, not the copy OpenCode took at setup", (t) => {
-  const names = ORACLE_SKILLS.map(([, name]) => name);
-  for (const name of names) assert.ok(run.projectSkills.includes(name), `OpenCode lists the project skill ${name}`);
   const [first, followUp] = run.provider.chats().map(skillDescription);
-  t.diagnostic(`skill descriptions: first request ${first.length} characters (${names.filter((name) => first.includes(name)).join(", ") || "no project skill"}), follow-up ${followUp.length} (${names.filter((name) => followUp.includes(name)).join(", ") || "no project skill"})`);
-  // oh-my-openagent's skill tool rebuilds its description on each call, leaving out the skills OpenCode lists itself.
-  for (const name of names) assert.ok(!followUp.includes(name), `the follow-up request's skill description leaves out ${name}`);
+  t.diagnostic(`skill descriptions: first request ${first.length} characters, follow-up ${followUp.length}; the follow-up lists: ${listed(followUp).join(", ")}`);
+  // The call's rebuild leaves out the skills OpenCode lists itself, oh-my-openagent's own among them (the bridge
+  // registers them with OpenCode), which the description from setup still listed.
+  assert.ok(run.projectSkills.includes("ulw-plan"), "OpenCode lists oh-my-openagent's ulw-plan");
+  assert.ok(listed(first).includes("ulw-plan"));
+  assert.ok(!listed(followUp).includes("ulw-plan"), "the follow-up request carries the rebuilt description");
+  for (const [, name] of ORACLE_SKILLS) assert.ok(!listed(followUp).includes(name), `the follow-up request's skill description leaves out ${name}`);
   const rebuilt = run.server.log().split("\n").filter((line) => line.includes("[thunderkit] oh-my-openagent rebuilt the description of skill: OpenCode's tool list rebuilt, so the model reads the current one"));
   assert.ok(rebuilt.length >= 1, "the bridge rebuilt OpenCode's tool list for the new description");
 });
