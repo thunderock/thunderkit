@@ -77,6 +77,15 @@ class SiteTests(unittest.TestCase):
         self.assertIn("Python 3.11+ &amp; a supported host", page)
         self.assertEqual(json.loads((self.published / "skills.json").read_text()), ["tk-example"])
 
+    def test_install_lines_add_the_opencode_plugin(self) -> None:
+        page = self.render()
+        index = (self.published / "index.html").read_text(encoding="utf-8")
+        for name, text in (("index.html", index), ("tk-example.html", page)):
+            with self.subTest(page=name):
+                self.assertIn("<code>opencode plugin add thunderkit@latest</code>", text)
+                self.assertNotIn("npx skills", text)
+        self.assertIn("Thunderkit is MIT; installing it installs oh-my-openagent under SUL-1.0.", index)
+
     def test_delegates_outside_the_oh_my_openagent_grammar_fail_the_build(self) -> None:
         for delegates in ("omo:ultrawork/ulw-plan", "peer:ulw-plan"):
             with self.subTest(delegates=delegates):
