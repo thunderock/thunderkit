@@ -142,7 +142,7 @@ class ResolutionTests(unittest.TestCase):
                     f.lock.pop("git_head")
                 result = self.resolve(f)
                 self.expect(result, ("fallback", "peer_unlocked"))
-                self.assertEqual(result["detail"], "No peer lock; run the printed lock command; "
+                self.assertEqual(result["detail"], "No peer lock; with the user's consent, record one with the thunderkit_lock tool and pass it with --lock; "
                                  f"Lock entry for removed peer {peer!r} on host {host!r} was not used")
                 self.assertEqual(result["evidence_paths"], ["config.json", "capabilities.json", "lock.json"])
 
