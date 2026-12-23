@@ -5,6 +5,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 import json
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -37,6 +38,27 @@ OMO_TOOL_REQUIREMENTS: Final = {
     "debugging": frozenset({"tool:skill", "tool:task"}),
     "coding-agent-sessions": frozenset({"tool:skill"}),
 }
+# The project lock every resolver call of a skill with an oh-my-openagent target passes, which the bridge's
+# thunderkit_lock tool writes once the user consents.
+PROJECT_LOCK: Final = "$PROJECT_ROOT/.thunderkit/peers.lock.json"
+CONSENT_INPUT: Final = re.compile(r'\{\s*"consent":\s*true\s*\}')
+
+
+def resolver_commands(body: str) -> list[dict[str, str]]:
+    """The options of each tk-resolve.py command in a skill body's fenced code blocks, continuation lines joined."""
+    commands: list[dict[str, str]] = []
+    for block in re.findall(r"^```[a-z]*\n(.*?)^```", body, re.MULTILINE | re.DOTALL):
+        for line in block.replace("\\\n", " ").splitlines():
+            words = shlex.split(line) if "tk-resolve.py" in line else []
+            if not words:
+                continue
+            options = words[[index for index, word in enumerate(words) if word.endswith("tk-resolve.py")][0] + 1:]
+            parsed: dict[str, str] = {}
+            while options:
+                name = options.pop(0)
+                parsed[name] = "" if name == "--json" or not options else options.pop(0)
+            commands.append(parsed)
+    return commands
 
 
 class DependencyTests(unittest.TestCase):
@@ -230,6 +252,26 @@ class DependencyTests(unittest.TestCase):
                     self.assertNotIn("canonical_name", target)
                     self.assertEqual(target["skill_name"], target["selector"])
                     self.assertEqual(set(json_object(target["provenance"])), {"root_kind", "entrypoint", "files"})
+
+    def test_skills_with_an_omo_target_resolve_with_the_project_lock_and_name_the_lock_tool(self) -> None:
+        owners = [name for name in self.skills if any(target["ecosystem"] == "omo" for target in self._targets(name))]
+        self.assertTrue(owners)
+        for name in owners:
+            with self.subTest(skill=name):
+                body = (ROOT / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
+                commands = [command for command in resolver_commands(body) if command.get("--skill") == name]
+                evidence = [command for command in commands if "--capabilities" in command]
+                self.assertTrue(evidence, "no resolver command passes --capabilities")
+                for command in evidence:
+                    self.assertEqual(command.get("--lock"), PROJECT_LOCK)
+                default = json_string(json_object(self.skills[name])["default_operation"])
+                locked = {command.get("--operation", default) for command in evidence}
+                for target in self._targets(name):
+                    for operation in json_array(target["operations"]) if target["ecosystem"] == "omo" else []:
+                        self.assertTrue(operation in locked or any(value.startswith("$") for value in locked),
+                                        f"no locked resolver command for {operation}")
+                self.assertIn("`thunderkit_lock`", body)
+                self.assertRegex(body, CONSENT_INPUT)
 
     def test_omo_targets_require_every_omo_tool_their_pinned_skill_names(self) -> None:
         seen: set[str] = set()
