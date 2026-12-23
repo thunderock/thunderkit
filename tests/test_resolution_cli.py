@@ -235,6 +235,21 @@ class ResolutionCliTests(unittest.TestCase):
                 result = self.cli(self.fixture.arguments(), 2)
                 self.assertEqual(result["evidence_paths"], ["config.json", "capabilities.json", "lock.json"])
 
+    def test_missing_lock_when_named_points_at_the_lock_tool(self) -> None:
+        args = self.fixture.arguments()
+        (self.root / "lock.json").unlink()
+        index = args.index("--lock")
+        for value in (str(self.root / "lock.json"), "lock.json", str(self.root / ".thunderkit" / "peers.lock.json")):
+            with self.subTest(lock=value):
+                result = self.cli([*args[:index + 1], value, *args[index + 2:]], 2)
+                detail = text(result["detail"])
+                self.assertEqual(result["decision"], "blocked")
+                self.assertTrue(detail.startswith(f"No project lock at {value}: "), detail)
+                self.assertIn("thunderkit_lock", detail)
+                self.assertEqual(result["evidence_paths"], ["config.json", "capabilities.json"])
+        outside = self.cli([*args[:index + 1], str(REFERENCES / "dependencies.json"), *args[index + 2:]], 2)
+        self.assertIn("must be inside --project-root", text(outside["detail"]))
+
     def test_denial_when_forged_loaded_digest_matches_tampered_bytes(self) -> None:
         f = self.fixture
         Path(text(f.loaded["path"])).write_bytes(b"tampered")
