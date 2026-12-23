@@ -7,7 +7,6 @@
 // and the result takes OpenCode 2's shape. A call the user stops ends as an error at once, as OpenCode 1.x reported a
 // stopped call, so the after-hooks see it. The metadata a call hands OpenCode goes as JSON (`asJson`). Its `skill` tool
 // also answers for OpenCode's own skills that have no file (`openCodeSkills`).
-import { createHash } from "node:crypto";
 import { renamedTools, v2Action } from "./names.js";
 
 /** @typedef {{ message: string, path?: readonly (PropertyKey | { key: PropertyKey })[] }} Issue */
@@ -286,41 +285,4 @@ export function openCodeSkills(ctx, served, log) {
     }
     return { content: `## Skill: ${skill.name}\n\n**Base directory**: ${VIRTUAL_SKILL}${skill.id}\n\n${skill.content.trim()}` };
   };
-}
-
-/**
- * JSON with every object's keys in order, so equal values give equal text.
- * @param {unknown} value
- */
-export function canonicalJson(value) {
-  return JSON.stringify(value, (_key, item) => (item !== null && typeof item === "object" && !Array.isArray(item) ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : item));
-}
-
-/** @param {string} text */
-const sha256 = (text) => createHash("sha256").update(text).digest("hex");
-
-/**
- * Thunderkit's status tool: the oh-my-openagent release the bridge runs, the tools it registered, and every tool
- * OpenCode serves with the definition OpenCode holds for it: the description's first line, SHA-256 digests of the
- * description and of the input (as canonical JSON), and the options. Digests keep the report within what OpenCode
- * returns to the model from one call.
- * @param {{ tool: ToolDomain }} ctx @param {{ version: string, tools: string[] }} omo
- */
-export async function registerStatusTool(ctx, omo) {
-  await ctx.tool.transform((editor) => {
-    editor.add({
-      name: "thunderkit_status",
-      description: "Report Thunderkit's oh-my-openagent bridge: the oh-my-openagent version it runs, the tools it registered, and every tool OpenCode serves with a digest of its definition.",
-      input: { type: "object", properties: {} },
-      options: { codemode: false },
-      execute: async () => {
-        const tools = (await ctx.tool.list()).map(({ id, description, input, options }) => {
-          // A tool whose input has no JSON form (none, or not data) gets no input digest.
-          const json = canonicalJson(input);
-          return { id, summary: description.split("\n")[0], descriptionSha256: sha256(description), inputSha256: json === undefined ? null : sha256(json), options };
-        });
-        return { content: JSON.stringify({ omo: { version: omo.version, tools: omo.tools }, tools }, null, 1) };
-      },
-    });
-  });
 }

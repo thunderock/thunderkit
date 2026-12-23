@@ -10,7 +10,7 @@
   "replies": [
     { "tool": "glob", "input": { "pattern": "**/*.md" } },
     { "tool": "glob", "input": { "pattern": 42 } },
-    { "tool": "thunderkit_status", "input": {} },
+    { "tool": "thunderkit_status", "input": { "section": "tools" } },
     { "tool": "skill", "input": { "name": "browser" } },
     { "tool": "skill", "input": { "name": "ulw-research" } },
     { "text": "Found the notes and loaded the browser skill." }

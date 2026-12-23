@@ -1,12 +1,11 @@
 // @ts-check
 // The tool bridge without a host: oh-my-openagent's OpenCode 1.x tools (zod arguments, `execute(args, context)`)
 // become OpenCode 2 tools with a JSON Schema input, checked arguments, an OpenCode 1.x tool context and results in
-// OpenCode 2's shape; its `tool.definition` hook rewrites definitions; Thunderkit's status tool lists OpenCode's
-// tools. Arguments here are Standard Schema fields shaped like zod's.
+// OpenCode 2's shape; its `tool.definition` hook rewrites definitions. Arguments here are Standard Schema fields shaped
+// like zod's.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
-import { INTERRUPTED, canonicalJson, checkArgs, inputSchema, registerStatusTool, registerToolDefinitions, registerTools, skillServed, v1Context, v2Result } from "../../opencode/bridge/tools.js";
+import { INTERRUPTED, checkArgs, inputSchema, registerToolDefinitions, registerTools, skillServed, v1Context, v2Result } from "../../opencode/bridge/tools.js";
 
 const SCHEMA = "https://json-schema.org/draft/2020-12/schema";
 
@@ -323,25 +322,4 @@ test("oh-my-openagent's skill tool answers for OpenCode's own skills without a f
   const deny = { ...denying.ctx, permission: { assert: async () => { throw new Error("Permission denied: skill"); } }, skill: { list: async () => ({ data: skills }) } };
   await registerTools(deny, /** @type {any} */ ({ skill: skillTool }), () => {});
   await assert.rejects(denying.tools.get("skill").execute({ name: "opencode" }, callContext().context), /Permission denied: skill/, "a denied skill stays denied");
-});
-
-test("Thunderkit's status tool lists every tool OpenCode serves with digests of its definition", async () => {
-  const { ctx, tools } = fakeTools([
-    { id: "read", name: "read", description: "Read a file\nwith offsets", input: { type: "object", properties: { path: { type: "string" } } }, options: { codemode: false } },
-    { id: "freeform", name: "freeform", description: "Takes raw text", input: undefined },
-  ]);
-  await registerStatusTool(/** @type {any} */ (ctx), { version: "5.1.164", tools: ["glob"] });
-  const status = tools.get("thunderkit_status");
-  assert.deepEqual(status.options, { codemode: false });
-  const result = await status.execute({}, callContext().context);
-  const sha = (/** @type {string} */ text) => createHash("sha256").update(text).digest("hex");
-  assert.deepEqual(JSON.parse(result.content), {
-    omo: { version: "5.1.164", tools: ["glob"] },
-    tools: [
-      { id: "read", summary: "Read a file", descriptionSha256: sha("Read a file\nwith offsets"), inputSha256: sha('{"properties":{"path":{"type":"string"}},"type":"object"}'), options: { codemode: false } },
-      { id: "freeform", summary: "Takes raw text", descriptionSha256: sha("Takes raw text"), inputSha256: null },
-      { id: "thunderkit_status", summary: status.description, descriptionSha256: sha(status.description), inputSha256: sha('{"properties":{},"type":"object"}'), options: { codemode: false } },
-    ],
-  });
-  assert.equal(canonicalJson({ b: [{ d: 1, c: 2 }], a: null }), '{"a":null,"b":[{"c":2,"d":1}]}');
 });
