@@ -23,8 +23,14 @@ export const partID = () => `prt_${Date.now().toString(36)}${(parts++).toString(
 export const v1ModelName = (model) => ({ providerID: model.providerID, modelID: model.id });
 
 /**
- * The 1.x user message and parts of a prompt: its text as one text part; the message names the session's agent,
- * model and variant, as OpenCode 1.x recorded them with each prompt.
+ * A model as OpenCode 1.19.6's user messages named it: provider and model, and the variant inside, when there is one.
+ * @param {ModelRef} model
+ */
+export const v1UserModel = (model) => ({ ...v1ModelName(model), ...(model.variant === undefined ? {} : { variant: model.variant }) });
+
+/**
+ * The 1.x user message and parts of a prompt: its text as one text part; the message names the session's agent and
+ * model with its variant, as OpenCode 1.19.6 recorded them with each prompt (`model.variant`, nothing beside it).
  * @param {{ sessionID: string, messageID: string, agent: string, model?: ModelRef, text: string }} prompt
  */
 export function v1Prompt({ sessionID, messageID, agent, model, text }) {
@@ -34,8 +40,7 @@ export function v1Prompt({ sessionID, messageID, agent, model, text }) {
     role: "user",
     time: { created: Date.now() },
     agent,
-    ...(model === undefined ? {} : { model: v1ModelName(model) }),
-    ...(model?.variant === undefined ? {} : { variant: model.variant }),
+    ...(model === undefined ? {} : { model: v1UserModel(model) }),
   };
   /** @type {V1Part[]} */
   const promptParts = [{ id: partID(), sessionID, messageID, type: "text", text }];
@@ -58,7 +63,8 @@ const contentOf = (message) => (typeof message.content === "string" ? [{ type: "
 
 /**
  * A request's messages as 1.x entries, with where each entry and part came from. User messages name the request's
- * agent and model, as the 1.x messages of a session did.
+ * agent and model with its variant, and assistant messages its model and variant, as the stored 1.x messages of a
+ * session did (OpenCode 1.19.6: `model.variant` on a user message, `variant` on an assistant message).
  * @param {string} sessionID @param {readonly RequestMessage[]} messages @param {{ agent: string, model: ModelRef }} request
  */
 export function v1Messages(sessionID, messages, request) {
@@ -72,8 +78,8 @@ export function v1Messages(sessionID, messages, request) {
       id,
       sessionID,
       role: message.role,
-      ...(message.role === "user" ? { agent: request.agent, model: v1ModelName(request.model) } : {}),
-      ...(message.role === "assistant" ? { providerID: request.model.providerID, modelID: request.model.id } : {}),
+      ...(message.role === "user" ? { agent: request.agent, model: v1UserModel(request.model) } : {}),
+      ...(message.role === "assistant" ? { providerID: request.model.providerID, modelID: request.model.id, ...(request.model.variant === undefined ? {} : { variant: request.model.variant }) } : {}),
     };
     messageOrigins.set(info, message);
     const entryParts = contentOf(message).map((content) => {

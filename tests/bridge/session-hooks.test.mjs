@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { requestMessages, v1Messages } from "../../opencode/bridge/messages.js";
 import { askedFor } from "../../opencode/bridge/model-override.js";
-import { registerSessionHooks } from "../../opencode/bridge/session-hooks.js";
+import { hooksAsked, registerSessionHooks } from "../../opencode/bridge/session-hooks.js";
 
 /**
  * A plugin context whose session hooks are kept by name, with a session store, an agent list (the default agent
@@ -104,6 +104,41 @@ test("a variant the hooks ask for serves that prompt's requests, and the next pr
   assert.equal(lines.filter((line) => line.includes("cannot switch to")).length, 1, lines.join("\n"));
   assert.deepEqual(askedFor(own, { model: { providerID: "p", modelID: "m0" } }), undefined);
   assert.deepEqual(askedFor(own, { model: { providerID: "p", modelID: "m2" }, variant: "max" }), { model: { providerID: "p", id: "m2" }, variant: "max" });
+});
+
+test("the hooks see a prompt's variant where OpenCode 1.19.6 put it: beside the model in the input, inside it in the message, chat.params' message and the messages transform's entries", async () => {
+  /** @type {Record<string, any>} */
+  const seen = {};
+  const sessions = { ses_v: { id: "ses_v", agent: "build", model: { providerID: "p", id: "m0", variant: "high" } } };
+  const { ctx, hooks } = host({ sessions });
+  await registerSessionHooks(ctx, new Map(), {
+    "chat.message": async (input, output) => { seen.message = structuredClone({ input, message: output.message }); },
+    "chat.params": async (input) => { seen.params = structuredClone(input.message); },
+    "experimental.chat.messages.transform": async (_input, output) => { seen.entries = structuredClone(output.messages.map((/** @type {any} */ entry) => entry.info)); },
+  });
+  await hooks.prompt(prompt("ses_v", "plain"));
+  assert.deepEqual(seen.message.input.model, { providerID: "p", modelID: "m0" });
+  assert.equal(seen.message.input.variant, "high", "the input names the variant beside the model");
+  assert.deepEqual(seen.message.message.model, { providerID: "p", modelID: "m0", variant: "high" }, "the message keeps it inside the model");
+  assert.equal("variant" in seen.message.message, false, "and nothing beside it");
+  const context = { sessionID: "ses_v", agent: "build", model: { providerID: "p", id: "m0", variant: "high" }, system: [], options: {}, messages: [{ id: "msg_u", role: "user", content: "hi" }, { id: "msg_a", role: "assistant", content: "hello" }] };
+  await hooks.context(context);
+  assert.deepEqual(seen.params.model, { providerID: "p", modelID: "m0", variant: "high" });
+  assert.equal("variant" in seen.params, false);
+  assert.deepEqual(seen.entries.map((/** @type {any} */ info) => [info.role, info.model ?? null, info.variant ?? null]), [["user", { providerID: "p", modelID: "m0", variant: "high" }, null], ["assistant", null, "high"]]);
+});
+
+test("a variant the hooks leave applies as OpenCode 1.19.6 read it from the model, and one they set beside it fills in a variant the prompt runs without", () => {
+  const plain = { providerID: "p", id: "m0" };
+  const high = { ...plain, variant: "high" };
+  const message = (/** @type {any} */ fields) => ({ model: { providerID: "p", modelID: "m0", ...fields.inside }, ...(fields.beside === undefined ? {} : { variant: fields.beside }) });
+  assert.equal(askedFor(high, hooksAsked(high, message({ inside: { variant: "high" } }))), undefined, "nothing changed");
+  assert.deepEqual(askedFor(plain, hooksAsked(plain, message({ beside: "high" }))), { variant: "high" }, "think mode on a prompt without a variant");
+  assert.equal(askedFor(high, hooksAsked(high, message({ inside: { variant: "high" }, beside: "max" }))), undefined, "a variant beside the model does not replace the prompt's own");
+  assert.deepEqual(askedFor(high, hooksAsked(high, message({ inside: { variant: "max" } }))), { variant: "max" }, "a variant the hooks set inside the model applies");
+  assert.deepEqual(askedFor(high, hooksAsked(high, message({}))), {}, "a variant the hooks removed from the model is gone, as on OpenCode 1.19.6");
+  assert.equal(askedFor(high, hooksAsked(high, {})), undefined, "hooks that leave no model ask for nothing");
+  assert.deepEqual(askedFor(high, hooksAsked(high, { model: { providerID: "p", modelID: "m2" }, variant: "xhigh" })), { model: { providerID: "p", id: "m2" }, variant: "xhigh" }, "a model the hooks switched to comes with the variant beside it");
 });
 
 test("each request takes its agent's settings, then chat.params, the system transform and the messages transform", async () => {

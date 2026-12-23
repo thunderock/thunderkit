@@ -2,13 +2,15 @@
 // Session hooks of the bridge: oh-my-openagent's OpenCode 1.x prompt and request hooks shape what OpenCode 2 sends to
 // the model.
 // - Each prompt (OpenCode 2's prompt hook) goes through `chat.message` as a 1.x user message naming the session's
-//   agent, model and variant, which also tells oh-my-openagent the session's agent. The text the hooks leave becomes
-//   the prompt, and a model or variant they ask for serves that prompt's requests (`model-override.js`).
+//   agent and model with its variant (inside `model`, as OpenCode 1.19.6 kept it; the hook input names the variant
+//   beside the model, as 1.19.6's did), which also tells oh-my-openagent the session's agent. The text the hooks leave
+//   becomes the prompt, and a model or variant they ask for serves that prompt's requests (`hooksAsked`,
+//   `model-override.js`).
 // - Each model request (the context hook) takes its agent's settings (temperature, output limit, reasoning), then
 //   `chat.params`, `experimental.chat.system.transform` and `experimental.chat.messages.transform`.
 // - `chat.headers` sets the headers of the session's model requests (the model request hook).
 // A hook that throws fails the prompt or request, as it did under OpenCode 1.x.
-import { entriesShape, promptText, requestMessages, v1Messages, v1ModelName, v1Prompt } from "./messages.js";
+import { entriesShape, promptText, requestMessages, v1Messages, v1ModelName, v1Prompt, v1UserModel } from "./messages.js";
 import { askedFor, createModelOverrides } from "./model-override.js";
 
 /** @typedef {import("./messages.js").ModelRef} ModelRef */
@@ -58,7 +60,8 @@ function modelRef(value) {
 const v1Model = (model) => ({ id: model.id, providerID: model.providerID, ...v1ModelName(model) });
 
 /**
- * The 1.x user message of a request: the last user message, naming the request's agent, model and variant.
+ * The 1.x user message of a request: the last user message, naming the request's agent, and its model with the variant
+ * inside, as OpenCode 1.19.6 stored a user message and handed it to `chat.params`.
  * @param {string} sessionID @param {Pick<Context, "agent" | "model" | "messages">} request
  */
 function lastUserMessage(sessionID, request) {
@@ -68,9 +71,28 @@ function lastUserMessage(sessionID, request) {
     sessionID,
     role: "user",
     agent: request.agent,
-    model: v1ModelName(request.model),
-    ...(request.model.variant === undefined ? {} : { variant: request.model.variant }),
+    model: v1UserModel(request.model),
   };
+}
+
+/**
+ * What a prompt's `chat.message` hooks left of its model and variant, as `askedFor` reads it (`model`, and `variant`
+ * beside it). OpenCode 1.19.6 kept a user message's variant inside its `model` and read it only from there, so a
+ * variant the hooks set or removed there applies as they left it. oh-my-openagent's hooks also write a variant beside
+ * the model (its think mode, an agent's or category's variant, its model fallback), a field 1.19.6 never read: it fills
+ * in a variant for a prompt that runs without one, and comes with a model the hooks switched to; beside a variant the
+ * prompt already runs on it changes nothing, as those hooks set it only when they find none.
+ * @param {ModelRef | undefined} given the model and variant the prompt went to the hooks with
+ * @param {{ model?: any, variant?: unknown }} message the 1.x user message after the hooks
+ */
+export function hooksAsked(given, message) {
+  const model = message.model;
+  const kept = model !== null && typeof model === "object";
+  const inside = kept ? (typeof model.variant === "string" ? model.variant : undefined) : given?.variant;
+  const beside = typeof message.variant === "string" ? message.variant : undefined;
+  const switched = kept && typeof model.providerID === "string" && typeof model.modelID === "string" && (model.providerID !== given?.providerID || model.modelID !== given?.id);
+  const variant = switched ? beside ?? inside : given?.variant === undefined && inside === undefined ? beside : inside;
+  return { ...(kept ? { model } : {}), ...(variant === undefined ? {} : { variant }) };
 }
 
 /**
@@ -166,7 +188,7 @@ export async function registerSessionHooks(ctx, settings, hooks = {}, log = () =
       prompts.set(prompt.sessionID, prompt.messageID);
       const text = promptText(output.parts);
       if (text !== prompt.prompt.text) prompt.prompt.text = text;
-      overrides.prompt(prompt.sessionID, askedFor(model, output.message), explicit);
+      overrides.prompt(prompt.sessionID, askedFor(model, hooksAsked(model, output.message)), explicit);
     });
     await ctx.session.hook("experimental.model.resolve", (/** @type {import("./model-override.js").Resolve} */ request) => overrides.resolve(request));
   }
