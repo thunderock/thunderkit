@@ -20,7 +20,7 @@ import { renamedTools, v2Action } from "./names.js";
 /** @typedef {{ id: string, name?: string, description: string, input: unknown, options?: Record<string, unknown> }} Listed */
 /** @typedef {{ name: string, description: string, input: unknown, options?: Record<string, unknown>, execute: (input: unknown, context: CallContext) => Promise<Result> }} Info */
 /** @typedef {{ list: () => Listed[], get: (id: string) => Listed | undefined, add: (tool: Info) => void, update: (id: string, edit: (tool: Listed) => void) => void, remove: (id: string) => void }} ToolEditor */
-/** @typedef {{ list: () => Promise<readonly Listed[]>, transform: (edit: (editor: ToolEditor) => void) => Promise<unknown> }} ToolDomain */
+/** @typedef {{ list: () => Promise<readonly Listed[]>, transform: (edit: (editor: ToolEditor) => void) => Promise<unknown>, reload: () => Promise<unknown> }} ToolDomain */
 /** @typedef {(input: { sessionID: string, agent?: string, action: string, resources: string[], save?: string[], metadata?: Record<string, unknown>, source?: { type: "tool", messageID: string, id: string } }) => Promise<void>} Assert */
 /** @typedef {{ directory: string, worktree: string }} Location */
 /** @typedef {{ id: string, name: string, path: string, content: string }} SkillInfo */
@@ -167,10 +167,55 @@ export function untilStopped(call, signal) {
 }
 
 /**
+ * OpenCode's copies of the descriptions of oh-my-openagent's tools. OpenCode copies a plugin tool's description when it
+ * builds its tool list (at setup and on `ctx.tool.reload()`), never per request, while oh-my-openagent rebuilds its
+ * `skill` tool's description after setup (once it has read OpenCode's skills) and on calls of that tool. `copy` gives
+ * OpenCode a tool's description and records it as OpenCode's copy; `sync` rebuilds OpenCode's tool list once when a
+ * description no longer matches OpenCode's copy, so the model's next request carries oh-my-openagent's current one, and
+ * rebuilds nothing while they match. A rebuild that fails is logged.
+ * @param {{ tool: ToolDomain }} ctx @param {(message: string) => void} log
+ */
+export function createDescriptions(ctx, log) {
+  /** @type {Map<string, { tool: V1Tool, copy: string }>} */
+  const copies = new Map();
+  /** @type {Promise<void> | undefined} */
+  let reloading;
+  return {
+    /** The description OpenCode copies of a tool now, recorded as its copy. @param {string} name @param {V1Tool} tool */
+    copy(name, tool) {
+      const copy = tool.description;
+      copies.set(name, { tool, copy });
+      return copy;
+    },
+    async sync() {
+      while (reloading !== undefined) await reloading;
+      const changed = [...copies].filter(([, { tool, copy }]) => tool.description !== copy);
+      if (changed.length === 0) return;
+      const names = changed.map(([name]) => name).join(", ");
+      reloading = (async () => {
+        try {
+          await ctx.tool.reload();
+          log(`oh-my-openagent rebuilt the description of ${names}: OpenCode's tool list rebuilt, so the model reads the current one`);
+        } catch (error) {
+          log(`oh-my-openagent rebuilt the description of ${names}, and OpenCode's tool list was not rebuilt: ${reason(error)}`);
+        }
+      })().finally(() => {
+        reloading = undefined;
+      });
+      await reloading;
+    },
+  };
+}
+
+/** @typedef {ReturnType<typeof createDescriptions>} Descriptions */
+
+/**
  * Register oh-my-openagent's tools with OpenCode. Each replaces the tool registered under its name, and the native
  * tool OpenCode 2 renamed from that name (its `task` replaces `subagent`), as it replaced OpenCode 1.x's native tool;
- * OpenCode runs the edit whenever it builds its tool list, and reads each description there. Each renamed tool
- * replaced is logged once. Its `skill` tool also serves OpenCode's own skills that have no file (`openCodeSkills`), and
+ * OpenCode runs the edit whenever it builds its tool list, and copies each description there (`createDescriptions`).
+ * After each call of one of these tools OpenCode's tool list is rebuilt when a description changed since OpenCode
+ * copied it; the returned descriptions' `sync` does the same for a prompt. Each renamed tool replaced is logged once.
+ * Its `skill` tool also serves OpenCode's own skills that have no file (`openCodeSkills`), and
  * refuses, before oh-my-openagent's own tool runs, a skill OpenCode no longer lists although the bridge left it there
  * (`skills`, from `observeSkills`): oh-my-openagent finds its own skills itself, so OpenCode's `skill.use` policy,
  * which removes a skill from OpenCode's list, would not reach them otherwise. Each skill refused is logged once.
@@ -178,12 +223,14 @@ export function untilStopped(call, signal) {
  * @param {Record<string, V1Tool>} tools oh-my-openagent's `tool` hook
  * @param {(message: string) => void} log
  * @param {{ skills?: SkillsSeen }} [options]
+ * @returns {Promise<Descriptions>}
  */
 export async function registerTools(ctx, tools, log, { skills } = {}) {
   const location = { directory: ctx.location.directory, worktree: ctx.location.project?.directory ?? ctx.location.directory };
   const assert = /** @type {Assert} */ ((input) => ctx.permission.assert(input));
   const ownSkills = tools.skill === undefined ? undefined : openCodeSkills(ctx, skillServed(tools.skill, location), log);
   const refuse = skills === undefined ? undefined : refuseRemoved(skills, log);
+  const descriptions = createDescriptions(ctx, log);
   /** @type {{ name: string, tool: V1Tool, input: InputSchema, execute: Info["execute"] }[]} */
   const definitions = [];
   for (const [name, tool] of Object.entries(tools)) {
@@ -198,6 +245,8 @@ export async function registerTools(ctx, tools, log, { skills } = {}) {
         const own = name === "skill" && ownSkills !== undefined && !context.signal.aborted ? await ownSkills(checked.name, context) : undefined;
         if (own === undefined) throw error;
         return own;
+      } finally {
+        await descriptions.sync();
       }
     };
     definitions.push({ name, tool, input: await inputSchema(args), execute });
@@ -206,7 +255,7 @@ export async function registerTools(ctx, tools, log, { skills } = {}) {
   await ctx.tool.transform((editor) => {
     for (const { name, tool, input, execute } of definitions) {
       for (const id of [name, ...renamedTools(name)]) if (editor.get(id) !== undefined) editor.remove(id);
-      editor.add({ name, get description() { return tool.description; }, input, options: { codemode: false }, execute });
+      editor.add({ name, get description() { return descriptions.copy(name, tool); }, input, options: { codemode: false }, execute });
     }
   });
   const names = definitions.map(({ name }) => name);
@@ -215,6 +264,7 @@ export async function registerTools(ctx, tools, log, { skills } = {}) {
   for (const name of names) {
     for (const id of renamedTools(name)) if (before.has(id)) log(`oh-my-openagent's ${name} replaces OpenCode's ${id}, OpenCode 2's name for OpenCode 1.x's ${name} tool`);
   }
+  return descriptions;
 }
 
 /**

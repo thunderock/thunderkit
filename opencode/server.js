@@ -6,7 +6,8 @@
 // among them; its tmux panes stay off), registers its agents with their settings and permissions, its prompt and
 // request hooks (on every session, OpenCode's own agents included), its commands (each running its
 // `command.execute.before` hooks), its MCP servers, its skills, its tools (its `task` in place of OpenCode's
-// `subagent`) and its tool hooks (on every tool call, OpenCode's own included), and Thunderkit's status tool. Its toasts
+// `subagent`, with the descriptions it last built) and its tool hooks (on every tool call, OpenCode's own included), and
+// Thunderkit's status tool. Its toasts
 // go out as RPC events, which Thunderkit's terminal-UI plugin (`tui.js`) shows. Its compaction context joins OpenCode's
 // compaction requests, its `summarize` compacts a session, and a compaction it asked for automatically continues the
 // session unless its autocontinue hook says no. Its provider cache, which its update checker wrote under OpenCode 1.x,
@@ -108,7 +109,10 @@ export default {
       // OpenCode 2 has no todo list; the bridge's todo tools come first, so a tool of oh-my-openagent's with the same
       // name would replace them, and before `tool.definition`, whose rewrites they take.
       await registerTodoTools(ctx, todos, eventPublisher(omo.hooks.event, say), say);
-      await registerTools(ctx, tools, say, { skills });
+      const descriptions = await registerTools(ctx, tools, say, { skills });
+      // OpenCode copies a tool's description when it builds its tool list; oh-my-openagent rebuilds its skill tool's
+      // description after setup, so a prompt first has OpenCode rebuild the list when a description changed since.
+      await ctx.session.hook("prompt", () => descriptions.sync());
       await registerToolHooks(ctx, omo.hooks, say);
       await registerStatusTool(ctx, status, { skills, responder });
       // The lock it writes names the release loaded here; it writes nothing without the user's consent.

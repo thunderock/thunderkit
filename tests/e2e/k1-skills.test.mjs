@@ -1,10 +1,13 @@
 // @ts-check
 // Thunderkit's skills load from the installed plugin: OpenCode 2 lists every skill the package ships, and when the
-// scripted model calls OpenCode's own `skill` tool for tk-plan, the follow-up request carries that skill's text.
+// scripted model calls the `skill` tool for tk-plan, the follow-up request carries that skill's text. That call
+// rebuilds the description of oh-my-openagent's `skill` tool, which then leaves out the project's skills OpenCode lists
+// itself (two skills only the oracle agent may load); the follow-up request carries the rebuilt description, not the
+// copy OpenCode took at setup.
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,6 +20,8 @@ const repo = fileURLToPath(new URL("../../", import.meta.url));
 const manifest = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"));
 const scenario = JSON.parse(readFileSync(join(repo, "tests/e2e/scenarios/k1-skill-tk-plan.json"), "utf8"));
 const base = Number(process.env.THUNDERKIT_E2E_PORT_BASE ?? "23010");
+/** Project skills only the oracle agent may load, one in each project folder OpenCode and oh-my-openagent read. */
+const ORACLE_SKILLS = [[".agents", "oracle-notes"], [".claude", "oracle-review"]];
 
 /** What each shipped SKILL.md states: its directory, its quoted description and the first heading of its body. */
 const shipped = readdirSync(join(repo, "skills"), { withFileTypes: true })
@@ -40,6 +45,10 @@ before(async () => {
   run.registry = registry;
   const sandbox = createSandbox({ plugins: [`thunderkit@${manifest.version}`], providerUrl: provider.url, registry: registry.url });
   run.sandbox = sandbox;
+  for (const [folder, name] of ORACLE_SKILLS) {
+    mkdirSync(join(sandbox.work, folder, "skills", name), { recursive: true });
+    writeFileSync(join(sandbox.work, folder, "skills", name, "SKILL.md"), `---\nname: ${name}\ndescription: A project skill only the oracle agent may load.\nagent: oracle\n---\n\n# ${name}\n`);
+  }
   const server = await startServer(sandbox, { port: base + 2 });
   run.server = server;
   // The plugin registers its skills before it loads oh-my-openagent, whose load line ends its setup.
@@ -54,10 +63,13 @@ before(async () => {
   run.session = session;
   await client.prompt(session.id, scenario.prompt);
   run.ended = await client.waitIdle(session.id, stream);
+  // OpenCode lists the project's skills once it has read the project's folders.
+  run.projectSkills = (await client.request("GET", "/api/skill")).data.map((/** @type {any} */ skill) => skill.id);
   await stream.close();
 });
 
 after(async () => {
+  if (process.env.THUNDERKIT_E2E_KEEP !== undefined && run.provider !== undefined) writeFileSync(join(run.scratch, "requests.json"), JSON.stringify(run.provider.requests, null, 1));
   await run.stream?.close();
   await run.server?.stop();
   await run.provider?.close();
@@ -80,6 +92,20 @@ test("OpenCode lists every skill the package ships, read from the installed pack
     assert.equal(skill.description, description);
     assert.match(skill.path, new RegExp(`/node_modules/thunderkit/skills/${id}/SKILL\\.md$`));
   }
+});
+
+/** The description of the `skill` tool a recorded chat request offers. @param {any} chat */
+const skillDescription = (chat) => chat.body.tools.find((/** @type {any} */ tool) => tool.function?.name === "skill")?.function.description;
+
+test("after the skill call rebuilds oh-my-openagent's skill description, the follow-up request carries the rebuilt one, not the copy OpenCode took at setup", (t) => {
+  const names = ORACLE_SKILLS.map(([, name]) => name);
+  for (const name of names) assert.ok(run.projectSkills.includes(name), `OpenCode lists the project skill ${name}`);
+  const [first, followUp] = run.provider.chats().map(skillDescription);
+  t.diagnostic(`skill descriptions: first request ${first.length} characters (${names.filter((name) => first.includes(name)).join(", ") || "no project skill"}), follow-up ${followUp.length} (${names.filter((name) => followUp.includes(name)).join(", ") || "no project skill"})`);
+  // oh-my-openagent's skill tool rebuilds its description on each call, leaving out the skills OpenCode lists itself.
+  for (const name of names) assert.ok(!followUp.includes(name), `the follow-up request's skill description leaves out ${name}`);
+  const rebuilt = run.server.log().split("\n").filter((line) => line.includes("[thunderkit] oh-my-openagent rebuilt the description of skill: OpenCode's tool list rebuilt, so the model reads the current one"));
+  assert.ok(rebuilt.length >= 1, "the bridge rebuilt OpenCode's tool list for the new description");
 });
 
 test("the scripted model's skill call for tk-plan brings the skill's first heading into the follow-up request", () => {
