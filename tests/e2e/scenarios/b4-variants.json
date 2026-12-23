@@ -1,0 +1,19 @@
+{
+  "model": { "providerID": "scripted", "id": "m1" },
+  "models": {
+    "m1": {
+      "name": "m1",
+      "variants": [
+        { "id": "high", "body": { "scripted_variant": "high" } },
+        { "id": "max", "body": { "scripted_variant": "max" } },
+        { "id": "xhigh", "body": { "scripted_variant": "xhigh" } }
+      ]
+    }
+  },
+  "omo": { "[opencode]": { "agents": { "build": { "ultrawork": { "variant": "xhigh" } } } } },
+  "prompts": {
+    "think": "Think about the edge cases first.",
+    "ultrawork": "ultrawork: plan the parser change."
+  },
+  "reply": { "text": "Noted." }
+}

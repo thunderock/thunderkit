@@ -29,8 +29,10 @@ export const v1ModelName = (model) => ({ providerID: model.providerID, modelID: 
 export const v1UserModel = (model) => ({ ...v1ModelName(model), ...(model.variant === undefined ? {} : { variant: model.variant }) });
 
 /**
- * The 1.x user message and parts of a prompt: its text as one text part; the message names the session's agent and
- * model with its variant, as OpenCode 1.19.6 recorded them with each prompt (`model.variant`, nothing beside it).
+ * The 1.x user message and parts of a prompt, as oh-my-openagent's `chat.message` hooks get them: its text as one text
+ * part; the message names the session's agent and model with its variant inside, as OpenCode 1.19.6 recorded them with
+ * each prompt (`model.variant`), and the variant beside the model too, the field those hooks read and write (think
+ * mode leaves a variant it finds there, ultrawork's override replaces it).
  * @param {{ sessionID: string, messageID: string, agent: string, model?: ModelRef, text: string }} prompt
  */
 export function v1Prompt({ sessionID, messageID, agent, model, text }) {
@@ -41,6 +43,7 @@ export function v1Prompt({ sessionID, messageID, agent, model, text }) {
     time: { created: Date.now() },
     agent,
     ...(model === undefined ? {} : { model: v1UserModel(model) }),
+    ...(model?.variant === undefined ? {} : { variant: model.variant }),
   };
   /** @type {V1Part[]} */
   const promptParts = [{ id: partID(), sessionID, messageID, type: "text", text }];

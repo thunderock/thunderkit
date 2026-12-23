@@ -2,10 +2,10 @@
 // Session hooks of the bridge: oh-my-openagent's OpenCode 1.x prompt and request hooks shape what OpenCode 2 sends to
 // the model.
 // - Each prompt (OpenCode 2's prompt hook) goes through `chat.message` as a 1.x user message naming the session's
-//   agent and model with its variant (inside `model`, as OpenCode 1.19.6 kept it; the hook input names the variant
-//   beside the model, as 1.19.6's did), which also tells oh-my-openagent the session's agent. The text the hooks leave
-//   becomes the prompt, and a model or variant they ask for serves that prompt's requests (`hooksAsked`,
-//   `model-override.js`).
+//   agent and model with its variant (inside `model`, as OpenCode 1.19.6 kept it, and beside it, where
+//   oh-my-openagent's hooks read and write it; the hook input names the variant beside the model, as 1.19.6's did),
+//   which also tells oh-my-openagent the session's agent. The text the hooks leave becomes the prompt, and a model or
+//   variant they ask for serves that prompt's requests (`hooksAsked`, `model-override.js`).
 // - Each model request (the context hook) takes its agent's settings (temperature, output limit, reasoning), then
 //   `chat.params`, `experimental.chat.system.transform` and `experimental.chat.messages.transform`.
 // - `chat.headers` sets the headers of the session's model requests (the model request hook).
@@ -77,21 +77,21 @@ function lastUserMessage(sessionID, request) {
 
 /**
  * What a prompt's `chat.message` hooks left of its model and variant, as `askedFor` reads it (`model`, and `variant`
- * beside it). OpenCode 1.19.6 kept a user message's variant inside its `model` and read it only from there, so a
- * variant the hooks set or removed there applies as they left it. oh-my-openagent's hooks also write a variant beside
- * the model (its think mode, an agent's or category's variant, its model fallback), a field 1.19.6 never read: it fills
- * in a variant for a prompt that runs without one, and comes with a model the hooks switched to; beside a variant the
- * prompt already runs on it changes nothing, as those hooks set it only when they find none.
+ * beside it). The hooks get the prompt's variant both inside the model (OpenCode 1.19.6's user message) and beside it,
+ * the field oh-my-openagent's hooks read and write: a variant they leave beside the model applies whenever it differs
+ * from the prompt's (ultrawork's override replaces one, as does its model fallback with the model it switches to; think
+ * mode sets one only where it finds none), and one they set inside the model applies when they left the one beside it
+ * as it was. On OpenCode 1.19.6 ultrawork's variant took effect only through oh-my-openagent's own write to the stored
+ * message, which it makes when its override names a model too and which the bridge cannot run.
  * @param {ModelRef | undefined} given the model and variant the prompt went to the hooks with
  * @param {{ model?: any, variant?: unknown }} message the 1.x user message after the hooks
  */
 export function hooksAsked(given, message) {
   const model = message.model;
   const kept = model !== null && typeof model === "object";
-  const inside = kept ? (typeof model.variant === "string" ? model.variant : undefined) : given?.variant;
   const beside = typeof message.variant === "string" ? message.variant : undefined;
-  const switched = kept && typeof model.providerID === "string" && typeof model.modelID === "string" && (model.providerID !== given?.providerID || model.modelID !== given?.id);
-  const variant = switched ? beside ?? inside : given?.variant === undefined && inside === undefined ? beside : inside;
+  const inside = kept && typeof model.variant === "string" ? model.variant : undefined;
+  const variant = beside !== given?.variant ? beside : inside !== undefined && inside !== given?.variant ? inside : given?.variant;
   return { ...(kept ? { model } : {}), ...(variant === undefined ? {} : { variant }) };
 }
 
