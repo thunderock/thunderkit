@@ -1,0 +1,217 @@
+name: omo-follow
+# Follows oh-my-openagent's npm latest. A new latest is tested with the offline suite, the bridge's end-to-end tests
+# and the conformance check; when every one passes, the pin bump is committed to master and the Release workflow is
+# dispatched, which publishes a patch release under its own identity. When one fails, or master refuses the push, an
+# issue is opened. The end-to-end tests also run on OpenCode's latest when it is not the release CI pins; a failure
+# there opens its own issue. A push to a branch named <owner>/omo-follow-dry-run-<name> runs every job as a dry run:
+# nothing is pushed, dispatched or opened.
+"on":
+  schedule:
+    - cron: "29 */6 * * *"
+  workflow_dispatch:
+  push:
+    branches: ["*/omo-follow-dry-run-*"]
+permissions: {}
+concurrency:
+  group: omo-follow-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  OPENCODE_PINNED: "2.6.6"
+jobs:
+  prepare:
+    if: ${{ github.repository == 'thunderock/thunderkit' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      candidate: ${{ steps.prepare.outputs.candidate }}
+      bumped: ${{ steps.prepare.outputs.bumped }}
+      offline: ${{ steps.prepare.outputs.offline }}
+      e2e: ${{ steps.prepare.outputs.e2e }}
+      e2e_run: ${{ steps.prepare.outputs.e2e_run }}
+      finish: ${{ steps.prepare.outputs.finish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Prepare isolated npm CLI
+        run: |
+          umask 077
+          prefix="$(mktemp -d "$RUNNER_TEMP/npm-cli.XXXXXX")"
+          cd "$RUNNER_TEMP"
+          npm install --prefix "$prefix" --ignore-scripts --no-audit --no-fund --package-lock=false npm@11.19.1
+          printf '%s\n' "$prefix/node_modules/.bin" >> "$GITHUB_PATH"
+      - id: prepare
+        name: Resolve the releases and pin a new oh-my-openagent latest
+        run: node tools/omo_follow.mjs prepare --opencode "$OPENCODE_PINNED" --out "$RUNNER_TEMP/follow" --github-output "$GITHUB_OUTPUT"
+      - if: ${{ steps.prepare.outputs.finish == 'true' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: follow
+          path: ${{ runner.temp }}/follow
+          if-no-files-found: error
+
+  offline:
+    needs: prepare
+    if: ${{ needs.prepare.outputs.offline == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: "3.12"
+      - name: Prepare private Python runtime
+        run: |
+          umask 077
+          prefix="$(mktemp -d "$RUNNER_TEMP/python-runtime.XXXXXX")"
+          python="$(python3 -c 'import pathlib, sys; print(pathlib.Path(sys.executable).resolve())')"
+          "$python" -I -m venv --copies --without-pip "$prefix"
+          "$prefix/bin/python3" -I -c 'import os, pathlib, stat, sys; p = pathlib.Path(sys.executable); s = p.lstat(); assert stat.S_ISREG(s.st_mode) and s.st_uid == os.geteuid() and not s.st_mode & 0o022'
+          printf '%s\n' "$prefix/bin" >> "$GITHUB_PATH"
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Prepare isolated npm CLI
+        run: |
+          umask 077
+          prefix="$(mktemp -d "$RUNNER_TEMP/npm-cli.XXXXXX")"
+          cd "$RUNNER_TEMP"
+          npm install --prefix "$prefix" --ignore-scripts --no-audit --no-fund --package-lock=false npm@11.19.1
+          printf '%s\n' "$prefix/node_modules/.bin" >> "$GITHUB_PATH"
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: follow
+          path: ${{ runner.temp }}/follow
+      - name: Pin the candidate
+        run: node tools/omo_follow.mjs apply --from "$RUNNER_TEMP/follow"
+      - name: Offline suite
+        env:
+          npm_config_offline: "true"
+          npm_config_ignore_scripts: "true"
+          npm_config_audit: "false"
+          npm_config_fund: "false"
+        run: node tools/omo_follow.mjs gate --name offline --out "$RUNNER_TEMP/results" -- make run_tests
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: follow-results-offline
+          path: ${{ runner.temp }}/results
+          if-no-files-found: warn
+
+  e2e:
+    needs: prepare
+    if: ${{ needs.prepare.outputs.e2e_run == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        opencode: ${{ fromJSON(needs.prepare.outputs.e2e) }}
+    env:
+      OPENCODE_VERSION: ${{ matrix.opencode }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Prepare isolated npm CLI
+        run: |
+          umask 077
+          prefix="$(mktemp -d "$RUNNER_TEMP/npm-cli.XXXXXX")"
+          cd "$RUNNER_TEMP"
+          npm install --prefix "$prefix" --ignore-scripts --no-audit --no-fund --package-lock=false npm@11.19.1
+          printf '%s\n' "$prefix/node_modules/.bin" >> "$GITHUB_PATH"
+      - if: ${{ needs.prepare.outputs.bumped == 'true' }}
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: follow
+          path: ${{ runner.temp }}/follow
+      - name: Pin the candidate
+        if: ${{ needs.prepare.outputs.bumped == 'true' }}
+        run: node tools/omo_follow.mjs apply --from "$RUNNER_TEMP/follow"
+      - name: Install OpenCode
+        run: |
+          umask 077
+          prefix="$(mktemp -d "$RUNNER_TEMP/opencode.XXXXXX")"
+          cd "$RUNNER_TEMP"
+          npm install --prefix "$prefix" --ignore-scripts --no-audit --no-fund --package-lock=false "@opencode/cli-linux-x64@$OPENCODE_VERSION"
+          binary="$prefix/node_modules/@opencode/cli-linux-x64/bin/opencode"
+          "$binary" --version
+          printf 'OPENCODE2_BIN=%s\n' "$binary" >> "$GITHUB_ENV"
+      - name: Bridge end-to-end tests
+        run: node tools/omo_follow.mjs gate --name "e2e-opencode-$OPENCODE_VERSION" --out "$RUNNER_TEMP/results" -- make e2e
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: follow-results-e2e-opencode-${{ matrix.opencode }}
+          path: ${{ runner.temp }}/results
+          if-no-files-found: warn
+
+  finish:
+    needs: [prepare, offline, e2e]
+    if: ${{ always() && needs.prepare.result == 'success' && needs.prepare.outputs.finish == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # The only job that writes: it runs no oh-my-openagent code, pushes the pin bump to master, dispatches the
+    # Release workflow and opens issues.
+    permissions:
+      contents: write
+      actions: write
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: true
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Prepare isolated npm CLI
+        run: |
+          umask 077
+          prefix="$(mktemp -d "$RUNNER_TEMP/npm-cli.XXXXXX")"
+          cd "$RUNNER_TEMP"
+          npm install --prefix "$prefix" --ignore-scripts --no-audit --no-fund --package-lock=false npm@11.19.1
+          printf '%s\n' "$prefix/node_modules/.bin" >> "$GITHUB_PATH"
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: follow
+          path: ${{ runner.temp }}/follow
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        continue-on-error: true
+        with:
+          pattern: follow-results-*
+          path: ${{ runner.temp }}/results
+          merge-multiple: true
+      - name: Land the pin bump or open issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEEDS: ${{ toJSON(needs) }}
+          DRY_RUN: ${{ github.event_name == 'push' && '--dry-run' || '' }}
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: node tools/omo_follow.mjs finish --from "$RUNNER_TEMP/follow" --results "$RUNNER_TEMP/results" --jobs "$NEEDS" $DRY_RUN
