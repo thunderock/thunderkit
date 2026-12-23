@@ -1,27 +1,13 @@
 #!/usr/bin/env node
-// Add Thunderkit to OpenCode and print its dependency facts.
+// Add Thunderkit to OpenCode, list its skills and print its dependency facts.
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import { registerSkills } from "../opencode/skills.js";
 
 const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-const REPO = "thunderock/thunderkit";
-const DISTRIBUTION_CLI = "skills@1.7.0";
-const LIST_NODE = ">=22.20.0";
 const PLUGIN_ADD = ["plugin", "add", "thunderkit@latest"];
 const DEPS_NOTE = "deps and peers only print these hints; thunderkit install runs opencode plugin add thunderkit@latest.";
-
-/** @param {string} version @param {string} min @returns {boolean} */
-export function nodeSatisfies(version, min) {
-  const current = /^(\d+)\.(\d+)\.(\d+)$/.exec(version);
-  const required = /^(?:>=)?(\d+)\.(\d+)\.(\d+)$/.exec(min);
-  if (!current || !required) return false;
-  for (let i = 1; i <= 3; i++) {
-    const difference = Number(current[i]) - Number(required[i]);
-    if (difference !== 0) return difference > 0;
-  }
-  return true;
-}
 
 /** @typedef {{package: string, channel: string, license: string, hosts: string[], runtime?: Record<string, string>, install_hint: string, doctor_hint?: string}} Ecosystem */
 /** @typedef {{schema_version: number, hosts: Record<string, string>, ecosystems: Record<string, Ecosystem>, distribution_cli: {package: string, version: string, node: string}} DependencyManifest */
@@ -178,7 +164,7 @@ function help() {
 
   Usage:
     npx thunderkit install     Add the plugin to OpenCode (runs opencode ${PLUGIN_ADD.join(" ")})
-    npx thunderkit list        List the skills in the pack (no install)
+    npx thunderkit list        List the skills the plugin registers with OpenCode
     npx thunderkit deps        Show the dependency and its hints
     npx thunderkit deps --json Print dependency information as JSON
     npx thunderkit peers --host opencode [--json]
@@ -186,11 +172,8 @@ function help() {
     npx thunderkit help        Show this
     npx thunderkit --version   Show the package version
 
-  list requires Node ${LIST_NODE}; the other commands work on Node >=18.
-
-  Equivalent direct commands:
+  Equivalent direct command:
     opencode ${PLUGIN_ADD.join(" ")}
-    npx -y ${DISTRIBUTION_CLI} add ${REPO} -l
 
   Docs: ${pkg.homepage}
 `);
@@ -215,13 +198,12 @@ function install() {
   run("opencode", PLUGIN_ADD);
 }
 
-function list() {
-  if (!nodeSatisfies(process.versions.node, LIST_NODE)) {
-    process.stderr.write(`list requires Node ${LIST_NODE} for ${DISTRIBUTION_CLI} (current ${process.versions.node}); the other commands work on Node >=18\n`);
-    process.exitCode = 2;
-    return;
-  }
-  run("npx", ["-y", DISTRIBUTION_CLI, "add", REPO, "-l"]);
+/** Print each skill the plugin registers with OpenCode: its registration, collected here instead of sent to OpenCode. */
+async function list() {
+  /** @type {{ id: string, description?: string }[]} */
+  const skills = [];
+  await registerSkills({ skill: { transform: async (edit) => edit({ add: (skill) => skills.push(skill) }) } }, () => {});
+  process.stdout.write(skills.map((skill) => `${skill.id}\n  ${skill.description ?? ""}\n`).join(""));
 }
 
 function main() {
@@ -240,7 +222,7 @@ function main() {
       install();
       break;
     case "list":
-      list();
+      void list();
       break;
     case "deps":
       try {

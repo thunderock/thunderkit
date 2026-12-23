@@ -1,7 +1,7 @@
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as cli from "../bin/thunderkit.js";
@@ -48,20 +48,6 @@ exit "\${THUNDERKIT_CHILD_EXIT:-0}"
 }
 const npxStub = () => commandStub("npx");
 const opencodeStub = () => commandStub("opencode");
-
-for (const [version, expected] of [
-  ["22.20.0", true], ["22.19.9", false], ["18.20.4", false], ["23.0.0", true],
-  ["22.3.0", false], ["9.99.99", false], ["22.20.1", true],
-]) {
-  test(`nodeSatisfies compares ${version} numerically`, () => {
-    assert.equal(cli.nodeSatisfies(version, ">=22.20.0"), expected);
-  });
-}
-
-test("nodeSatisfies compares patch floors and rejects incomplete versions", () => {
-  assert.equal(cli.nodeSatisfies("22.20.0", ">=22.20.1"), false);
-  assert.equal(cli.nodeSatisfies("22.20", ">=22.20.0"), false);
-});
 
 test("renderDeps returns only the dependency JSON contract", () => {
   const output = JSON.parse(cli.renderDeps(manifest, { json: true }));
@@ -135,7 +121,8 @@ for (const command of ["help", "--help", "-h"]) {
     const result = runCli([command], { THUNDERKIT_DEPS_MANIFEST: join(sandbox, "missing.json") });
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /deps/);
-    assert.match(result.stdout, /skills@1\.7\.0/);
+    assert.match(result.stdout, /opencode plugin add thunderkit@latest/);
+    assert.doesNotMatch(result.stdout, /skills@|npx skills/);
   });
 }
 
@@ -190,30 +177,35 @@ for (const command of ["install", "add"]) {
   });
 }
 
-for (const command of ["list", "ls"]) {
-  for (const exitCode of [0, 7]) {
-    test(`${command} pins the skills CLI argv and propagates exit ${exitCode}`, () => {
-      const stub = npxStub();
-      const result = runCli([command], { ...stub.env, THUNDERKIT_CHILD_EXIT: String(exitCode) });
-      if (cli.nodeSatisfies(process.versions.node, ">=22.20.0")) {
-        assert.equal(result.status, exitCode, result.stderr);
-        assert.deepEqual(readFileSync(stub.log, "utf8").trimEnd().split("\n"), [
-          "-y", "skills@1.7.0", "add", "thunderock/thunderkit", "-l",
-        ]);
-      } else {
-        assert.equal(result.status, 2);
-        assert.equal(existsSync(stub.log), false);
-      }
+/** Each shipped skill directory and its frontmatter description, read independently of the CLI. */
+function shippedSkills() {
+  const root = fileURLToPath(new URL("../skills/", import.meta.url));
+  return readdirSync(root, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && entry.name.startsWith("tk-"))
+    .map((entry) => entry.name)
+    .sort()
+    .map((name) => {
+      const raw = /^description: (.*)$/m.exec(readFileSync(join(root, name, "SKILL.md"), "utf8"))?.[1] ?? "";
+      return { name, description: raw.startsWith('"') ? JSON.parse(raw) : raw.startsWith("'") ? raw.slice(1, -1) : raw };
     });
-  }
+}
 
-  test(`${command} rejects an old Node runtime before spawning`, () => {
+for (const command of ["list", "ls"]) {
+  test(`${command} prints each skill the package ships with its description, without the skills CLI`, () => {
     const stub = npxStub();
-    const result = runOnOldNode(command, stub.env);
-    assert.equal(result.status, 2);
-    assert.equal(result.stdout, "");
-    assert.equal(existsSync(stub.log), false);
-    assert.equal(result.stderr, "list requires Node >=22.20.0 for skills@1.7.0 (current 18.20.4); the other commands work on Node >=18\n");
+    const result = runCli([command], stub.env);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stderr, "");
+    const skills = shippedSkills();
+    assert.equal(skills.length, 22);
+    assert.equal(result.stdout, skills.map(({ name, description }) => `${name}\n  ${description}\n`).join(""));
+    assert.equal(existsSync(stub.log), false, "list must not run npx");
+  });
+
+  test(`${command} runs on an older Node`, () => {
+    const result = runOnOldNode(command, npxStub().env);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, shippedSkills().map(({ name, description }) => `${name}\n  ${description}\n`).join(""));
   });
 }
 
@@ -222,15 +214,6 @@ test("an absent opencode cannot report a successful install", () => {
   assert.equal(result.status, 1);
   assert.equal(result.stdout, "opencode plugin add thunderkit@latest\n");
   assert.match(result.stderr, /could not run opencode.*ENOENT/);
-  assert.doesNotMatch(result.stderr, /^\s+at\s|node:internal/m);
-});
-
-test("an absent npx cannot report a successful list", () => {
-  const result = runCli(["list"]);
-  const canList = cli.nodeSatisfies(process.versions.node, ">=22.20.0");
-  assert.equal(result.status, canList ? 1 : 2);
-  assert.equal(result.stdout, "");
-  assert.match(result.stderr, canList ? /npx.*ENOENT/ : /requires Node >=22\.20\.0/);
   assert.doesNotMatch(result.stderr, /^\s+at\s|node:internal/m);
 });
 
