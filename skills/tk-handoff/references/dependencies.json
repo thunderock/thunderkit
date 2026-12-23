@@ -29,12 +29,6 @@
       "notes": "Installed with Thunderkit as its single runtime dependency, pinned to the tested latest; list only thunderkit in opencode.json plugins. SUL-1.0 means no redistribution or relicensing by Thunderkit; skills load in-process."
     }
   },
-  "distribution_cli": {
-    "package": "skills",
-    "version": "1.7.0",
-    "node": ">=22.20.0",
-    "note": "vercel skills CLI used by bin/thunderkit.js list; not a peer ecosystem"
-  },
   "skills": {
     "tk-router": {
       "role": "router",

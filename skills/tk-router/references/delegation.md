@@ -137,8 +137,8 @@ requirements name. Bound native reviews **do not replace the later Thunderkit fa
 
 Before handoff, prove every declared slot from live host descriptors and effective
 configuration, including slots that might not run on this request. Record the descriptor,
-selected catalog member, exact catalog-supported provider/model identity for the active
-harness, and supported effort for each association. A nonempty model label or equal array
+selected catalog member and exact catalog-supported OpenCode provider/model identity for each
+association. A nonempty model label or equal array
 length is not proof. Preserve requested array order and the association of each selected
 plural member; do not silently collapse a selection onto one opaque global model.
 A slot may use only a member of its required class. A run need not exercise every selected
