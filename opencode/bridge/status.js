@@ -6,7 +6,9 @@
 // (`thunderkit_status`) answers that with warnings (oh-my-openagent listed as a plugin beside Thunderkit, unmapped
 // surfaces) and what the bridge logged that a user needs to know (MCP servers, the loopback responder, prompts not
 // sent, replaced tools and commands, skills); asked for its `tools` section, it lists every tool OpenCode serves with
-// digests of its definition. OpenCode cuts a tool result at about 25 KB, so each answer stays well within that.
+// digests of its definition. OpenCode cuts a tool result at about 25 KB, so each answer stays well within that. It also
+// says whether oh-my-openagent's npm `latest` is the release Thunderkit pins (`follow`), read from npm when the tool
+// runs and never waited for beyond a few seconds.
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -122,6 +124,72 @@ export async function toolDigests(ctx) {
 /** How many distinct lines the status keeps for each of its log keys. */
 const KEPT = 20;
 
+/** oh-my-openagent's npm package, whose `latest` dist-tag Thunderkit follows. */
+const OMO_PACKAGE = "oh-my-openagent";
+
+/** How long the status tool waits for npm's `latest` before it reports it unknown. */
+export const LATEST_BOUND_MS = 3000;
+
+/** npm's public registry, where npm reads packages unless configured otherwise. */
+const NPM_REGISTRY = "https://registry.npmjs.org/";
+
+/** @param {string} url */
+const withSlash = (url) => (url.endsWith("/") ? url : `${url}/`);
+
+/**
+ * The npm registry OpenCode installs plugins from, as npm finds it: `npm_config_registry` in the environment, else the
+ * `registry` line of the user's `.npmrc`, else npm's public registry.
+ * @param {Record<string, string | undefined>} env
+ */
+export function npmRegistry(env) {
+  const set = env.npm_config_registry ?? env.NPM_CONFIG_REGISTRY;
+  if (set !== undefined && set !== "") return withSlash(set);
+  const npmrc = join(env.HOME ?? homedir(), ".npmrc");
+  const line = existsSync(npmrc) ? readFileSync(npmrc, "utf8").split(/\r?\n/).map((text) => /^\s*registry\s*=\s*(\S+)\s*$/.exec(text)?.[1]).find((url) => url !== undefined) : undefined;
+  return withSlash(line ?? NPM_REGISTRY);
+}
+
+/**
+ * A package's npm `latest`, from the registry's dist-tags, or why it is unknown: the registry failed, answered without
+ * a `latest`, or gave no answer within `boundMs`, which the read never outlasts (a late answer is dropped).
+ * @param {string} registry @param {string} name
+ * @param {{ fetch?: typeof globalThis.fetch, boundMs?: number }} [options]
+ * @returns {Promise<{ latest: string } | { unknown: string }>}
+ */
+export async function npmLatest(registry, name, { fetch = globalThis.fetch, boundMs = LATEST_BOUND_MS } = {}) {
+  const stop = new AbortController();
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let timer;
+  /** @type {Promise<{ unknown: string }>} */
+  const bound = new Promise((resolve) => {
+    timer = setTimeout(() => resolve({ unknown: `${registry} gave no answer within ${boundMs / 1000} s` }), boundMs);
+  });
+  const read = (async () => {
+    const response = await fetch(new URL(`-/package/${encodeURIComponent(name)}/dist-tags`, registry), { headers: { accept: "application/json" }, signal: stop.signal });
+    if (!response.ok) return { unknown: `${registry} answered ${response.status}` };
+    const tags = await response.json();
+    return typeof tags?.latest === "string" ? { latest: tags.latest } : { unknown: `${registry} has no latest for ${name}` };
+  })().catch((/** @type {unknown} */ error) => ({ unknown: `${registry} could not be read: ${error instanceof Error ? error.message : String(error)}` }));
+  try {
+    return await Promise.race([read, bound]);
+  } finally {
+    clearTimeout(timer);
+    stop.abort();
+  }
+}
+
+/**
+ * Whether Thunderkit runs oh-my-openagent's npm `latest`, in one line: the latest, the release that runs and, when the
+ * latest is not the release Thunderkit pins, that Thunderkit adopts it only once its follow job's checks pass.
+ * @param {{ latest: string } | { unknown: string }} npm @param {string | null} running @param {string} pinned
+ */
+export function followLine(npm, running, pinned) {
+  const runs = `running ${running ?? "nothing yet"}`;
+  if (!("latest" in npm)) return `oh-my-openagent latest unknown (${npm.unknown}), ${runs}`;
+  if (npm.latest === pinned) return `oh-my-openagent latest ${npm.latest}, ${runs}`;
+  return `oh-my-openagent latest ${npm.latest}, ${runs}: Thunderkit adopts ${npm.latest} only once its follow job's checks pass on it; when they fail, an open issue in Thunderkit's repository says why`;
+}
+
 /** The bridge's log lines the status reports, by key; a line may serve several keys. */
 const TOPICS = {
   mcp: /MCP server/,
@@ -147,11 +215,12 @@ const items = (list) => list.split(", ").filter((item) => item !== "" && item !=
  * The status of the bridge in one OpenCode location. `log` writes a message to the server log and keeps the lines the
  * status reports; `loaded` takes the oh-my-openagent release once it has loaded and logs the surfaces it has that the
  * mapping does not name, and a release other than the one the mapping describes; `plugins` reads OpenCode's plugin list
- * and logs, once, an `oh-my-openagent` entry beside Thunderkit; `report` answers the status tool.
+ * and logs, once, an `oh-my-openagent` entry beside Thunderkit; `report` answers the status tool, reading npm's `latest`
+ * for oh-my-openagent then (`fetch`), for at most `boundMs`.
  * @param {(message: string) => void} write the server log
- * @param {{ mapping?: Mapping, env?: Record<string, string | undefined> }} [options]
+ * @param {{ mapping?: Mapping, env?: Record<string, string | undefined>, fetch?: typeof globalThis.fetch, boundMs?: number }} [options]
  */
-export function createStatus(write, { mapping = readMapping(), env = process.env } = {}) {
+export function createStatus(write, { mapping = readMapping(), env = process.env, fetch = globalThis.fetch, boundMs = LATEST_BOUND_MS } = {}) {
   const kept = /** @type {Record<keyof typeof TOPICS, string[]>} */ (Object.fromEntries(Object.keys(TOPICS).map((topic) => [topic, []])));
   /** @type {{ version: string, kinds: string[], tools: string[] } | undefined} */
   let release;
@@ -180,6 +249,22 @@ export function createStatus(write, { mapping = readMapping(), env = process.env
   /** @param {readonly { source: string | null }[]} listed */
   const pluginWarning = (listed) => `oh-my-openagent is also listed as an OpenCode plugin (${listed.map((plugin) => plugin.source).join(", ")}); Thunderkit already runs oh-my-openagent ${release?.version ?? mapping.omo} through its bridge, so remove that entry from OpenCode's plugins`;
 
+  /** npm's `latest` for oh-my-openagent against the release that runs and the one Thunderkit pins, read now. */
+  const follow = async () => {
+    const running = release?.version ?? null;
+    /** @type {string | null} */
+    let registry = null;
+    /** @type {{ latest: string } | { unknown: string }} */
+    let npm;
+    try {
+      registry = npmRegistry(env);
+      npm = await npmLatest(registry, OMO_PACKAGE, { fetch, boundMs });
+    } catch (error) {
+      npm = { unknown: `npm's registry setting could not be read: ${error instanceof Error ? error.message : String(error)}` };
+    }
+    return { latest: "latest" in npm ? npm.latest : null, registry, line: followLine(npm, running, mapping.omo) };
+  };
+
   /** @param {StatusContext} ctx */
   const plugins = async (ctx) => {
     if (ctx.plugin === undefined) return [];
@@ -197,6 +282,8 @@ export function createStatus(write, { mapping = readMapping(), env = process.env
    * @param {{ skills?: SkillsSeen, responder?: { url: URL } }} [sources] the skills the bridge left in OpenCode's list, and the loopback responder
    */
   const report = async (ctx, { skills, responder } = {}) => {
+    // npm is read beside the local reports and never waited for beyond its bound.
+    const following = follow();
     const found = surfaces();
     /** @type {string[]} */
     const warnings = [];
@@ -219,6 +306,7 @@ export function createStatus(write, { mapping = readMapping(), env = process.env
         hookKinds: release?.kinds ?? [],
         tools: release?.tools ?? [],
       },
+      follow: await following,
       warnings,
       plugins: { omo: listed },
       surfaces: { counts: found.counts, unmapped: found.unmapped, partial: found.partial, unavailable: found.unavailable, absent: found.absent, bridged: found.bridged },
@@ -274,7 +362,7 @@ export async function registerStatusTool(ctx, status, sources = {}) {
   await ctx.tool.transform((editor) => {
     editor.add({
       name: "thunderkit_status",
-      description: "Report Thunderkit's oh-my-openagent bridge: the oh-my-openagent release it runs (version and gitHead), the state of each oh-my-openagent surface it carries (bridged, partial, unavailable, absent or unmapped, with reasons), warnings, known differences from OpenCode 1.x and what it logged. With section \"tools\": the tools it registered and every tool OpenCode serves, with a digest of its definition.",
+      description: "Report Thunderkit's oh-my-openagent bridge: the oh-my-openagent release it runs (version and gitHead) and npm's latest release of it, the state of each oh-my-openagent surface it carries (bridged, partial, unavailable, absent or unmapped, with reasons), warnings, known differences from OpenCode 1.x and what it logged. With section \"tools\": the tools it registered and every tool OpenCode serves, with a digest of its definition.",
       input: { type: "object", properties: { section: { type: "string", enum: ["bridge", "tools"], description: "bridge (the default) or tools" } } },
       options: { codemode: false },
       execute: async (/** @type {{ section?: string } | undefined} */ input) => {
