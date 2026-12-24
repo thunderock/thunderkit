@@ -1,0 +1,132 @@
+{
+  "omo": "5.1.164",
+  "gitHead": "47bb0e9d769837029f81b6f54f094d7c3ff85bdd",
+  "surfaces": {
+    "hooks": {
+      "chat.headers": "bridged",
+      "chat.message": "partial",
+      "chat.params": "bridged",
+      "command.execute.before": "partial",
+      "config": "partial",
+      "dispose": "bridged",
+      "event": "bridged",
+      "experimental.chat.messages.transform": "bridged",
+      "experimental.chat.system.transform": "bridged",
+      "experimental.compaction.autocontinue": "partial",
+      "experimental.session.compacting": "bridged",
+      "tool": "bridged",
+      "tool.definition": "bridged",
+      "tool.execute.after": "bridged",
+      "tool.execute.before": "bridged"
+    },
+    "client": {
+      "app.agents": "bridged",
+      "app.skills": "bridged",
+      "config.get": "partial",
+      "model.list": "absent",
+      "provider.list": "bridged",
+      "session.abort": "bridged",
+      "session.create": "bridged",
+      "session.get": "bridged",
+      "session.list": "bridged",
+      "session.message": "bridged",
+      "session.messages": "bridged",
+      "session.promptAsync": "bridged",
+      "session.status": "bridged",
+      "session.summarize": "partial",
+      "session.todo": "bridged",
+      "session.update": "bridged",
+      "tui.showToast": "bridged"
+    },
+    "events": {
+      "message.part.delta": "bridged",
+      "message.part.removed": "unavailable",
+      "message.part.updated": "bridged",
+      "message.removed": "unavailable",
+      "message.updated": "bridged",
+      "session.compacted": "bridged",
+      "session.compaction.ended": "bridged",
+      "session.compaction.failed": "bridged",
+      "session.compaction.started": "bridged",
+      "session.created": "bridged",
+      "session.deleted": "bridged",
+      "session.error": "bridged",
+      "session.idle": "bridged",
+      "session.next.retried": "absent",
+      "session.next.synthetic": "absent",
+      "session.next.tool.called": "absent",
+      "session.status": "bridged",
+      "session.stop": "absent",
+      "todo.updated": "bridged",
+      "tool.execute.after": "bridged",
+      "tool.execute.before": "bridged"
+    }
+  },
+  "unscannedClient": {
+    "session.prompt": "bridged"
+  },
+  "toolOutput": {
+    "edit: oldString and newString must be different": "bridged",
+    "edit: oldString found multiple times": "bridged",
+    "edit: oldString not found": "bridged",
+    "read: 1.x line layout": "unavailable",
+    "webfetch: too many redirects": "bridged"
+  },
+  "tmux": {
+    "child session panes": "unavailable",
+    "interactive_bash tool": "bridged",
+    "team mode panes": "unavailable"
+  },
+  "updateChecker": {
+    "model capabilities": "unavailable",
+    "provider cache": "partial",
+    "self-update": "unavailable"
+  },
+  "renamedNativeTools": {
+    "subagent": "replaced by task"
+  },
+  "reasons": {
+    "hooks.chat.message": "A model or variant oh-my-openagent switches a prompt to applies to that prompt within the session's provider; a switch to another provider is logged and not applied, since OpenCode 2 changes a request's model only within its provider. Files attached to a prompt pass through without being shown to the hook.",
+    "hooks.command.execute.before": "Runs for oh-my-openagent's commands, which the bridge registers. OpenCode 2's own commands (init, review, automation, and command files OpenCode registers that oh-my-openagent's list does not replace) never reach it, where OpenCode 1.x ran it for every command.",
+    "hooks.config": "Carried: OpenCode's configured default model (on the hook's second run, once OpenCode lists it), each connected provider's models with their names and limits, and its headers; the hook's agents, default agent, permissions and tools (applied again after the second run), and its commands, MCP servers and skills (from its first run). Not carried: the shell and formatter inputs, and the user's own agent, command, MCP and skill entries, which OpenCode 2 gives plugins no way to read. Configured models without limits or modalities carry OpenCode 2's defaults.",
+    "hooks.experimental.compaction.autocontinue": "Asked after each compaction oh-my-openagent requested with auto, before the session continues; OpenCode 2 continues its own automatic compactions without asking it. oh-my-openagent hears no idle between that compaction and the continued run, as under OpenCode 1.x.",
+    "client.config.get": "Answers only model, OpenCode's default model: the plugin API reads no other OpenCode configuration.",
+    "client.model.list": "OpenCode 1.19.6's plugin client has no model namespace, and neither has the client oh-my-openagent gets: each call site checks for it and takes its 1.19.6 path.",
+    "client.session.summarize": "Runs as OpenCode's session compaction and answers once that run has ended. OpenCode compacts with the session's own model, so a compaction model an oh-my-openagent agent configures is noted once and not applied.",
+    "events.message.part.removed": "OpenCode 2 removes messages only when a session is reverted, and the bridge does not translate reverts: oh-my-openagent's handlers for removed message parts never run.",
+    "events.message.removed": "OpenCode 2 removes messages only when a session is reverted, and the bridge does not translate reverts: oh-my-openagent's handlers for removed messages never run.",
+    "events.session.next.retried": "An event of OpenCode 1.x's newer session engine, which OpenCode 1.19.6 does not publish by default, so oh-my-openagent's handlers for it did not run there either.",
+    "events.session.next.synthetic": "An event of OpenCode 1.x's newer session engine, which OpenCode 1.19.6 does not publish by default, so oh-my-openagent's handlers for it did not run there either.",
+    "events.session.next.tool.called": "An event of OpenCode 1.x's newer session engine, which OpenCode 1.19.6 does not publish by default, so oh-my-openagent's handlers for it did not run there either.",
+    "events.session.stop": "OpenCode 1.19.6 never publishes it, so oh-my-openagent's handlers for it never ran there either.",
+    "toolOutput.read: 1.x line layout": "OpenCode 2's read output has its own line layout, which the bridge does not rewrite: oh-my-openagent's hooks keyed on OpenCode 1.x's layout (the hashline read enhancer) leave reads as they are.",
+    "tmux.child session panes": "They show each child session with OpenCode 1.x's opencode attach, which OpenCode 2 lacks: oh-my-openagent loads without the tmux pane it would split and opens none.",
+    "tmux.team mode panes": "Team mode (off unless oh-my-openagent's configuration enables it) opens a tmux pane per member running OpenCode 1.x's opencode attach against serverUrl; OpenCode 2 has no such command and serverUrl is the bridge's 404 responder, so those panes cannot show their sessions.",
+    "updateChecker.model capabilities": "OpenCode 1.x's update checker refreshed model-capabilities.json from models.dev; it is off under the bridge and nothing else refreshes the file, so oh-my-openagent uses the snapshot its release bundles.",
+    "updateChecker.provider cache": "Written from OpenCode's providers and models whenever OpenCode reports a change. oh-my-openagent reads it once per process, so on the first start in a fresh environment its model filtering stays off until the next start (OpenCode 1.x's update checker also refreshed its memory).",
+    "updateChecker.self-update": "Off under the bridge, so the oh-my-openagent release Thunderkit pins and tested is the one that runs; Thunderkit's own releases follow oh-my-openagent's latest."
+  },
+  "differences": {
+    "authJson": "oh-my-openagent reads OpenCode 1.x's auth.json from OpenCode's data directory itself while it starts (only which credential types it holds). OpenCode 2 keeps no such file; one left by OpenCode 1.x is still read, and the bridge cannot stop that. Delete it once OpenCode 1.x is gone.",
+    "browserSkill": "OpenCode 2's built-in in-app browser plugin denies the browser skill (and its browser tools) to every agent, after the user's own permission rules, so oh-my-openagent's browser skill answers \"Permission denied\" even where the user allows it; with that plugin turned off (\"-opencode.browser\" in the plugins list) oh-my-openagent serves its own browser skill.",
+    "childWake": "When a child session ends, OpenCode 2 sends its parent its own notice and wake beside oh-my-openagent's [BACKGROUND TASK COMPLETED] wake.",
+    "commandTemplates": "oh-my-openagent's command templates run as OpenCode 1.x ran them, with two differences: @file references in a template are not attached, and its shell commands run with $SHELL (else /bin/sh), since the plugin API cannot read OpenCode's configured shell.",
+    "defaultAgent": "oh-my-openagent's default agent replaces the default agent the user configured: OpenCode 2 gives plugins no way to read the user's agent settings, so oh-my-openagent's config hook never sees them (it gets only OpenCode's default model and providers).",
+    "mcpPolicy": "OpenCode's mcp.use policies apply to oh-my-openagent's MCP servers as to the user's own: a server a policy denies is not registered.",
+    "modelLimits": "For a configured model that is not on models.dev, OpenCode 2 reports limits of 200000 context and 32000 output tokens and default capabilities (image input on), where OpenCode 1.x reported 0 and text only. oh-my-openagent then caps its agents' output on that model at 32000 tokens, counts preemptive compaction against 200000 and treats the model as image-capable. Configuring the model's limit and modalities restores OpenCode 1.x's behaviour, in OpenCode and in oh-my-openagent.",
+    "openCodeSkills": "OpenCode's own skills that have no file (opencode, report) are served through oh-my-openagent's skill tool after the same permission check; a skill oh-my-openagent serves keeps its answer when OpenCode has one of that name too.",
+    "promptAsync": "Prompts oh-my-openagent sends to a session carry their text and files, agent, model, variant, tool switches and system prompt; a prompt with parts of any other kind is not sent, and the reason is logged once (promptAsync.notSent lists them).",
+    "promptFrames": "oh-my-openagent rewrites its prompt frames on every request from the tools OpenCode lists, which include tools the model reaches only through Code Mode and the in-app browser's tools.",
+    "responder": "oh-my-openagent's own HTTP clients, which it builds from serverUrl, reach a loopback responder of the bridge that answers 404 to every route, so they fall back to what the bridge serves in-process (responder lists its address and the routes they called).",
+    "skillIds": "A skill OpenCode registers after the bridge, with the id of one of oh-my-openagent's (OpenCode's own browser, added seconds after start), holds that id in OpenCode's skill list (skills.heldElsewhere lists them); oh-my-openagent's skill tool still serves its own.",
+    "skillPolicy": "OpenCode's skill.use policies apply to oh-my-openagent's skill tool: it refuses a skill that the bridge registered and OpenCode no longer lists (skills.removedByOpenCode). oh-my-openagent's built-in skills without a file, which never enter OpenCode's list, are outside such a policy.",
+    "skillToolDescription": "oh-my-openagent's skill tool description, which oh-my-openagent builds, lists its own skills and the host's skills that have a file, not OpenCode's own skills without one; a model learns of those from OpenCode's skill listing.",
+    "startupCommands": "A prompt or one of oh-my-openagent's commands sent in the first moments after start waits until oh-my-openagent's config hook has run again with OpenCode's default model. OpenCode's own configured commands that name one of oh-my-openagent's agents cannot be held (no plugin hook runs before them): run then, they keep the model OpenCode resolved for that agent before the second run.",
+    "subtaskCommands": "A command that OpenCode 1.x ran as a subtask (subtask: true, or a subagent without subtask: false) is refused with a logged reason; no command of oh-my-openagent's runs as one by default.",
+    "syncPrompts": "oh-my-openagent's synchronous prompts answer once OpenCode's run has ended and the transcript holds its final message, waiting at most 10 seconds for the transcript. An abort from oh-my-openagent ends the wait, not the run, as the dropped request of OpenCode 1.x's client did.",
+    "taskRules": "oh-my-openagent's task replaces OpenCode 2's subagent, and every subagent permission rule, the user's included, is followed by the same rule for task.",
+    "toolOutputText": "oh-my-openagent's hooks that read OpenCode 1.x tool output get edit failures in 1.x wording (the model still reads OpenCode's own); other native output, such as read's, is OpenCode 2's (toolOutput).",
+    "transcripts": "oh-my-openagent's session reads come from a transcript the bridge builds from OpenCode's events since the server started: session_read of an older session reports \"Session not found\".",
+    "compactionPrompt": "A prompt oh-my-openagent's compacting hook sets in place of OpenCode's summary instruction is not used (logged once): OpenCode 2 appends its own instruction after the context."
+  }
+}

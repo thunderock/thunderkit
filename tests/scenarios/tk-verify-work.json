@@ -3,10 +3,10 @@
   "cases": {
     "happy": [
       {
-        "name": "opencode visual selects one source qualified component",
+        "name": "opencode visual resolved with the project lock selects one source qualified component",
         "operation": "visual",
         "config": "opencode",
-        "capabilities": "opencode_both_peers",
+        "capabilities": "opencode_omo_full",
         "expect": {
           "decision": "delegate",
           "reason_code": "compatible",
@@ -20,44 +20,25 @@
             "reviewers": ["fable51", "opus5"]
           }
         },
-        "sections": ["Delegation", "Procedure", "Output contract", "Fallback", "Boundary"],
+        "sections": ["Delegation", "OMO lock", "Procedure", "Output contract", "Fallback", "Boundary"],
         "frontmatter": {
           "thunderkit-role": "uat",
           "thunderkit-tier": "verify",
-          "thunderkit-delegates": "omo:visual-qa omh:operator/omh-visual-qa",
+          "thunderkit-delegates": "omo:visual-qa",
           "thunderkit-contract": "1"
         }
       },
       {
-        "name": "hermes visual selects the categorized assessment component",
+        "name": "Sol reviewers bind the visual component on OpenCode",
         "operation": "visual",
-        "config": "hermes",
-        "capabilities": "hermes_both_peers",
+        "config": "sol",
+        "capabilities": "opencode_omo_sol",
         "expect": {
           "decision": "delegate",
           "reason_code": "compatible",
-          "target_ecosystem": "omh",
-          "target_selector": "operator/omh-visual-qa",
+          "target_ecosystem": "omo",
+          "target_selector": "visual-qa",
           "target_mode": "component",
-          "exit": 0,
-          "requested_bindings": {
-            "planner": "opus48",
-            "executors": ["fable51", "opus5"],
-            "reviewers": ["opus48", "opus5"]
-          }
-        },
-        "sections": ["Delegation", "Fallback", "Output contract"]
-      },
-      {
-        "name": "Codex host falls back from the OpenCode-only OMO visual-qa target",
-        "operation": "visual",
-        "config": "sol",
-        "capabilities": "codex_omo_full",
-        "expect": {
-          "decision": "fallback",
-          "reason_code": "unsupported_host",
-          "target_ecosystem": null,
-          "target_selector": null,
           "exit": 0,
           "requested_bindings": {
             "planner": "sol",
@@ -87,40 +68,6 @@
         "sections": ["Procedure", "Fallback", "Output contract"]
       },
       {
-        "name": "explicit cli does not borrow a visual target from installed peers",
-        "operation": "cli",
-        "config": "opencode",
-        "capabilities": "opencode_both_peers",
-        "expect": {
-          "decision": "owned",
-          "reason_code": "owned_policy",
-          "target_ecosystem": null,
-          "target_selector": null,
-          "target_mode": null,
-          "exit": 0
-        }
-      },
-      {
-        "name": "explicit api stays owned with both peers reported",
-        "operation": "api",
-        "config": "hermes",
-        "capabilities": "hermes_both_peers",
-        "expect": {
-          "decision": "owned",
-          "reason_code": "owned_policy",
-          "target_ecosystem": null,
-          "target_selector": null,
-          "target_mode": null,
-          "exit": 0,
-          "requested_bindings": {
-            "planner": "opus48",
-            "executors": ["fable51", "opus5"],
-            "reviewers": ["opus48", "opus5"]
-          }
-        },
-        "sections": ["Procedure", "Fallback", "Output contract"]
-      },
-      {
         "name": "delegation off retains model selections without native evidence",
         "operation": "visual",
         "config": "delegation_off",
@@ -133,9 +80,9 @@
           "target_mode": null,
           "exit": 0,
           "requested_bindings": {
-            "planner": "opus48",
-            "executors": ["opus48", "opus5", "fable51"],
-            "reviewers": ["opus48", "opus5", "fable51", "sol"]
+            "planner": "opus5",
+            "executors": ["opus5", "fable51"],
+            "reviewers": ["opus5", "fable51", "sol"]
           }
         },
         "sections": ["Fallback", "Output contract"]
@@ -153,8 +100,8 @@
           "target_mode": null,
           "exit": 0,
           "requested_bindings": {
-            "planner": "opus48",
-            "executors": ["opus48"],
+            "planner": "opus5",
+            "executors": ["opus5"],
             "reviewers": ["sol", "opus5"]
           }
         }
@@ -223,32 +170,19 @@
         }
       },
       {
-        "name": "hermes assessment cannot substitute another reviewer selection",
+        "name": "visual component without OMO's look_at tool falls back to the owned assessment",
         "operation": "visual",
         "config": "opencode",
-        "capabilities": "hermes_omh_full",
+        "capabilities": "omo_tools_present",
         "expect": {
           "decision": "fallback",
-          "reason_code": "model_mismatch",
-          "target_ecosystem": "omh",
-          "target_selector": "operator/omh-visual-qa",
-          "target_mode": "component",
-          "exit": 0
-        }
-      },
-      {
-        "name": "reviewer provider mapping from another host is not a binding",
-        "operation": "visual",
-        "config": "opencode",
-        "capabilities": "wrong_host_bindings",
-        "expect": {
-          "decision": "fallback",
-          "reason_code": "model_mismatch",
+          "reason_code": "capability_missing",
           "target_ecosystem": "omo",
           "target_selector": "visual-qa",
           "target_mode": "component",
           "exit": 0
-        }
+        },
+        "sections": ["Delegation", "Fallback"]
       },
       {
         "name": "modified visual assessor bytes fail source qualification",
@@ -293,34 +227,6 @@
         }
       },
       {
-        "name": "modified hermes assessment bytes fail source qualification",
-        "operation": "visual",
-        "config": "hermes",
-        "capabilities": "hermes_tampered_peer",
-        "expect": {
-          "decision": "fallback",
-          "reason_code": "source_mismatch",
-          "target_ecosystem": "omh",
-          "target_selector": "operator/omh-visual-qa",
-          "target_mode": "component",
-          "exit": 0
-        }
-      },
-      {
-        "name": "hermes visual assessment requires its shared rail",
-        "operation": "visual",
-        "config": "hermes",
-        "capabilities": "hermes_missing_companion",
-        "expect": {
-          "decision": "fallback",
-          "reason_code": "source_mismatch",
-          "target_ecosystem": "omh",
-          "target_selector": "operator/omh-visual-qa",
-          "target_mode": "component",
-          "exit": 0
-        }
-      },
-      {
         "name": "visual component requires its reviewer binding slot",
         "operation": "visual",
         "config": "opencode",
@@ -330,20 +236,6 @@
           "reason_code": "missing_evidence",
           "target_ecosystem": "omo",
           "target_selector": "visual-qa",
-          "target_mode": "component",
-          "exit": 0
-        }
-      },
-      {
-        "name": "hermes visual assessment requires reviewers despite its operator category",
-        "operation": "visual",
-        "config": "hermes",
-        "capabilities": "hermes_missing_role",
-        "expect": {
-          "decision": "fallback",
-          "reason_code": "missing_evidence",
-          "target_ecosystem": "omh",
-          "target_selector": "operator/omh-visual-qa",
           "target_mode": "component",
           "exit": 0
         }

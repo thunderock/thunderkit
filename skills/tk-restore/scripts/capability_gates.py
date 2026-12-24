@@ -1,8 +1,9 @@
 """Qualify loaded peers against trusted manifests without executing them.
 
-Peers report package/version/source/root and loaded_skills[selector].path/sha256.
-Model slots report descriptor, method and members[{catalog_key,provider,model_id}].
-Home-dependent methods require identical path/parent_home/dispatcher_home strings
+Peers report package/version/source/root and loaded_skills[selector].path/sha256; the
+pin's identity package and skill files sit under root/<identity_root>.
+Model slots report descriptor, method (configured) and members[{catalog_key,provider,model_id}].
+A runtime_home:isolated requirement needs identical path/parent_home/dispatcher_home strings
 and a local Linux mount proof; other platforms fail closed, not guessed safe.
 """
 
@@ -18,7 +19,7 @@ from typing import Final, Literal, TypeAlias
 from model_config import ConfigError, JsonObject, JsonValue, load_json
 
 Decision: TypeAlias = Literal["delegate", "owned", "fallback", "blocked"]
-Method: TypeAlias = Literal["configured", "delegate_route", "explicit_dispatch"]
+Method: TypeAlias = Literal["configured"]
 Reason: TypeAlias = Literal["compatible", "disabled", "owned_policy", "invalid_config", "peer_missing",
                             "unsupported_host", "version_mismatch", "source_mismatch", "capability_missing",
                             "model_mismatch", "unsafe_runtime_home", "missing_evidence", "peer_unlocked"]
@@ -120,15 +121,16 @@ def _provenance(candidate: JsonObject, snapshot: JsonObject) -> None:
     need(ecosystem in peers, "peer_missing", "No peer evidence")
     peer = expect_object(peers[ecosystem], "peer")
     pin = expect_object(candidate.get("pin"), "pin")
-    need(candidate.get("lock") is not None, "peer_unlocked", "No peer lock; run the printed lock command")
+    need(candidate.get("lock") is not None, "peer_unlocked", "No peer lock; with the user's consent, record one with the thunderkit_lock tool and pass it with --lock")
     lock = expect_object(candidate.get("lock"), "lock")
     for field in ("package", "source"):
         value = expect_text(evidence(peer, field), field)
         need(value == pin.get(field), "source_mismatch", f"Peer {field} differs from manifest")
     version = expect_text(evidence(peer, "version"), "version")
     need(version == lock.get("version"), "version_mismatch", "Peer version differs from lock")
-    if "source_commit" in pin and "source_commit" in peer:
-        need(expect_text(peer["source_commit"], "source_commit") == pin.get("source_commit"), "source_mismatch", "Peer source_commit differs from manifest")
+    if "source_commit" in peer:
+        need(expect_text(peer["source_commit"], "source_commit") == lock.get("git_head"), "source_mismatch",
+             "Peer source_commit differs from the locked gitHead")
     root = _resolved(path_text(evidence(peer, "root"), "root"))
     need(root.is_dir(), "source_mismatch", "Peer root is not a directory")
     identity = expect_object(pin.get("provenance_root"), "provenance_root")
@@ -138,41 +140,28 @@ def _provenance(candidate: JsonObject, snapshot: JsonObject) -> None:
     need(bool(paths) and all(path in locked for path in paths), "peer_unlocked", "Lock does not cover every required file")
     files: JsonObject = {path: locked[path] for path in paths}
     entry = expect_text(provenance.get("entrypoint"), "entrypoint")
-    identity_path = _locate(root, expect_text(identity.get("identity_file"), "identity_file"))
+    # The pin installs its identity package at root/<identity_root>, which holds the skills; both carry the pin version.
+    package = _locate(root, expect_text(identity.get("identity_root"), "identity_root"), directory=True)
+    identity_path = _locate(package, expect_text(identity.get("identity_file"), "identity_file"))
     try:
         document = load_json(str(identity_path))
         expected = expect_object(identity.get("identity_fields"), "identity_fields")
         need(all(type(document.get(key)) is type(value) and document.get(key) == value for key, value in expected.items()),
              "source_mismatch", "Installed identity differs from pin")
         need(document.get("version") == lock.get("version"), "source_mismatch", "Installed identity version differs from lock")
-        if provenance.get("root_kind") == "omh":
-            records = [{key: expect_text(expect_object(row, "skill record").get(key), key)
-                        for key in ("name", "path", "sha256", "source")} for row in expect_list(document.get("skills"), "skills")]
-            for record in records:
-                need(digest(record.get("sha256")), "source_mismatch", "Malformed installer digest")
-            need(all(len({row[key] for row in records}) == len(records) for key in ("name", "path")), "source_mismatch", "Duplicate installer record")
-            matched = [row for row in records if row.get("path") == entry.removeprefix("skills/")]
-            need(bool(matched), "peer_missing", "Skill is not registered")
-            record = matched[0]
-            need(record.get("name") == candidate.get("canonical_name") and record.get("source") in expect_strings(identity.get("manifest_source_values"), "sources")
-                 and record.get("sha256") == files.get(entry), "source_mismatch", "Installer record contradicts pin")
-            if "skills_dir" in document:
-                skills_dir = path_text(document["skills_dir"], "skills_dir")
-                need(skills_dir == "skills" or _resolved(skills_dir) == root / "skills", "source_mismatch", "Wrong installed skills directory")
     except ConfigError:
         raise _Denied("source_mismatch", "Malformed installed identity") from None
     loaded_skills = expect_object(peer.get("loaded_skills", {}), "loaded_skills")
     selector = expect_text(candidate.get("selector"), "selector")
-    need(not (ecosystem == "omh" and loaded_skills.get(selector) is None and candidate.get("skill_name") in loaded_skills), "source_mismatch", "Ambiguous bare selector")
     need(loaded_skills.get(selector) is not None, "peer_missing", "Skill is not loaded")
     loaded = expect_object(loaded_skills[selector], "loaded skill")
-    need(_resolved(path_text(evidence(loaded, "path"), "loaded path")) == root / entry, "source_mismatch", "Wrong loaded entrypoint")
+    need(_resolved(path_text(evidence(loaded, "path"), "loaded path")) == package / entry, "source_mismatch", "Wrong loaded entrypoint")
     observed = evidence(loaded, "sha256")
     need(observed is not None, "missing_evidence", "Loaded digest is unproven")
     expect_text(observed, "loaded sha256")
     need(digest(observed) and observed == files.get(entry), "source_mismatch", "Loaded digest contradicts pin")
     for relative, expected_digest in files.items():
-        need(hashlib.sha256(_locate(root, relative).read_bytes()).hexdigest() == expected_digest, "source_mismatch", f"Required file differs: {relative}")
+        need(hashlib.sha256(_locate(package, relative).read_bytes()).hexdigest() == expected_digest, "source_mismatch", f"Required file differs: {relative}")
 
 
 def mount_type(path: str, mountinfo: str) -> str | None:
@@ -217,7 +206,7 @@ def _home(value: JsonValue, project_root: Path) -> str:
     need(path == parent == dispatcher, "unsafe_runtime_home", "Parent and dispatcher must use identical homes")
     try:
         relative = Path(path).relative_to(project_root)
-        need(len(relative.parts) == 4 and relative.parts[:2] == (".thunderkit", "runs") and relative.parts[-1] == "hermes-home"
+        need(len(relative.parts) == 4 and relative.parts[:2] == (".thunderkit", "runs") and relative.parts[-1] == "home"
              and relative.parts[2] not in (".", "..") and path == str(project_root / relative), "unsafe_runtime_home", "Wrong task home structure")
         _locate(project_root, relative.as_posix(), directory=True)
     except (OSError, RuntimeError, ValueError, _Denied):
@@ -260,8 +249,8 @@ def qualify(candidate: JsonObject, snapshot: JsonObject, request: Request) -> Ve
             descriptor = expect_text(evidence(binding, "descriptor"), "descriptor")
             need(bool(descriptor.strip()), "missing_evidence", f"Empty descriptor for {slot}")
             method = expect_text(evidence(binding, "method"), "method")
-            if method not in ("configured", "delegate_route", "explicit_dispatch"):
-                raise ConfigError("method must be configured, delegate_route or explicit_dispatch")
+            if method != "configured":
+                raise ConfigError("method must be configured")
             chosen = request.selection[cls]
             keys = [chosen] if isinstance(chosen, str) else expect_strings(chosen, cls)
             members = [{key: expect_text(evidence(expect_object(row, "member"), key), key) for key in ("catalog_key", "provider", "model_id")}
@@ -277,16 +266,6 @@ def qualify(candidate: JsonObject, snapshot: JsonObject, request: Request) -> Ve
             actual = [member["catalog_key"] for member in members]
             all_reviewers = cls == "reviewers" and request.selection.get("reviewers_mode") == "all"
             need(len(set(actual)) == len(actual) if all_reviewers else actual == keys, "capability_missing", f"Selection collapsed or reordered for {slot}")
-            match method:
-                case "configured":
-                    pass
-                case "delegate_route":
-                    need(request.host == "hermes" and "omh_delegate_route" in tools, "capability_missing", "Routing method requires the Hermes tool")
-                    home_required = True
-                case "explicit_dispatch":
-                    need(request.host == "hermes" and "dispatch" in consents, "capability_missing", "Explicit dispatch requires Hermes and consent")
-                case _:
-                    raise ConfigError("method must be configured, delegate_route or explicit_dispatch")
             effective[slot] = {"class": cls, "descriptor": descriptor, "method": method,
                                **(members[0] if cls == "planner" else {"members": [dict(member) for member in members]})}
         home = _home(snapshot.get("runtime_home"), request.project_root) if home_required else None

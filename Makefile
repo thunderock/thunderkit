@@ -4,6 +4,7 @@
 #   make setup       - nothing to install (stdlib-only); prints the toolchain it wants
 #   make setup-dev   - dev tooling for linting (best-effort: shellcheck, markdownlint)
 #   make run_tests   - complete offline contract, scenario, package, CLI and site checks
+#   make e2e         - bridge end-to-end tests (network; OPENCODE2_BIN names the OpenCode 2 binary)
 #   make lint        - shellcheck + python compile check (best-effort, skips missing tools)
 #   make site        - regenerate the static site into site/_site
 #   make site-verify - drift gate only (committed site == skills/ on disk)
@@ -18,11 +19,11 @@ PYTHONPYCACHEPREFIX ?= $(TMPDIR)/pycache
 export TMPDIR THUNDERKIT_TEST_TMPDIR PYTHONPYCACHEPREFIX
 export PYTHONPATH := $(CURDIR)/tests:$(CURDIR)
 
-.PHONY: setup setup-dev run_tests lint site site-verify clean private-temp check-runtime
+.PHONY: setup setup-dev run_tests e2e lint site site-verify clean private-temp check-runtime
 
 setup: check-runtime
 	@echo "Offline development: Python 3.12.x, Node 24.x, npm 11.19.1; no project dependencies."
-	@echo "Agent installation is separate: skills@1.7.0 requires Node >=22.20.0."
+	@echo "Install the plugin into OpenCode 2 with: opencode plugin add thunderkit@latest"
 
 private-temp:
 	@umask 077; mkdir -p "$(TMPDIR)" "$(THUNDERKIT_TEST_TMPDIR)" "$(PYTHONPYCACHEPREFIX)"
@@ -51,6 +52,25 @@ run_tests: check-runtime
 	printf '%s\n' '{"type":"commonjs"}' > "$$scratch/package.json"; \
 	TMPDIR="$$scratch" $(NODE) --test tests/cli.test.mjs tests/release_*.test.mjs
 	$(PY) tests/site_drift.py
+
+# Bridge end to end, outside the offline suite: installs oh-my-openagent and the packed build from the network
+# and drives an OpenCode 2 server; the files share ports, so they run one at a time. OpenCode resolves a plugin
+# name from its sandbox before installing it, and inside this checkout the name resolves to the checkout itself,
+# so the sandboxes live in a private directory outside the repository unless THUNDERKIT_E2E_TMPDIR names one.
+OPENCODE2_BIN ?=
+THUNDERKIT_E2E_TMPDIR ?=
+E2E_TESTS = $(wildcard tests/bridge/*.test.mjs tests/e2e/*.test.mjs tests/omo_follow.test.mjs)
+# The e2e tests listen on fixed ports from THUNDERKIT_E2E_PORT_BASE (default 23010), below Linux's ephemeral
+# range (32768-60999), where a local client connection could already hold one of them.
+e2e: check-runtime
+	@test -n "$(OPENCODE2_BIN)" || { echo "MISSING: OPENCODE2_BIN (OpenCode 2 binary)"; exit 1; }
+	@set -eu; root="$(THUNDERKIT_E2E_TMPDIR)"; \
+	if [ -z "$$root" ]; then \
+		root=$$(env -u TMPDIR mktemp -d -t thunderkit-e2e.XXXXXX); \
+		[ -n "$${THUNDERKIT_E2E_KEEP:-}" ] || trap 'rm -rf "$$root"' EXIT; \
+	fi; \
+	npm_config_offline=false OPENCODE2_BIN="$(OPENCODE2_BIN)" THUNDERKIT_E2E_TMPDIR="$$root" \
+		$(NODE) --test --test-concurrency=1 $(E2E_TESTS)
 
 # Lint is best-effort so it stays green on a fresh machine without dev tools.
 lint: private-temp

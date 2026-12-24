@@ -1,0 +1,26 @@
+{
+  "model": "scripted/m1",
+  "agents": ["OpenCode-Builder", "atlas", "build", "explore", "hephaestus", "librarian", "metis", "momus", "multimodal-looker", "oracle", "plan", "prometheus", "sisyphus", "sisyphus-junior"],
+  "categories": ["artistry", "deep", "quick", "ultrabrain", "unspecified-high", "unspecified-low", "visual-engineering", "writing"],
+  "parent": "Sisyphus-Junior",
+  "prompts": {
+    "sync": "Ask explore, and wait for it, where the heron notes live.",
+    "look": "Look at pixel.png and tell me its colour."
+  },
+  "calls": {
+    "sync": { "subagent_type": "explore", "run_in_background": false, "description": "Find heron notes", "prompt": "EXPLORE-SYNC: where do the heron notes live?" },
+    "look": { "goal": "LOOK-GOAL: the colour of the pixel" }
+  },
+  "replies": {
+    "explore": "EXPLORE-SYNC-RESULT: the heron notes live in notes/heron.md.",
+    "looked": "LOOKED: the pixel is red.",
+    "found": "Explore found the heron notes in notes/heron.md.",
+    "seen": "The pixel is red.",
+    "noted": "Noted."
+  },
+  "png": {
+    "name": "pixel.png",
+    "base64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR42mO4I6cBRAwQCgAilgSJReu2agAAAABJRU5ErkJggg=="
+  },
+  "turnGapMs": 1000
+}

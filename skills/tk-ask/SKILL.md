@@ -1,7 +1,7 @@
 ---
 name: tk-ask
-description: "Use when you need a harness, a dispatched lane, or a person to answer one question in a checkable closed shape: enforces yes/no, one-word, number, path, or enum answers with a hard word cap, so an answer is either a listed value or the literal `unknown` and cannot hide uncertainty in prose."
-compatibility: "Any host with a skill loader and a shell; validation is model-free and needs no project configuration, catalog access, or native peer."
+description: "Use when you need an agent, a dispatched lane, or a person to answer one question in a checkable closed shape: enforces yes/no, one-word, number, path, or enum answers with a hard word cap, so an answer is either a listed value or the literal `unknown` and cannot hide uncertainty in prose."
+compatibility: "OpenCode 2 with the Thunderkit plugin, a shell, and Python 3.11+ for the bundled routing check; validation is model-free and needs no project configuration, catalog access, or oh-my-openagent skill."
 metadata:
   thunderkit-role: "answer-discipline"
   thunderkit-tier: "intake"
@@ -16,9 +16,9 @@ confident prose. `tk-ask` is the answer discipline the rest of thunderkit relies
 posed with one **requested answer shape**, and the reply must be one value that fits that shape,
 or the literal word `unknown`. Nothing else counts as an answer.
 
-Use it standalone to get a checkable fact out of any harness, or as the protocol `tk-grill` and
-`tk-review` apply to every question they ask. It is a protocol, not an advisor: it never decides
-what the answer should be, only whether a reply is one.
+Use it standalone to get a checkable fact out of any agent or subagent, or as the protocol
+`tk-grill` and `tk-review` apply to every question they ask. It is a protocol, not an advisor: it
+never decides what the answer should be, only whether a reply is one.
 
 ## The five answer shapes
 
@@ -54,7 +54,7 @@ Q: Planner model?                           [enum: <catalog keys>]
 Q: How many dependency layers?              [number]
 ```
 
-Ask several at once to a harness; ask **one at a time** to a person.
+Ask several at once to an agent; ask **one at a time** to a person.
 
 ## How to answer (the answerer's side; enforce this on yourself and on dispatched lanes)
 
@@ -97,9 +97,9 @@ silently becomes an assumption. Two kinds exist, and they go to different places
 
 A discoverable fact is settled by gathering evidence through a research skill that is actually
 available and scoped to the gap. An owner decision is never researched into existence; only the
-user answers it. If the sibling skill a gap should go to is not installed on this host, report
-the gap as **unfilled: `tk-map` unavailable** (or `tk-learn`) and stop there. Do not invent a
-dispatch, install anything, or answer the question yourself.
+user answers it. If the sibling skill a gap should go to is not loaded in this OpenCode session,
+report the gap as **unfilled: `tk-map` unavailable** (or `tk-learn`) and stop there. Do not
+invent a dispatch, install anything, or answer the question yourself.
 
 ## Delegation
 
@@ -115,12 +115,14 @@ That call is a routing check. It proves the operation is owned; it is not eviden
 answer was validated, and it involves no model. The shared policy for decisions and reason codes
 is `references/delegation.md`; the paths above resolve from this skill's directory.
 
-Do not substitute another skill for this protocol. An external advisor (a skill that hands the
-question to a second model and returns its opinion) answers questions; `tk-ask` only checks
-answers, and an advisor's confident paragraph is exactly what this protocol exists to refuse.
-An interviewer that accepts free-form replies, a host's native ask tool, or a workflow framework
-does not enforce shapes and is not a valid stand-in. Native evidence about such tools, whether
-compatible, tampered, or missing, does not change this decision.
+Do not substitute another skill or agent for this protocol. An advisor (oh-my-openagent's
+`oracle`, or any agent or skill that hands the question to a second model and returns its
+opinion) answers questions; `tk-ask` only checks answers, and an advisor's confident paragraph is
+exactly what this protocol exists to refuse. An interviewer that accepts free-form replies, a
+workflow such as oh-my-openagent's planning interview, or OpenCode's `question` tool does not
+enforce shapes and is not a valid stand-in: the `question` tool accepts typed text, so its answer
+is validated here like any other reply. Evidence about such tools, whether compatible, tampered,
+or missing, does not change this decision.
 
 ## Fallback
 
@@ -138,7 +140,7 @@ The fallback never widens the accepted set, and it never converts an `unknown` i
 
 ## Asking the user
 
-When this skill needs a decision from the user, ask through the host's structured choice tool as described in `references/asking.md`: one decision per question, two to four options with the recommended one first, free text always accepted. Use the numbered-list fallback only when the host has no such tool; in a non-interactive run record `unknown` and stop at the gate.
+When this skill needs a decision from the user, ask through OpenCode's `question` tool as described in `references/asking.md`: one decision per question, two to four options with the recommended one first, free text always accepted. Use the numbered-list fallback only when the tool cannot be used; in a non-interactive run record `unknown` and stop at the gate.
 
 ## Output contract
 

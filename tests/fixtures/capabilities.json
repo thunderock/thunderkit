@@ -4,36 +4,29 @@
     "opencode_omo_full": {
       "host": "opencode", "peers": ["omo"], "bindings": "opencode"
     },
-    "hermes_omh_full": {
-      "host": "hermes", "peers": ["omh"], "bindings": "hermes", "home": "task"
+    "opencode_omo_unlocked": {
+      "host": "opencode", "peers": ["omo"], "bindings": "opencode", "lock": "missing"
     },
-    "codex_omo_full": {
-      "host": "codex", "peers": ["omo"], "bindings": "sol"
+    "opencode_omo_stale_lock": {
+      "host": "opencode", "peers": ["omo"], "bindings": "opencode", "lock": "stale"
+    },
+    "opencode_omo_sol": {
+      "host": "opencode", "peers": ["omo"], "bindings": "sol"
+    },
+    "omo_tools_present": {
+      "host": "opencode", "peers": ["omo"], "bindings": "opencode", "tools": ["skill", "task"]
+    },
+    "omo_tools_absent": {
+      "host": "opencode", "peers": ["omo"], "bindings": "opencode", "tools": ["skill"]
     },
     "opencode_omo_legacy": {
       "host": "opencode", "peers": ["omo"], "bindings": "legacy_opencode"
     },
-    "opencode_both_peers": {
-      "host": "opencode", "peers": ["omo", "omh"], "bindings": "opencode"
-    },
-    "hermes_both_peers": {
-      "host": "hermes", "peers": ["omo", "omh"], "bindings": "hermes", "home": "task"
-    },
-    "hermes_omh_shared_home": {
-      "host": "hermes", "peers": ["omh"], "bindings": "hermes", "home": "shared"
-    },
-    "mixed_same_name": {
-      "host": "hermes", "peers": ["omo", "omh"], "bindings": "hermes", "home": "task",
-      "fault": "mixed_same_name"
-    },
     "unsupported_host": {
-      "host": "claude", "peers": ["omo", "omh"], "bindings": "opencode", "binding_host": "opencode"
+      "host": "unlisted-host", "peers": ["omo"], "bindings": "opencode", "binding_host": "opencode"
     },
     "binding_mismatch": {
       "host": "opencode", "peers": ["omo"], "bindings": "opencode", "fault": "binding_mismatch"
-    },
-    "wrong_host_bindings": {
-      "host": "opencode", "peers": ["omo"], "bindings": "opencode", "binding_host": "hermes"
     },
     "peer_missing": {
       "host": "opencode", "peers": ["omo"], "bindings": "opencode", "fault": "peer_missing"
@@ -52,15 +45,6 @@
     },
     "missing_role": {
       "host": "opencode", "peers": ["omo"], "bindings": "opencode", "fault": "missing_role"
-    },
-    "hermes_tampered_peer": {
-      "host": "hermes", "peers": ["omh"], "bindings": "hermes", "home": "task", "fault": "tamper"
-    },
-    "hermes_missing_companion": {
-      "host": "hermes", "peers": ["omh"], "bindings": "hermes", "home": "task", "fault": "missing_companion"
-    },
-    "hermes_missing_role": {
-      "host": "hermes", "peers": ["omh"], "bindings": "hermes", "home": "task", "fault": "missing_role"
     }
   }
 }

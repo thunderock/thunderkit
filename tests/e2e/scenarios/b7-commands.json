@@ -1,0 +1,20 @@
+{
+  "model": "scripted/m1",
+  "agents": ["OpenCode-Builder", "atlas", "build", "explore", "hephaestus", "librarian", "metis", "momus", "multimodal-looker", "oracle", "plan", "prometheus", "sisyphus", "sisyphus-junior"],
+  "categories": ["artistry", "deep", "quick", "ultrabrain", "unspecified-high", "unspecified-low", "visual-engineering", "writing"],
+  "agent": "build",
+  "initDeep": { "name": "init-deep", "arguments": "--max-depth=2" },
+  "stop": { "name": "stop-continuation", "arguments": "" },
+  "prompt": "Plan the parser work as two todos, then stop.",
+  "todos": [
+    { "content": "Write the parser", "priority": "high" },
+    { "content": "Test the parser", "priority": "medium" }
+  ],
+  "replies": {
+    "mapped": "Mapped the project.",
+    "stopped": "Continuation stopped.",
+    "stop": "Two todos written; stopping here."
+  },
+  "slashBlock": "<auto-slash-command>",
+  "quietMs": 15000
+}

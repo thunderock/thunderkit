@@ -4,12 +4,15 @@ import json
 import os
 from pathlib import Path
 import shutil
+from typing import Final
 import unittest
 from unittest.mock import patch
 
 from payload_fixtures import snapshot
-from preflight_fixtures import (INVALID_CONFIGS, SENSITIVE, JsonObject, PreflightFixture, Stub, UUID,
-                               claude, codex, config, jsonl, mapping, write_json)
+from preflight_fixtures import (INVALID_CONFIGS, SENSITIVE, JsonObject, JsonValue, PreflightFixture, Stub,
+                               config, export, jsonl, mapping, opencode, sequence, write_json)
+
+OPUS5: Final = "amazon-bedrock/us.anthropic.claude-opus-5"
 
 
 class BaselineTests(PreflightFixture):
@@ -29,56 +32,61 @@ class BaselineTests(PreflightFixture):
         self.assertIn("not-installed", result.stdout)
         self.assertEqual(self.launches(), [])
 
-    def test_claude_when_answered_records_model_and_session(self) -> None:
-        # Given a complete output-bearing Claude result.
-        self.stub("claude", Stub(json.dumps(claude())))
+    def test_opencode_when_answered_records_model_and_session(self) -> None:
+        # Given an OpenCode that answers pong and records the requested model for the reply.
+        self.fleet()
         # When the selected model answers.
         result = self.cli(["--json"])
-        # Then its successful individual outcome and genuine session survive.
-        report = mapping(json.JSONDecoder().raw_decode(result.stdout)[0])
-        row = mapping(mapping(report["models"])["opus48"])
-        self.assertEqual((row["status"], row["harness"]), ("reachable", "claude"))
-        self.assertIn(UUID, result.stdout)
+        # Then the run and the export of its own session verify the model and keep the session.
+        row = mapping(mapping(json.loads(result.stdout)["models"])["opus5"])
+        self.assertEqual((row["status"], row["reason_code"], row["harness"]), ("reachable", "verified", "opencode"))
+        self.assertEqual(row["observed"], [{"model_id": "us.anthropic.claude-opus-5", "provider": None}])
+        self.assertEqual((row["session_id"], row["resume"]), ("ses_opus5", ["opencode", "run", "-s", "ses_opus5"]))
+        self.assertEqual([sequence(launch["argv"])[1:] for launch in self.launches()], [
+            ["run", "--standalone", "--format", "json", "-m", OPUS5, "Reply with exactly one word: pong"],
+            ["session", "export", "--sanitize", "--standalone", "ses_opus5"]])
 
-    def test_claude_when_error_flagged_cannot_succeed(self) -> None:
-        # Given a pong carrying an explicit API failure.
-        self.stub("claude", Stub(json.dumps(dict(claude(), is_error=True))))
+    def test_opencode_when_error_event_precedes_pong_cannot_succeed(self) -> None:
+        # Given a pong after an explicit provider error.
+        self.fleet({OPUS5: Stub(jsonl([{"type": "error", "sessionID": "ses_opus5", "error": {"name": "APIError"}},
+                                        *opencode(session="ses_opus5", message="msg_opus5")]))})
         # When the process exits zero.
         result = self.cli(["--json"])
-        # Then the error still defeats the text.
-        report = mapping(json.JSONDecoder().raw_decode(result.stdout)[0])
-        self.assertEqual(mapping(mapping(report["models"])["opus48"])["status"], "unreachable")
-        self.assertEqual(result.returncode, 1)
+        # Then the error still defeats the text and no identity is read.
+        row = mapping(mapping(json.loads(result.stdout)["models"])["opus5"])
+        self.assertEqual((row["status"], row["reason_code"], result.returncode), ("unreachable", "terminal_error", 1))
+        self.assertEqual(len(self.launches()), 1)
 
     def test_explicit_classes_when_overlapping_preserve_order_and_source(self) -> None:
         # Given ordered, overlapping selections.
-        selected: JsonObject = {"planner": "sol", "executors": ["opus48", "fable51"], "reviewers": ["opus48", "sol"]}
+        selected: JsonObject = {"planner": "sol", "executors": ["opus5", "fable51"], "reviewers": ["opus5", "sol"]}
         write_json(self.config, dict(config(), classes=selected))
         before = self.config.read_bytes()
         self.fleet()
         # When probing each distinct choice.
         result = self.cli(["--json"])
         # Then first-use order, class choices and the saved configuration survive.
-        report = mapping(json.JSONDecoder().raw_decode(result.stdout)[0])
-        self.assertEqual(list(mapping(report["models"])), ["sol", "opus48", "fable51"])
+        report = mapping(json.loads(result.stdout))
+        self.assertEqual(list(mapping(report["models"])), ["sol", "opus5", "fable51"])
         self.assertEqual(report["classes"], selected)
         self.assertEqual(self.config.read_bytes(), before)
 
-    def test_codex_when_completed_preserves_thread_id(self) -> None:
-        # Given the documented persisted-thread events.
-        write_json(self.config, {"classes": {"planner": "sol", "executors": ["sol"], "reviewers": ["sol"]}})
-        self.stub("codex", Stub(jsonl(codex())))
-        # When probing the thread.
+    def test_export_when_unavailable_leaves_the_reply_unverified(self) -> None:
+        # Given a completed pong whose session cannot be exported.
+        self.fleet({"ses_opus5": Stub("", 1)})
+        # When probing the model.
         result = self.cli(["--json"])
-        # Then the genuine identifier is available without inspecting histories.
-        self.assertIn(UUID, result.stdout)
-        self.assertEqual(len(self.launches()), 1)
+        # Then the reply counts as unverified, with its session kept for resumption.
+        row = mapping(mapping(json.loads(result.stdout)["models"])["opus5"])
+        self.assertEqual((row["status"], row["reason_code"], row["session_id"]),
+                         ("unverified", "identity_unavailable", "ses_opus5"))
+        self.assertEqual((result.returncode, len(self.launches())), (1, 2))
 
 
 class RegressionTests(PreflightFixture):
     def test_json_when_probed_is_one_complete_document(self) -> None:
         # Given a valid result.
-        self.stub("claude", Stub(json.dumps(claude())))
+        self.fleet()
         # When requesting JSON.
         result = self.cli(["--json"])
         # Then stdout contains one object, without a human trailer.
@@ -86,11 +94,12 @@ class RegressionTests(PreflightFixture):
 
     def test_family_gate_when_only_one_family_answers_fails(self) -> None:
         # Given only an Anthropic reviewer.
-        self.stub("claude", Stub(json.dumps(claude())))
+        self.fleet()
         # When every selected model answers pong.
         result = self.cli()
         # Then cross-family readiness still fails.
         self.assertEqual(result.returncode, 1)
+        self.assertIn("reviewer families verified: 1; required: 2", result.stdout)
 
     def test_all_when_selected_probes_the_whole_catalog(self) -> None:
         # Given all-reviewer mode with one explicit model.
@@ -99,17 +108,17 @@ class RegressionTests(PreflightFixture):
         # When expanding reviewers.
         result = self.cli(["--json"])
         # Then every candidate is probed, in stable first-use order.
-        report = mapping(json.JSONDecoder().raw_decode(result.stdout)[0])
-        self.assertEqual(list(mapping(report["models"])), ["opus48", "fable51", "opus5", "sol"])
+        report = mapping(json.loads(result.stdout))
+        self.assertEqual(list(mapping(report["models"])), ["opus5", "fable51", "sol"])
 
     def test_exact_text_when_negated_is_rejected(self) -> None:
         # Given a completed response containing, but not equal to, pong.
-        self.stub("claude", Stub(json.dumps(claude("not pong"))))
+        self.fleet({OPUS5: Stub(jsonl(opencode("not pong", "ses_opus5", "msg_opus5")))})
         # When checking the response.
         result = self.cli(["--json"])
         # Then substring matching cannot establish readiness.
-        report = mapping(json.JSONDecoder().raw_decode(result.stdout)[0])
-        self.assertEqual(mapping(mapping(report["models"])["opus48"])["status"], "unreachable")
+        report = mapping(json.loads(result.stdout))
+        self.assertEqual(mapping(mapping(report["models"])["opus5"])["status"], "unreachable")
 
     def test_blank_config_when_loaded_cannot_pass_without_probes(self) -> None:
         # Given an empty document.
@@ -134,6 +143,18 @@ class PreflightTests(PreflightFixture):
                 self.assertEqual(mapping(json.loads(result.stdout))["status"], "invalid")
                 self.assertTrue(result.stderr)
 
+    def test_retired_key_when_configured_fails_naming_its_replacement(self) -> None:
+        # Given a config that still selects the retired opus48.
+        write_json(self.config, {"schema_version": 2, "classes": {
+            "planner": "opus48", "executors": ["opus5"], "reviewers": ["opus5", "sol"]}})
+        self.fleet()
+        # When running preflight.
+        result = self.cli(["--json"])
+        # Then nothing launches and the diagnostic names the replacement.
+        self.assertEqual((result.returncode, self.launches()), (2, []))
+        self.assertEqual(mapping(json.loads(result.stdout))["reason_code"], "invalid_config")
+        self.assertIn("choose 'opus5' instead", result.stderr)
+
     def test_invalid_arguments_and_paths_when_json_requested_are_machine_readable(self) -> None:
         for args in (["--unknown", SENSITIVE], ["--timeout", "0"], ["--timeout", "-1"], ["--timeout", "nan"],
                      ["--timeout", "inf"], ["--timeout", "wrong"], ["--config"], ["--config", str(self.sandbox)],
@@ -148,37 +169,54 @@ class PreflightTests(PreflightFixture):
                 self.assertNotIn(SENSITIVE, result.stdout + result.stderr)
 
     def test_all_when_optional_candidates_unavailable_reports_them_separately(self) -> None:
-        # Given one installed verified model and three unavailable optional candidates.
+        # Given one verified model and two optional candidates whose runs fail.
         write_json(self.config, config())
-        self.stub("claude", Stub(json.dumps(claude())))
+        catalog = self.catalog()
+        failing = {f"{mapping(row)['provider']}/{mapping(row)['model_id']}": Stub("", 1) for key in ("fable51", "sol")
+                   for row in sequence(mapping(mapping(catalog["models"])[key])["harnesses"])}
+        self.fleet(failing)
         # When the fleet is probed.
         result = self.cli(["--json", "--timeout", "2"])
         # Then optional failures are separate, but the family gate still fails.
         report = mapping(json.loads(result.stdout))
         self.assertEqual((result.returncode, report["required_failures"], report["reviewer_family_count"]), (1, [], 1))
-        self.assertEqual(report["unavailable_candidates"], ["fable51", "opus5", "sol"])
-        self.assertEqual(mapping(report["resolved_classes"])["reviewers"], ["opus48"])
+        self.assertEqual(report["unavailable_candidates"], ["fable51", "sol"])
+        self.assertEqual(mapping(report["resolved_classes"])["reviewers"], ["opus5"])
 
-    def test_real_format_fleet_when_all_answer_cannot_claim_two_verified_families(self) -> None:
-        # Given the actual-format adapters, with no fictional model telemetry.
-        write_json(self.config, config())
-        self.fleet()
-        # When every CLI answers pong.
-        result = self.cli(["--json"])
-        # Then only the Claude evidence contributes a family.
-        report = mapping(json.loads(result.stdout))
-        self.assertEqual((result.returncode, report["family_gate"], report["reviewer_families"]), (1, False, ["anthropic"]))
-        for key in ("sol", "opus5", "fable51"):
-            row = mapping(mapping(report["models"])[key])
-            self.assertEqual((row["status"], row["observed"]), ("unverified", None))
+    def test_fleet_when_every_model_answers_verifies_two_families(self) -> None:
+        choices: tuple[JsonValue, ...] = ("all", ["opus5", "sol"])
+        for reviewers in choices:
+            with self.subTest(reviewers=reviewers):
+                # Given an OpenCode that records each requested model for its reply.
+                write_json(self.config, config(reviewers))
+                self.fleet()
+                # When every model answers pong.
+                result = self.cli(["--json"])
+                # Then the Anthropic and OpenAI reviewers both verify and the family gate passes.
+                report = mapping(json.loads(result.stdout))
+                self.assertEqual((result.returncode, report["status"], report["family_gate"]), (0, "passed", True))
+                self.assertEqual(report["reviewer_families"], ["anthropic", "openai"])
+
+    def test_export_when_it_names_another_model_is_substitution(self) -> None:
+        for provider, model_id in (("amazon-bedrock", "us.anthropic.claude-fable-5-1"),
+                                   ("anthropic", "us.anthropic.claude-opus-5"), ("amazon-bedrock", SENSITIVE)):
+            with self.subTest(provider=provider, model_id=model_id):
+                # Given an export recording another model or provider for the reply.
+                self.fleet({"ses_opus5": Stub(json.dumps(export(provider, model_id, "ses_opus5", "msg_opus5")))})
+                # When probing the selected model.
+                result = self.cli(["--json"])
+                # Then the reply is a substitution; unknown model names are withheld.
+                row = mapping(mapping(json.loads(result.stdout)["models"])["opus5"])
+                self.assertEqual((row["status"], row["reason_code"], result.returncode), ("substituted", "model_mismatch", 1))
+                self.assertNotIn(SENSITIVE, result.stdout + result.stderr)
 
     def test_pure_aggregation_when_outcomes_are_explicitly_synthetic(self) -> None:
         api = self.load_script("tk-test.py")
         catalog = self.catalog()
-        cases = [(config(), {"opus48", "sol"}, "passed", 2),
-                 (config(), {"opus48"}, "failed", 1), (config(), {"sol"}, "failed", 1),
-                 (config(["sol"]), {"opus48", "sol"}, "failed", 1),
-                 (dict(config(), review_families_min=3), {"opus48", "sol"}, "failed", 2),
+        cases = [(config(), {"opus5", "sol"}, "passed", 2),
+                 (config(), {"opus5"}, "failed", 1), (config(), {"sol"}, "failed", 1),
+                 (config(["sol"]), {"opus5", "sol"}, "failed", 1),
+                 (dict(config(), review_families_min=3), {"opus5", "sol"}, "failed", 2),
                  (config(), set(), "failed", 0)]
         for raw, verified, status, count in cases:
             with self.subTest(verified=verified, config=raw):
@@ -204,21 +242,21 @@ class PreflightTests(PreflightFixture):
         # When loading only the relocated skill's catalog.
         result = self.cli(["--json"])
         # Then no embedded short-name roster can override it.
-        self.assertEqual(list(mapping(mapping(json.loads(result.stdout))["models"])), ["opus48", "opus5", "sol", "wide"])
+        self.assertEqual(list(mapping(mapping(json.loads(result.stdout))["models"])), ["opus5", "sol", "wide"])
 
-    def test_catalog_harness_when_primary_absent_uses_only_supported_alternative(self) -> None:
-        # Given missing Hermes but an installed catalog-supported OpenCode.
+    def test_catalog_mapping_when_probed_is_the_requested_selector(self) -> None:
+        # Given every catalog model selected.
         write_json(self.config, config())
         self.fleet()
-        (self.bin / "hermes").unlink()
-        # When selecting the first installed catalog mapping.
+        # When probing.
         result = self.cli(["--json"])
-        # Then the alternative's exact provider/model selector is used without a retry engine.
+        # Then each run asks OpenCode for the catalog's exact provider/model pair, Sol included.
         report = mapping(json.loads(result.stdout))
-        row = mapping(mapping(report["models"])["fable51"])
-        self.assertEqual((row["harness"], row["requested"]), ("opencode", {
-            "provider": "amazon-bedrock", "model_id": "us.anthropic.claude-fable-5-1"}))
-        self.assertEqual(len(self.launches()), 4)
+        self.assertEqual(mapping(mapping(report["models"])["sol"])["requested"],
+                         {"provider": "openai", "model_id": "gpt-5.6-sol"})
+        runs = [sequence(launch["argv"]) for launch in self.launches() if sequence(launch["argv"])[1] == "run"]
+        self.assertEqual([argv[argv.index("-m") + 1] for argv in runs],
+                         [OPUS5, "amazon-bedrock/us.anthropic.claude-fable-5-1", "openai/gpt-5.6-sol"])
 
     def test_support_when_missing_or_corrupt_does_not_repair_from_decoys(self) -> None:
         self.fleet()
@@ -243,13 +281,13 @@ class PreflightTests(PreflightFixture):
                     path.write_bytes(original)
 
     def test_failure_when_sensitive_output_is_present_never_echoes_it(self) -> None:
-        for response in (Stub(json.dumps(dict(claude(), is_error=True, result=SENSITIVE)), stderr=SENSITIVE),
-                         Stub("", 7, SENSITIVE), Stub(SENSITIVE, stderr=SENSITIVE),
-                         Stub(json.dumps(dict(claude(), modelUsage={SENSITIVE: {"outputTokens": 1}})))):
+        error = {"type": "error", "sessionID": "ses_opus5", "error": {"name": "APIError", "message": SENSITIVE}}
+        for response in (Stub(jsonl([error]), stderr=SENSITIVE), Stub("", 7, SENSITIVE),
+                         Stub(SENSITIVE, stderr=SENSITIVE)):
             for args in ([], ["--json"]):
                 with self.subTest(response=response, args=args):
                     # Given credential-bearing provider output or diagnostics.
-                    self.stub("claude", response)
+                    self.fleet({OPUS5: response})
                     # When rendering either supported output mode.
                     result = self.cli(args)
                     # Then only safe categories escape the adapter.
@@ -261,12 +299,12 @@ class PreflightTests(PreflightFixture):
     def test_timeout_when_child_hangs_kills_and_reaps_it(self) -> None:
         # Given a real isolated executable that never completes.
         api = self.load_script("tk-test.py")
-        self.stub("claude", Stub(json.dumps(claude()), hang=True))
+        self.stub("opencode", Stub(jsonl(opencode()), hang=True))
         # When the deadline expires.
         code, output, _ = self.invoke(api, ["--json", "--timeout", "0.5"])
         # Then the result is a timeout and the owned child is already reaped.
         report = mapping(json.loads(output))
-        self.assertEqual((code, mapping(mapping(report["models"])["opus48"])["status"]), (1, "timeout"))
+        self.assertEqual((code, mapping(mapping(report["models"])["opus5"])["status"]), (1, "timeout"))
         pid = self.launches()[0]["pid"]
         assert isinstance(pid, int)
         with self.assertRaises(ChildProcessError):
@@ -275,7 +313,7 @@ class PreflightTests(PreflightFixture):
     def test_spawn_when_executable_disappears_reports_absence_without_retry(self) -> None:
         # Given an executable removed after availability was checked.
         api = self.load_script("tk-test.py")
-        executable = self.stub("claude", Stub(json.dumps(claude())))
+        executable = self.stub("opencode", self.answers())
 
         def vanished(name: str) -> str:
             executable.unlink()
@@ -285,23 +323,24 @@ class PreflightTests(PreflightFixture):
         with patch.object(api.shutil, "which", side_effect=vanished):
             code, output, _ = self.invoke(api, ["--json"])
         # Then no fallback model or second process is attempted.
-        row = mapping(mapping(mapping(json.loads(output))["models"])["opus48"])
+        row = mapping(mapping(mapping(json.loads(output))["models"])["opus5"])
         self.assertEqual((code, row["status"], self.launches()), (1, "not-installed", []))
 
     def test_process_failures_when_relocated_have_bounded_machine_readable_outcomes(self) -> None:
-        cases = [(Stub(json.dumps(claude()), 7), "unreachable"),
+        reply = jsonl(opencode(session="ses_opus5", message="msg_opus5"))
+        cases = [(Stub(reply, 7), "unreachable"),
                  (Stub("ÿ", encoding="latin-1"), "malformed"),
-                 (Stub(json.dumps(claude()) + "\ninvalid"), "malformed"),
-                 (Stub(json.dumps(claude()) + " " * 1_048_576), "malformed"),
-                 (Stub(json.dumps(claude()), hang=True), "timeout")]
+                 (Stub(reply + "invalid\n"), "malformed"),
+                 (Stub(reply + " " * 1_048_576), "malformed"),
+                 (Stub(reply, hang=True), "timeout")]
         for response, expected in cases:
             with self.subTest(status=expected, code=response.returncode):
                 # Given a failing, corrupt, oversized or unfinished real process.
-                self.stub("claude", response)
+                self.fleet({OPUS5: response})
                 # When running the relocated CLI, not an imported wrapper.
                 result = self.cli(["--json", "--timeout", "1"])
                 # Then output and completion failures are not pong successes.
-                row = mapping(mapping(mapping(json.loads(result.stdout))["models"])["opus48"])
+                row = mapping(mapping(mapping(json.loads(result.stdout))["models"])["opus5"])
                 self.assertEqual((result.returncode, row["status"]), (1, expected))
 
     def test_unsupported_last_catalog_mapping_when_present_prevents_every_launch(self) -> None:
@@ -309,7 +348,7 @@ class PreflightTests(PreflightFixture):
         self.fleet()
         catalog = self.catalog()
         mapping(mapping(catalog["models"])["sol"])["harnesses"] = [
-            {"harness": "sh", "provider": "openai-codex", "model_id": "gpt-5.6-sol"}]
+            {"harness": "sh", "provider": "openai", "model_id": "gpt-5.6-sol"}]
         write_json(self.skill / "references/models.json", catalog)
         # When validating all local assets before dispatch.
         result = self.cli(["--json"])
@@ -319,7 +358,7 @@ class PreflightTests(PreflightFixture):
 
     def test_legacy_config_when_complete_is_previewed_without_rewriting(self) -> None:
         # Given a supported legacy selection, not an empty default fleet.
-        write_json(self.config, {"models": {"plan": "opus48", "critical_path": "opus48", "review": "all"}})
+        write_json(self.config, {"models": {"plan": "opus5", "critical_path": "opus5", "review": "all"}})
         before = self.config.read_bytes()
         self.fleet()
         # When normalizing through the real CLI.

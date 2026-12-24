@@ -3,7 +3,6 @@ from __future__ import annotations
 from collections.abc import Sequence
 from contextlib import redirect_stdout
 from copy import deepcopy
-from dataclasses import replace
 import hashlib
 import io
 import json
@@ -21,7 +20,7 @@ import skill_scenarios as scenarios
 ROOT: Final = Path(__file__).resolve().parents[1]
 SCRIPT: Final = ROOT / "tests/skill_scenarios.py"
 FIXTURES: Final = ROOT / "tests/fixtures"
-DELEGATES: Final = "omo:ulw-plan omh:ultrawork/ulw-plan"
+DELEGATES: Final = "omo:ulw-plan"
 Route: TypeAlias = tuple[str, str, str | None, str | None, int]
 READY: Final[Route] = ("delegate", "compatible", "omo", "ulw-plan", 0)
 MISSING: Final[Route] = ("fallback", "peer_missing", "omo", "ulw-plan", 0)
@@ -116,7 +115,7 @@ class SkillScenarioTests(unittest.TestCase):
     def test_frontmatter_when_renamed_legacy_or_excluded(self) -> None:
         for body, error in ((SKILL.replace("name: tk-plan", "name: tk-renamed"), "must match directory"),
                             (SKILL.replace(DELEGATES, "none"), "thunderkit-delegates"),
-                            (SKILL.replace(DELEGATES, "omh:advisor/omh-ask"), "thunderkit-delegates"),
+                            (SKILL.replace(DELEGATES, "omo:ulw-research"), "thunderkit-delegates"),
                             (SKILL.replace(DELEGATES, "omc:plan"), "thunderkit-delegates"),
                             ('---\nname: tk-plan\ndescription: "Use when checking local contracts."\n'
                              'metadata:\n  thunderkit:\n    role: planner\n---\n', "frontmatter not migrated")):
@@ -192,20 +191,17 @@ class SkillScenarioTests(unittest.TestCase):
 
     def test_recipes_when_source_bindings_or_trust_are_denied(self) -> None:
         rows: tuple[tuple[str, str, Route], ...] = (
-            ("opencode_both_peers", "opencode", READY),
-            ("hermes_both_peers", "hermes", ("delegate", "compatible", "omh", "ultrawork/ulw-plan", 0)),
-            ("mixed_same_name", "hermes", ("fallback", "source_mismatch", "omh", "ultrawork/ulw-plan", 0)),
-            ("opencode_omo_full", "canonical", ("blocked", "model_mismatch", "omo", "ulw-plan", 1)),
+            # The host reports the canonical executors in another order, and another legacy executor.
+            ("opencode_omo_full", "canonical", ("blocked", "capability_missing", "omo", "ulw-plan", 1)),
             ("opencode_omo_full", "legacy", ("blocked", "model_mismatch", "omo", "ulw-plan", 1)),
             ("opencode_omo_legacy", "legacy_opencode", READY),
             ("peer_missing", "delegation_off", ("owned", "disabled", None, None, 0)),
-            ("hermes_omh_full", "omo_only", ("fallback", "unsupported_host", None, None, 0)),
+            ("unsupported_host", "opencode", ("fallback", "unsupported_host", None, None, 0)),
             ("opencode_omo_full", "owned", ("owned", "owned_policy", None, None, 0)),
             *((name, "opencode", ("fallback", "source_mismatch", "omo", "ulw-plan", 0))
               for name in ("tampered_peer", "self_hashed_tamper", "missing_companion")),
             ("missing_role", "opencode", ("blocked", "missing_evidence", "omo", "ulw-plan", 1)),
-            *((name, "opencode", ("blocked", "model_mismatch", "omo", "ulw-plan", 1))
-              for name in ("binding_mismatch", "wrong_host_bindings")),
+            ("binding_mismatch", "opencode", ("blocked", "model_mismatch", "omo", "ulw-plan", 1)),
         )
         for recipe, profile, expected in rows:
             with self.subTest(recipe=recipe, profile=profile):
@@ -217,15 +213,20 @@ class SkillScenarioTests(unittest.TestCase):
         self.ready["capabilities"] = "peer_missing"
         self.expect_failure("peer_missing")
 
-    def test_requested_choices_when_all_or_unmapped_are_preserved(self) -> None:
-        for profile, expected in (("opencode_all", READY), ("sol", ("blocked", "model_mismatch", "omo", "ulw-plan", 1))):
-            candidate = case("opencode_omo_full", expected, profile)
-            mapping(candidate["expect"])["requested_bindings"] = (
-                {"planner": "opus5", "executors": ["fable51", "opus5"], "reviewers": "all"} if profile == "opencode_all"
-                else {"planner": "sol", "executors": ["sol"], "reviewers": ["sol"]})
-            self.groups["happy"] = [candidate]
-            status, output = self.run_scenarios()
-            self.assertEqual(status, 0, output)
+    def test_requested_choices_when_all_or_sol_are_preserved(self) -> None:
+        # Sol binds through its OpenCode mapping; a host reporting other models than the selection is refused.
+        rows: tuple[tuple[str, str, Route], ...] = (
+            ("opencode_omo_full", "opencode_all", READY), ("opencode_omo_sol", "sol", READY),
+            ("opencode_omo_full", "sol", ("blocked", "model_mismatch", "omo", "ulw-plan", 1)))
+        for recipe, profile, expected in rows:
+            with self.subTest(recipe=recipe, profile=profile):
+                candidate = case(recipe, expected, profile)
+                mapping(candidate["expect"])["requested_bindings"] = (
+                    {"planner": "opus5", "executors": ["fable51", "opus5"], "reviewers": "all"} if profile == "opencode_all"
+                    else {"planner": "sol", "executors": ["sol"], "reviewers": ["sol"]})
+                self.groups["happy"] = [candidate]
+                status, output = self.run_scenarios()
+                self.assertEqual(status, 0, output)
 
     def test_configless_and_unknown_operation_results(self) -> None:
         for config, recipe, operation in ((None, None, None), ("opencode", None, None), ("opencode", "opencode_omo_full", "unknown")):
@@ -259,21 +260,27 @@ class SkillScenarioTests(unittest.TestCase):
         self.assertEqual(before, {path: path.read_bytes() for path in self.sandbox.rglob("*") if path.is_file()})
         self.assertEqual(originals, (library.configs, library.recipes, library.manifest))
 
-    def test_execution_when_task_home_or_consent_is_unproven(self) -> None:
+    def test_execution_when_delivery_consent_or_root_role_is_unproven(self) -> None:
         library = scenarios.FixtureLibrary.load(FIXTURES)
-        for index, (recipe, reason, mount) in enumerate((("hermes_omh_full", "compatible", True),
-                ("hermes_omh_full", "unsafe_runtime_home", False), ("hermes_omh_shared_home", "unsafe_runtime_home", True),
-                ("no_consents", "capability_missing", True), ("hermes_missing_role", "missing_evidence", True))):
-            with self.subTest(recipe=recipe, mount=mount):
+        for index, (recipe, reason) in enumerate((("opencode_omo_full", "compatible"), ("no_consents", "capability_missing"),
+                                                  ("missing_role", "missing_evidence"))):
+            with self.subTest(recipe=recipe):
                 root = self.sandbox / str(index)
                 root.mkdir()
-                profile = "opencode" if recipe == "no_consents" else "hermes"
-                prepared = library.prepare(root, scenarios.CaseInputs("tk-execute", "execute", profile, recipe))
-                if recipe == "hermes_omh_full":
-                    self.assertTrue(Path(text(mapping(read_json(root / "capabilities.json")["runtime_home"])["path"])).is_dir())
-                result, status = scenarios._resolver()(prepared if mount else replace(prepared, mountinfo=None))
+                prepared = library.prepare(root, scenarios.CaseInputs("tk-execute", "execute", "opencode", recipe))
+                self.assertIsNone(prepared.mountinfo)
+                result, status = scenarios._resolver()(prepared)
                 self.assertEqual((result["decision"], result["reason_code"], status),
                                  ("delegate", "compatible", 0) if reason == "compatible" else ("blocked", reason, 1))
+
+    def test_prepared_peer_installs_the_identity_package_under_node_modules(self) -> None:
+        library = scenarios.FixtureLibrary.load(FIXTURES)
+        library.prepare(self.sandbox, scenarios.CaseInputs("tk-plan", None, "opencode", "opencode_omo_full"))
+        peer = mapping(mapping(read_json(self.sandbox / "capabilities.json")["peers"])["omo"])
+        package = Path(text(peer["root"])) / "node_modules/oh-my-opencode"
+        self.assertEqual(read_json(package / "package.json"), {"name": "oh-my-opencode", "version": "1.0.0-fixture"})
+        self.assertEqual(mapping(mapping(peer["loaded_skills"])["ulw-plan"])["path"],
+                         str(package / "packages/shared-skills/skills/ulw-plan/SKILL.md"))
 
 
 if __name__ == "__main__":

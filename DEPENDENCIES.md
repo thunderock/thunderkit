@@ -1,186 +1,237 @@
-# Native workflow dependencies
+# Dependencies
 
-Thunderkit is a policy and interoperability layer, not a native runtime installer. It owns
-user-selected model classes, lifecycle routing, portable project context, independent
-cross-family review and completion gates. It can reuse compatible native implementations
-without copying their workflow bodies or running a second workflow owner.
+Thunderkit is an OpenCode 2 plugin with one runtime dependency, oh-my-openagent (OMO). One plugin
+entry loads Thunderkit's skills and runs OMO's OpenCode 1.x runtime through a bridge that Thunderkit
+owns. **Thunderkit is MIT; installing it installs oh-my-openagent under SUL-1.0.**
 
-The authoritative registry is [`skills/references/dependencies.json`](skills/references/dependencies.json).
-It records the required peer for each host, the release channel resolved at install time,
-source identity, the files each target loads, host constraints, and each skill's
-operation-specific targets and owned fallback. Installed versions and file digests live in the
-machine-local lock `.thunderkit/peers.lock.json`, which is never committed or packed.
+The registry [`skills/references/dependencies.json`](skills/references/dependencies.json) records the
+host and its dependency, the OMO skills each Thunderkit skill may delegate to, the files each of those
+targets loads, and each skill's owned fallback. What the bridge carries of OMO is recorded in
+`opencode/bridge/mapping.json`, and the `thunderkit_status` tool reports it.
 
-## Required peer per host
+## oh-my-openagent
 
-| Host | Required peer | Package | Channel | License | Upstream source |
-|---|---|---|---|---|---|
-| Hermes | OMH | `oh-my-hermes` | `latest` dist-tag | MIT | [rlaope/oh-my-hermes](https://github.com/rlaope/oh-my-hermes) |
-| OpenCode | OMO | `oh-my-openagent` | highest `5.x` `-beta.N` prerelease | SUL-1.0 | [code-yeongyu/oh-my-openagent](https://github.com/code-yeongyu/oh-my-openagent) |
-| Claude Code, Codex, Copilot, Gemini, Cursor, Windsurf | GSD | `get-shit-done-cc` | `latest` dist-tag | MIT | [gsd-build/get-shit-done](https://github.com/gsd-build/get-shit-done) |
+| Package | Version | License | Source |
+|---|---|---|---|
+| `oh-my-openagent` | exact pin in `package.json` `dependencies`: the npm `latest` Thunderkit tested | SUL-1.0 | [code-yeongyu/oh-my-openagent](https://github.com/code-yeongyu/oh-my-openagent) |
 
-No peer version is fixed in the repository. `thunderkit install` resolves each channel when you
-install, and the lock records the resolved version and the SHA-256 of every installed file the
-targets use (trust on first lock). OMC stays excluded. Read OMO's
-[license](https://raw.githubusercontent.com/code-yeongyu/oh-my-openagent/a5eb7c130cae64125f31de13adee083eccc5d004/LICENSE.md)
-before installing it.
+`oh-my-openagent` depends on `oh-my-opencode` at the identical version; the runtime and the skills
+ship in `oh-my-opencode`. Thunderkit ships none of OMO's files: your package manager fetches both from
+npm when OpenCode installs Thunderkit. Thunderkit follows OMO's `latest` dist-tag, never `beta`.
 
-Thunderkit's MIT license does not relicense either peer or confer commercial-use rights to
-OMO. Thunderkit does not redistribute the peer implementations; each upstream license applies.
+### License
 
-Each host has exactly one required peer. When it is missing, a skill stops and prints the
-peer's non-interactive install command instead of running an owned copy. On GSD hosts only
-project-free commands are targets (`gsd-debug`, `gsd-explore`); every other operation uses a thin
-Thunderkit-owned path, because GSD phase commands need a `.planning/` project. Even on a
-supported host, a target is conditional: a package present on disk is not necessarily loaded, compatible,
-model-bound, or verified. Each operation uses only its own declared target, never a same-named
-skill from a different source. A native installation on one host does not activate another.
+Thunderkit's MIT license covers Thunderkit only; it does not relicense OMO or grant rights OMO's
+license withholds. OMO's Sustainable Use License (SUL-1.0) lets you use or modify OMO only for your
+own internal business purposes or for non-commercial or personal use, and distribute it only free of
+charge for non-commercial purposes. Those limits apply to everyone who installs Thunderkit. Read OMO's
+`LICENSE.md` (in the installed `oh-my-opencode` package and in OMO's repository) before installing.
 
-## Runtime requirements
+### Telemetry
 
-| Surface | Requirement | Boundary |
-|---|---|---|
-| Thunderkit npm pointer: help, version, deps | Node ≥18 | Displays information; `deps` does not run peer commands |
-| Thunderkit install/list | Node ≥22.20.0 | Invokes the pinned `skills@1.7.0` distribution CLI |
-| Thunderkit local resolver/model helpers | Python ≥3.11 | Local validation; no native installer or model call |
-| OMH npm launcher | Node ≥18 | Separate from the Thunderkit distribution CLI requirement |
-| OMH packaged wheel | Python ≥3.11 | Required by the Python implementation behind the launcher |
-| GSD installer | Node ≥22.0.0 | Required by `get-shit-done-cc` |
-| OMO | Host-managed; runtime version not specified in the registry | Follow the upstream host requirements; no universal Node-only claim |
+Thunderkit leaves OMO's own telemetry at OMO's default: OMO reports a daily-active event to PostHog
+(`us.i.posthog.com`), identified by a hashed install or device id. Thunderkit itself sends no
+telemetry. To turn OMO's off, start OpenCode with `OMO_DISABLE_TELEMETRY=1` in its environment (OMO
+also honours `DO_NOT_TRACK=1`). Thunderkit's own tests run with `OMO_DISABLE_TELEMETRY=1`.
 
-`skills@1.7.0` is a distribution tool, **not a peer ecosystem**. The pointer's Node ≥18
-package requirement does not mean installation works on Node 18. Both install and list enforce
-the higher distribution boundary; list still delegates to that CLI even though it installs no
-skills. A distribution lock for individual skills does not install or restore native peers.
+## Install
 
-## Display information without native setup
+```sh
+opencode plugin add thunderkit@latest
+
+# the same command through Thunderkit's npm CLI
+npx thunderkit install
+```
+
+OpenCode's configuration then lists `"plugins": ["thunderkit@latest"]`. List only `thunderkit`: OMO
+comes with it. With `oh-my-openagent` listed as well, OMO's own OpenCode 2 entry loads beside the
+bridge without its runtime; `thunderkit_status` warns about it, and every agent, tool, command, skill
+and MCP server still appears once. Remove that entry.
+
+| Surface | Requirement |
+|---|---|
+| The plugin | OpenCode 2 (CI tests 2.6.6) |
+| The skills' local helpers (resolver, model configuration, preflight, recovery) | Python ≥3.11 |
+| `npx thunderkit` (install, list, deps, peers) | Node ≥18 |
+
+At start OpenCode installs the plugin and OMO, registers Thunderkit's skills, then loads OMO: its
+agents, tools, commands, skills and MCP servers. OMO's agents get OpenCode's default model and
+providers once OpenCode lists them, a moment after start; a prompt or one of OMO's commands sent before
+that waits for them (up to 10 seconds). OMO's default agent (Sisyphus) replaces the default agent you
+configured, because OpenCode 2 gives plugins no way to read your agent settings; choose another agent
+per session when you want one.
+
+### OMO's configuration
+
+OMO reads its own files, as on OpenCode 1.x: `~/.omo/omo.jsonc` (or the directory `OMO_HOME` names),
+then each `.omo/omo.jsonc` from the farthest ancestor of the project directory to the nearest. Settings
+OMO keeps for OpenCode only, such as `disabled_agents`, `disabled_hooks` and `disabled_mcps`, go under
+`"[opencode]"`; OMO rejects them at the top level:
+
+```jsonc
+{
+  "[opencode]": { "disabled_agents": ["oracle"] }
+}
+```
+
+### Display the dependency facts
 
 ```sh
 npx thunderkit deps
 npx thunderkit deps --json
+npx thunderkit peers --host opencode   # resolves OMO's npm latest; prints, never installs
 
 # Existing checkout: no npx package retrieval
 node bin/thunderkit.js deps --json
 ```
 
-JSON contains `schema_version` (2), `hosts`, `ecosystems`, `distribution_cli` and `note`. The peer records
-include manual hints, not results of probing the machine. `deps` never executes installation,
-activation, doctor, update or login commands. Running it is not evidence that a model answered
-or a native workflow ran. The `npx` form may retrieve Thunderkit itself if it is not cached.
+`deps` prints the registry's host and dependency records; it runs no installer, doctor or model.
+`npx thunderkit list` lists the skills the plugin registers.
 
-## Separately approved native setup
+## Staying on oh-my-openagent's latest
 
-Installing Thunderkit through `npx thunderkit install` or `skills@1.7.0` installs Thunderkit
-skills only. Native setup is an optional operator action, outside that installation. Review
-the pinned peer's requirements and license before making host configuration changes.
+Thunderkit pins the exact OMO release it tested. A scheduled workflow (`omo-follow.yml`, every 6
+hours) tests each new OMO `latest` with the offline suite, the bridge's end-to-end tests and the
+conformance check that every OMO surface has a state in the bridge's mapping. When every check passes,
+it commits the pin bump to `master` and dispatches the Release workflow, which publishes a Thunderkit
+patch release. When a check fails, it opens an issue with the failing checks and Thunderkit stays on
+its tested pin; a new OpenCode release that fails the bridge's end-to-end tests opens an issue too.
 
-### OMO
+OpenCode updates a `thunderkit@latest` entry on startup and every 24 hours and reloads it; if the new
+version fails to load, the previous one keeps running. So a new OMO `latest` reaches users within the
+job interval plus a day. OpenCode updates the plugin, not its dependencies: OMO moves only with a
+Thunderkit release. `opencode plugin check` reports a newer release and `opencode plugin update`
+installs it at once; an exact entry (`thunderkit@<version>`) stays pinned.
 
-The registry's exact installation hint is:
+OMO's own update checker stays off under the bridge, so the release Thunderkit pinned is the one that
+runs. When OMO's npm `latest` differs from the running release, `thunderkit_status` names both and
+says Thunderkit adopts the newer one only once the follow checks pass; it reports "latest unknown" when
+the registry does not answer within about 3 seconds.
 
-> Host-native opencode.json plugin pin: {"plugin":["oh-my-openagent@<resolved 5.x beta>"]}; Thunderkit never runs this installation.
+## The bridge
 
-This is an OpenCode plugin configuration hint, not an instruction to overwrite an existing
-configuration. OMO is required only on OpenCode; Codex uses GSD. Consult the upstream's
-host-specific instructions;
-until the loaded source and effective bindings are proven, the native route is unavailable.
+OMO is written for OpenCode 1.x's plugin API; OpenCode 2 runs plugins on a new one. The bridge loads
+OMO's runtime and carries each part of it to OpenCode 2:
 
-After operator-approved installation, activate/load the peer through the host's native
-mechanism. If a restart is needed, do it separately; loading a Thunderkit skill does not
-reconfigure an already running host. OMO skills load in-process from `dist/skills`, not through
-`npx skills`. Use the verified host skill tool (`skill(name=...)` / `$name`), not an invented
-ecosystem-prefixed slash command.
+- OMO sees OpenCode 1.19.6, the last 1.x release, whose plugin surface the bridge reproduces.
+- OMO's tools replace OpenCode's tools of the same name, as they did on 1.x: `glob`, `grep` and `skill`, and OMO's `task` replaces OpenCode 2's `subagent`. OMO's `goal` command replaces OpenCode's. The server log names each replacement.
+- Every tool the bridge registers is offered to the model directly, outside OpenCode's Code Mode.
+- OMO's own HTTP clients reach a loopback responder of the bridge that answers 404 to every route, so OMO falls back to what the bridge serves in-process; nothing of OMO's calls OpenCode 2's server.
+- Credentials come from OpenCode 2's providers, handed to OMO in memory as OpenCode 1.x did; the bridge never reads `auth.json` and writes no key to OMO's provider cache.
 
-The separately run doctor hint, copied from the registry:
+### What the bridge carries
 
-```sh
-bunx oh-my-openagent@<locked version> doctor
-```
+| OMO area | State | Notes |
+|---|---|---|
+| Agents (`config` hook) | partial | OMO's agents with their prompts, models, variants, permissions and settings, and its default agent; OMO never sees your own agent, command, MCP or skill entries |
+| Skills | bridged | OMO's bundled skills and the ones its configuration publishes, served by OMO's `skill` tool beside Thunderkit's |
+| Tools and `tool.definition` | bridged | OMO's tools, with `interactive_bash` when tmux is on `PATH` |
+| Tool hooks (`tool.execute.before`, `tool.execute.after`) | bridged | they act on OpenCode's own tools too; `read` keeps OpenCode 2's output layout (unavailable to OMO's read enhancer) |
+| Prompt and request hooks (`chat.message`, `chat.params`, `chat.headers`, system and message transforms) | bridged; `chat.message` partial | a model or variant switch applies within the session's provider only |
+| Events | bridged | OpenCode 2's events become the 1.x events OMO reads, sessions with their permission rules; message removals (reverts) are unavailable; 1.x's newer `session.next.*` events and `session.stop` are absent, as on 1.19.6, which does not publish them by default |
+| Session reads and prompts (`session.*` client calls) | bridged | answered from a transcript of the events since the server started |
+| Todos (`todowrite`, `todoread`, `session.todo`) | bridged | kept in Thunderkit's plugin storage per session and deleted with the session |
+| Commands (`command.execute.before`) | partial | OMO's commands are OpenCode commands; the hook runs for OMO's commands, not OpenCode's own |
+| MCP servers | bridged | your same-named server keeps your entry |
+| Subagents and background tasks | bridged | tmux child-session and team-mode panes are unavailable (OpenCode 2 has no `attach`) |
+| Toasts (`tui.showToast`) | bridged | shown by the terminal UI and written to the server log |
+| Compaction (`experimental.session.compacting`, `session.summarize`, autocontinue) | bridged; `session.summarize` and autocontinue partial | OpenCode compacts with the session's model |
+| Configuration read (`config.get`) | partial | answers only OpenCode's default model |
+| `model.list` | absent | OpenCode 1.19.6's plugin client had none either |
+| OMO's update checker | partial; self-update and model capabilities unavailable | off: the bridge writes OMO's provider cache from OpenCode's providers, and OMO neither updates itself nor refreshes its model capabilities |
 
-### OMH
+### Status
 
-The exact registry hint combines package installation with native setup:
+Ask the agent to run the `thunderkit_status` tool. It reports the OMO release the bridge runs (version
+and gitHead), the state of each OMO surface with its reason, warnings, every known difference from
+OpenCode 1.x, and what the bridge logged that you need to know: MCP servers, the loopback responder,
+prompts not sent, replaced tools and commands, and skills. With `{"section": "tools"}` it lists every
+tool OpenCode serves with a digest of its definition. The states:
 
-```sh
-npm install -g oh-my-hermes@latest && omh setup --full --yes --no-interactive --no-menubar --scope user
-```
+| State | Meaning |
+|---|---|
+| `bridged` | OpenCode 2 carries it the way OpenCode 1.19.6 did |
+| `partial` | carried, with the differences its reason names |
+| `unavailable` | OMO uses it and the bridge cannot carry it on OpenCode 2; the reason says what is lost |
+| `absent` | OpenCode 1.19.6 did not offer it either, so OMO takes its 1.19.6 path |
+| `unmapped` | a surface of the running OMO that the mapping does not name |
 
-The first command installs the launcher; the second performs user-scoped activation
-and configuration. These are explicit operator-approved side effects, never actions taken by
-Thunderkit's install or dependency display. Confirm the matching plugin and categorized skills
-are loaded in the actual Hermes process before attempting delegation.
+An unmapped surface is never dropped silently: status and the server log report it, and the
+conformance check that gates every pin bump fails on it. Status also warns when `oh-my-openagent` is
+listed as a plugin beside Thunderkit and when the running OMO is not the release the mapping describes.
 
-The separately run doctor hint is:
+### The project lock
 
-```sh
-omh doctor
-```
+Skills with an OMO target (tk-map, tk-research, tk-learn, tk-plan, tk-execute, tk-verify-work,
+tk-debug, tk-handoff) delegate only with a project lock that matches the OMO OpenCode loaded. The
+`thunderkit_lock` tool writes it:
 
-**`omh doctor` may record local state.** It is not a guaranteed read-only probe, and a successful
-doctor report alone does not prove a workflow's provenance, model bindings or completion.
+- Consent: the input is `{"consent": true}`, sent only once you agreed. Anything else writes nothing and answers why.
+- Where: `.thunderkit/peers.lock.json` in the project directory (the repository); outside a repository, in the directory OpenCode runs in. It creates `.thunderkit/` when missing.
+- What it records: OMO's package and version, the release's gitHead (taken from the registry when Thunderkit pinned it), the install root and the SHA-256 of every file of the OMO skills Thunderkit delegates to. A stale lock is replaced. The answer lists what it recorded; `notInstalled` names a delegated skill the install lacks.
+- Refusals: the installed OMO is not the version OpenCode loaded (restart OpenCode), its skills package is not the expected one, none of the delegated skills is installed, or the running release is not the one the bridge's mapping describes (its gitHead is unknown).
+- The lock is machine-local: it names this machine's install paths and digests. The tool does not add it to `.gitignore`; keep it out of commits yourself.
 
-The default skill root is `~/.omh/skills`, with identity in `~/.omh/manifest.json`. The provenance
-root is the bundle home containing both, not the skills subdirectory or a task's `HERMES_HOME`.
-Use categorized selectors such as `ultrawork/ulw-plan`; the shared required reference is
-`guide/omh-routing/references/skill-common-rail.md`. Missing or quarantined companions make a
-target unavailable; a known pathname does not authorize bypassing a scanner.
+Without a lock a skill's resolver falls back with `peer_unlocked`; with a stale one, with
+`version_mismatch`. Lock again, with consent, after Thunderkit updates.
 
-### GSD
+### Known differences from OpenCode 1.x
 
-The registry hint for Claude Code, Codex, Copilot and the other GSD hosts:
+`thunderkit_status` lists each of these under its own key.
 
-```sh
-npx get-shit-done-cc@latest --<runtime> --global
-```
-
-Pass the host runtime flag (for example `--claude`, `--codex` or `--copilot`) and a location
-flag; with both, the installer does not prompt. It writes `gsd-<name>/SKILL.md` skills and
-`gsd-file-manifest.json` into the host config directory. Thunderkit never runs it. GSD phase
-workflows expect a `.planning/` project, which Thunderkit ignores in git and npm; only commands
-that work without one are targets.
+- Models: a model you configure that models.dev does not know gets OpenCode 2's default limits (context 200000, output 32000) and capabilities (image input on), so OMO caps its agents on it at 32000 output tokens, counts preemptive compaction against 200000 and treats it as image-capable. Set the model's `limit` and `modalities` in OpenCode's configuration; that fixes OpenCode and OMO alike.
+- OMO's provider cache is written from OpenCode's providers and models after each start, one cache per user as on 1.x: the first start in a fresh environment runs without OMO's model filtering, later starts with it. OMO uses the model-capabilities snapshot its release bundles.
+- A command's agent and model stay on the session afterwards (OpenCode 2's own behaviour), and so does an agent switch from one of OMO's prompts. OpenCode's own configured commands that name one of OMO's agents cannot be held at start: sent in the first moment, they keep the model OpenCode resolved for that agent before OMO's configuration ran again.
+- OMO's `task` replaces `subagent`, and each `subagent` permission rule, yours included, is followed by the same rule for `task`, so your `subagent` rules govern OMO's `task`.
+- OpenCode's in-app browser plugin (`opencode.browser`) denies the `browser` skill to every agent, after your own permission rules, so OMO's `browser` skill answers "Permission denied" and a `permissions` rule cannot allow it. To use OMO's, turn that plugin off: `"plugins": ["thunderkit@latest", "-opencode.browser"]`.
+- OMO's `skill` tool also serves OpenCode 2's own skills without a file (`opencode`, `report`) by name, after the same permission check; its description lists only skills with a file, so a model learns of those from OpenCode's skill listing. OMO's skill wins a name clash.
+- OpenCode's `skill.use` and `mcp.use` policies apply to OMO's skills and MCP servers as to your own; OMO's built-in skills without a file are outside `skill.use`.
+- A stopped OMO tool call ends at once as an error: a tool that would have returned a partial result on stop loses it.
+- OMO's hooks read edit failures in 1.x wording (the model still reads OpenCode's own); other native output, such as `read`'s, keeps OpenCode 2's layout.
+- Commands: subtask commands are refused with a logged reason (none of OMO's is one by default); `@file` references in a command template are not attached (OpenCode 2's own runner does not attach them either); template shell commands run with `$SHELL`, else `/bin/sh`.
+- Subagents: for each finished OMO child session OpenCode 2 also sends its own `<background-result kind="subagent">` notice and wake, so the parent's model sees two messages per child. tmux child-session panes are unavailable; `interactive_bash` works.
+- MCP: a server in OMO's disabled list is absent from `opencode mcp list`, as on 1.x; define it as disabled in OpenCode's own configuration to see it listed as disabled. A server of the same name in your OpenCode configuration keeps your entry: OMO's disabled list no longer removes it, and servers OMO loads from plugins no longer override it.
+- Toasts: OMO's toasts show in the terminal UI and the server log. Toasts sent while no terminal UI listens are not replayed (the log keeps them); OpenCode shows one toast at a time, so toasts sent together replace each other; each terminal UI shows only its own project's toasts. The missing-folder `Skill load error` toasts come from OMO's own skill discovery.
+- Compaction: OpenCode 2 continues its own automatic compactions without asking OMO's autocontinue hook; an OMO agent's `compaction.model` is not applied, since OpenCode compacts with the session's model; OMO's `summarize` may return before the continued run ends; a prompt OMO's compacting hook sets in place of OpenCode's summary instruction is not used.
+- Sessions: OMO's session reads come from a transcript of the events since the server started, so `session_read` of an older session reports "Session not found"; `session_list` also lists OpenCode 1.x sessions left in OpenCode's data directory.
+- OMO reads OpenCode 1.x's `auth.json` from OpenCode's data directory while it starts (only which credential types it holds). OpenCode 2 keeps no such file; delete one 1.x left once you no longer use 1.x.
 
 ## Models remain the user's choice
 
-[`models.json`](skills/references/models.json) defines the supported mappings independently of
-the peer host matrix. The catalog currently declares:
+[`models.json`](skills/references/models.json) defines the model catalog. Every model runs through
+OpenCode, as the provider and model pair `opencode models` lists:
 
-| Model key | Family | Supported harness mappings |
+| Model key | Family | OpenCode provider and model |
 |---|---|---|
-| `opus48` | Anthropic | Claude, Hermes |
-| `opus5` | Anthropic | OpenCode, Hermes |
-| `fable51` | Anthropic | OpenCode, Hermes |
-| `sol` | OpenAI | Codex |
+| `fable51` | Anthropic | `amazon-bedrock` `us.anthropic.claude-fable-5-1` |
+| `opus5` | Anthropic | `amazon-bedrock` `us.anthropic.claude-opus-5` |
+| `sol` | OpenAI | `openai` `gpt-5.6-sol` |
 
-All other model/harness combinations are unsupported by this catalog, not guessed aliases.
-For example, GSD's Codex host entry does not make `opus48` a supported Codex model; OMH's Hermes
-entry does not make `sol` a supported Hermes model. A peer may therefore be usable for one
-operation but unable to represent an entire chosen model set for another.
+All other models are unsupported by this catalog, not guessed aliases. `opus48` left the catalog; a
+configuration that names it fails and names `opus5`, its replacement.
 
 The three required choices are `classes.planner` (one key), `classes.executors` (a nonempty
 unique list), and `classes.reviewers` (`"all"` or a nonempty unique list). No backend chooses
 these for the user. `"all"` considers every catalog model, including those outside the other
 classes; preflight reports unavailable optional candidates. Explicit selections must succeed,
 and responding reviewers must independently meet `review_families_min` (at least two).
-Three Anthropic variants are still one family, regardless of how many harnesses run them.
+Two Anthropic models are still one family.
 
-Native roles must honor the selected classes and supported effort settings through effective
-host configuration, not prompt labels. OMO `task()` has no model parameter; `load_skills`
-injects instructions, not model bindings. A host reconfiguration or restart remains an
-operator action, not proof that an existing root session switched models. Native internal
-critique is not automatically an independent cross-family review.
+Native roles must honor the selected classes through effective OpenCode configuration, not prompt
+labels. OMO `task()` has no model parameter; `load_skills` injects instructions, not model bindings.
+A configuration change or restart remains an operator action, not proof that an existing root session
+switched models. Native internal critique is not automatically an independent cross-family review.
 
 ## Fallback and ownership
 
 The resolver returns `delegate`, `owned`, `fallback`, or `blocked`. It validates configuration,
-operation, source identity, the locked version and required file bytes, capabilities, effective model bindings
-and safety boundaries before a native invocation. A successful resolver exit means a routing
-decision was computed, not that work completed.
+operation, source identity, the locked version and required file bytes, the OMO tools the bridge
+registered, effective model bindings and safety boundaries before a native invocation. A successful
+resolver exit means a routing decision was computed, not that work completed.
 
 - **Owned:** no target is declared, or `delegation: "off"` disables native invocation.
-- **Fallback:** a peer is missing, unsupported, mismatched or insufficiently evidenced, and
-  the skill's documented Thunderkit-owned procedure can meet the same constraints.
-- **Blocked:** no compliant procedure can honor explicit models, review families or safety
-  requirements. Report what is missing; never silently substitute a model or another ecosystem.
+- **Fallback:** the lock is missing or stale, OMO's files or tools do not match, or the evidence is insufficient, and the skill's documented Thunderkit-owned procedure can meet the same constraints.
+- **Blocked:** no compliant procedure can honor explicit models, review families or safety requirements. Report what is missing; never silently substitute a model.
 
 A bounded native component returns findings while Thunderkit owns the stage. A full planning
 or execution handoff has one native owner, retaining its native artifacts and approvals;
@@ -191,10 +242,7 @@ do not authorize duplicate execution or a competing fallback loop.
 
 OMO execution must honor an explicit no-push/no-PR/no-publish/no-merge-to-master boundary and
 stop at verified commits on the named feature branch; omitting delivery flags alone is not
-enough. OMH execution requires the actual parent process and child dispatcher to share the
-same existing task-owned local-disk `HERMES_HOME` inside the project, with the matching plugin.
-Thunderkit does not mutate a shared Hermes home or copy credentials into the project to make
-that route ready. See the [delegation contract](skills/references/delegation.md) for full gates.
+enough. See the [delegation contract](skills/references/delegation.md) for full gates.
 
 ## Recovery and checkpoint connections
 
@@ -258,16 +306,12 @@ authority after the captured commit's review/test and ownership gates. Never sav
 that grant. Ref-event capture and reachable-history reconciliation do not prove preservation of
 transient unreachable commits; real storage durability and host cadence need separate evidence.
 
-## Context cost and standalone skills
+## Context cost and skill payloads
 
-The OMH full profile installs **123 skills**; core installs **10**, according to the
-registry. The provided setup hint selects full. These counts are not token-cost measurements:
-host discovery, loaded instructions, tools and companion references affect context usage.
-OMO also loads native instructions in-process; a small Thunderkit wrapper does not guarantee
-a small total prompt or low runtime cost. No numeric OMO context budget is specified here.
+OMO loads its agents' prompts, tools and skills in-process, so a small Thunderkit skill does not
+guarantee a small total prompt or a low runtime cost; no numeric context budget is specified here.
+Discovery, loaded instructions, tools and companion references all affect context usage.
 
-Standalone Thunderkit skills carry local copies of their owned references and helpers, not
-any upstream catalog. Installing one does not install its sibling `tk-*` stages or native
-peers. Missing siblings are named as unavailable rather than read through guessed paths or
-installed implicitly. Keep project context committed as described in the
-[README](README.md#project-memory--thunderkit); changing hosts still requires fresh qualification.
+Each Thunderkit skill carries local copies of its owned references and helpers, not any upstream
+catalog, so it runs from its own directory in the installed package. Keep project context committed
+as described in the [README](README.md#project-memory--thunderkit).

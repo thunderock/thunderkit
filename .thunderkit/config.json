@@ -1,14 +1,14 @@
 {
   "schema_version": 2,
   "classes": {
-    "planner": "opus48",
-    "executors": ["opus48", "opus5", "fable51"],
-    "reviewers": ["opus48", "opus5", "fable51", "sol"]
+    "planner": "opus5",
+    "executors": ["opus5", "fable51"],
+    "reviewers": ["opus5", "fable51", "sol"]
   },
   "review_families_min": 2,
   "max_layers": 3,
   "frozen_paths": ["LICENSE"],
-  "ecosystems": ["omo", "omh", "gsd"],
+  "ecosystems": ["omo"],
   "delegation": "auto",
-  "decided_at": "2026-09-04"
+  "decided_at": "2026-12-22"
 }

@@ -36,7 +36,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import StrEnum
 import json
-from math import ceil, isfinite
+from math import isfinite
 import re
 from typing import Final, Literal, TypeAlias, assert_never
 
@@ -47,9 +47,6 @@ PING: Final = &quot;Reply with exactly one word: pong&quot;
 
 
 class Harness(StrEnum):
-    CLAUDE = &quot;claude&quot;
-    CODEX = &quot;codex&quot;
-    HERMES = &quot;hermes&quot;
     OPENCODE = &quot;opencode&quot;
 
 
@@ -67,13 +64,14 @@ class Outcome:
     reason_code: str
     observed_models: tuple[str, ...] = ()
     session_id: str | None = None
+    message_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class Reply:
     text: str
     session: JsonValue
-    models: tuple[str, ...] = ()
+    message: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,103 +116,26 @@ def _finite(number: str) -&gt; float:
     return value
 
 
-def command(wire: Wire, timeout: float) -&gt; list[str]:
+def _json(chunk: str) -&gt; JsonObject:
+    return mapping(json.loads(chunk, object_pairs_hook=_pairs, parse_constant=_finite, parse_float=_finite))
+
+
+def command(wire: Wire) -&gt; list[str]:
+    &quot;&quot;&quot;A private server (--standalone) keeps the probe and its model call inside the probe&#x27;s process group.&quot;&quot;&quot;
     match wire.harness:
-        case Harness.CLAUDE:
-            return [&quot;claude&quot;, &quot;-p&quot;, PING, &quot;--model&quot;, wire.model_id, &quot;--output-format&quot;, &quot;json&quot;, &quot;--tools&quot;, &quot;&quot;, &quot;--max-turns&quot;, &quot;1&quot;]
-        case Harness.CODEX:
-            return [&quot;codex&quot;, &quot;exec&quot;, &quot;--json&quot;, &quot;--skip-git-repo-check&quot;, &quot;--sandbox&quot;, &quot;read-only&quot;, &quot;-m&quot;, wire.model_id, PING]
-        case Harness.HERMES:
-            return [&quot;hermes&quot;, &quot;chat&quot;, &quot;-q&quot;, PING, &quot;--oneshot&quot;, &quot;--format&quot;, &quot;stream-json&quot;, &quot;--provider&quot;, wire.provider,
-                    &quot;-m&quot;, wire.model_id, &quot;--max-turns&quot;, &quot;1&quot;, &quot;--run-budget&quot;, str(ceil(timeout)), &quot;--source&quot;, &quot;tool&quot;]
         case Harness.OPENCODE:
-            return [&quot;opencode&quot;, &quot;run&quot;, &quot;--format&quot;, &quot;json&quot;, &quot;-m&quot;, f&quot;{wire.provider}/{wire.model_id}&quot;, PING]
+            return [&quot;opencode&quot;, &quot;run&quot;, &quot;--standalone&quot;, &quot;--format&quot;, &quot;json&quot;, &quot;-m&quot;, f&quot;{wire.provider}/{wire.model_id}&quot;, PING]
         case unreachable:
             assert_never(unreachable)
 
 
-def _session(harness: Harness, value: JsonValue) -&gt; str | None:
-    pattern = {Harness.CLAUDE: r&quot;[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}&quot;,
-               Harness.CODEX: r&quot;[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}&quot;,
-               Harness.HERMES: r&quot;[A-Za-z0-9][A-Za-z0-9_-]{0,127}&quot;, Harness.OPENCODE: r&quot;ses_[A-Za-z0-9]{1,128}&quot;}
-    return value if isinstance(value, str) and re.fullmatch(pattern[harness], value) else None
+def export_command(session_id: str) -&gt; list[str]:
+    &quot;&quot;&quot;Read the session&#x27;s own record of the model behind each message; --sanitize redacts the transcript.&quot;&quot;&quot;
+    return [&quot;opencode&quot;, &quot;session&quot;, &quot;export&quot;, &quot;--sanitize&quot;, &quot;--standalone&quot;, session_id]
 
 
-def _claude(record: JsonObject) -&gt; Reply:
-    if record[&quot;type&quot;] != &quot;result&quot; or type(record.get(&quot;is_error&quot;)) is not bool:
-        raise ProtocolError()
-    if record[&quot;is_error&quot;] or text(record.get(&quot;subtype&quot;)) != &quot;success&quot; or record.get(&quot;errors&quot;):
-        raise ProtocolError(&quot;terminal_error&quot;)
-    models = tuple(model for model, usage in mapping(record.get(&quot;modelUsage&quot;, {})).items()
-                   if integer(mapping(usage).get(&quot;outputTokens&quot;)) &gt; 0)
-    return Reply(text(record.get(&quot;result&quot;)), record.get(&quot;session_id&quot;), models)
-
-
-def _codex(events: list[JsonObject]) -&gt; Reply:
-    if any(event[&quot;type&quot;] == &quot;turn.failed&quot; for event in events) or events[-1][&quot;type&quot;] == &quot;error&quot;:
-        raise ProtocolError(&quot;terminal_error&quot;)
-    if events[0][&quot;type&quot;] != &quot;thread.started&quot;:
-        raise ProtocolError()
-    session = text(events[0].get(&quot;thread_id&quot;))
-    active, completed, answer = False, False, &quot;&quot;
-    for event in events[1:]:
-        match event[&quot;type&quot;]:
-            case &quot;turn.started&quot;:
-                if active or completed:
-                    raise ProtocolError()
-                active = True
-            case &quot;turn.completed&quot;:
-                if not active or completed:
-                    raise ProtocolError()
-                mapping(event.get(&quot;usage&quot;))
-                active, completed = False, True
-            case &quot;error&quot;:
-                text(event.get(&quot;message&quot;))
-                if not active:
-                    raise ProtocolError(&quot;terminal_error&quot;)
-            case &quot;item.started&quot; | &quot;item.updated&quot; | &quot;item.completed&quot;:
-                if not active:
-                    raise ProtocolError()
-                item = mapping(event.get(&quot;item&quot;))
-                match text(item.get(&quot;type&quot;)):
-                    case &quot;agent_message&quot;:
-                        content = text(item.get(&quot;text&quot;))
-                        if event[&quot;type&quot;] == &quot;item.completed&quot;:
-                            answer = content
-                    case &quot;reasoning&quot;:
-                        text(item.get(&quot;text&quot;))
-                    case &quot;error&quot;:
-                        if text(item.get(&quot;message&quot;)).casefold().startswith(&quot;model rerouted:&quot;):
-                            raise ProtocolError(&quot;model_mismatch&quot;)
-                    case &quot;command_execution&quot; | &quot;mcp_tool_call&quot; | &quot;web_search&quot; | &quot;todo_list&quot;:
-                        raise ProtocolError(&quot;tool_activity&quot;)
-                    case _:
-                        raise ProtocolError()
-            case _:
-                raise ProtocolError()
-    if not completed or not answer:
-        raise ProtocolError(&quot;missing_completion&quot;)
-    return Reply(answer, session)
-
-
-def _hermes(events: list[JsonObject]) -&gt; Reply:
-    terminal = events[-1]
-    if any(event[&quot;type&quot;] in (&quot;tool_use&quot;, &quot;tool_result&quot;) for event in events):
-        raise ProtocolError(&quot;tool_activity&quot;)
-    if any(event[&quot;type&quot;] == &quot;result&quot; and (integer(event.get(&quot;exit_code&quot;)) != 0 or event.get(&quot;error&quot;)) for event in events):
-        raise ProtocolError(&quot;terminal_error&quot;)
-    if events[0][&quot;type&quot;] != &quot;system&quot; or events[0].get(&quot;subtype&quot;) != &quot;init&quot;:
-        raise ProtocolError()
-    text(events[0].get(&quot;model&quot;))
-    if terminal[&quot;type&quot;] != &quot;result&quot;:
-        raise ProtocolError(&quot;missing_completion&quot;)
-    for event in events[1:-1]:
-        if event[&quot;type&quot;] != &quot;text&quot;:
-            raise ProtocolError()
-        text(event.get(&quot;text&quot;))
-    if terminal.get(&quot;session_id&quot;) != events[0].get(&quot;session_id&quot;):
-        raise ProtocolError()
-    return Reply(text(terminal.get(&quot;text&quot;)), terminal.get(&quot;session_id&quot;))
+def _session(value: JsonValue) -&gt; str | None:
+    return value if isinstance(value, str) and re.fullmatch(r&quot;ses_[A-Za-z0-9]{1,128}&quot;, value) else None
 
 
 def _opencode(events: list[JsonObject]) -&gt; Reply:
@@ -252,40 +173,54 @@ def _opencode(events: list[JsonObject]) -&gt; Reply:
                 raise ProtocolError()
     if not completed or not answer:
         raise ProtocolError(&quot;missing_completion&quot;)
-    return Reply(answer, session)
+    return Reply(answer, session, message)
 
 
 def decode(wire: Wire, output: str) -&gt; Outcome:
+    &quot;&quot;&quot;Judge the run&#x27;s JSON events; a completed pong stays unverified until identify() reads the export.&quot;&quot;&quot;
     try:
-        chunks = [output] if wire.harness == Harness.CLAUDE else output.splitlines()
-        events = [mapping(json.loads(chunk, object_pairs_hook=_pairs, parse_constant=_finite, parse_float=_finite))
-                  for chunk in chunks]
+        events = [_json(chunk) for chunk in output.splitlines()]
         if not events or any(not text(event.get(&quot;type&quot;)) for event in events):
             raise ProtocolError()
         match wire.harness:
-            case Harness.CLAUDE:
-                reply = _claude(events[0])
-            case Harness.CODEX:
-                reply = _codex(events)
-            case Harness.HERMES:
-                reply = _hermes(events)
             case Harness.OPENCODE:
                 reply = _opencode(events)
             case unreachable:
                 assert_never(unreachable)
-        session = _session(wire.harness, reply.session)
-        if reply.models and reply.models != (wire.model_id,):
-            return Outcome(wire, &quot;substituted&quot;, &quot;model_mismatch&quot;, reply.models, session)
+        session = _session(reply.session)
         if reply.text.strip().casefold() != &quot;pong&quot;:
-            return Outcome(wire, &quot;unreachable&quot;, &quot;unexpected_response&quot;, reply.models, session)
-        if not reply.models:
-            return Outcome(wire, &quot;unverified&quot;, &quot;identity_unavailable&quot;, session_id=session)
-        return Outcome(wire, &quot;reachable&quot;, &quot;verified&quot;, reply.models, session)
+            return Outcome(wire, &quot;unreachable&quot;, &quot;unexpected_response&quot;, session_id=session)
+        return Outcome(wire, &quot;unverified&quot;, &quot;identity_unavailable&quot;, session_id=session, message_id=reply.message)
     except ProtocolError as exc:
-        statuses: dict[str, Status] = {&quot;malformed&quot;: &quot;malformed&quot;, &quot;model_mismatch&quot;: &quot;substituted&quot;}
-        return Outcome(wire, statuses.get(exc.reason_code, &quot;unreachable&quot;), exc.reason_code)
+        return Outcome(wire, &quot;malformed&quot; if exc.reason_code == &quot;malformed&quot; else &quot;unreachable&quot;, exc.reason_code)
     except (ValueError, RecursionError):
         return Outcome(wire, &quot;malformed&quot;, &quot;malformed&quot;)
+
+
+def identify(outcome: Outcome, export: str) -&gt; Outcome:
+    &quot;&quot;&quot;Compare the model OpenCode recorded for the replying message with the requested provider/model.
+
+    The record is OpenCode&#x27;s own: a provider that serves another model under the requested id is not visible.
+    Anything short of one matching assistant message in the same session leaves the reply unverified.
+    &quot;&quot;&quot;
+    wire, session, message = outcome.wire, outcome.session_id, outcome.message_id
+    try:
+        document = _json(export)
+        if session is None or message is None or text(mapping(document.get(&quot;info&quot;)).get(&quot;id&quot;)) != session:
+            return outcome
+        messages = document.get(&quot;messages&quot;)
+        if not isinstance(messages, list):
+            return outcome
+        matches = [mapping(item) for item in messages if isinstance(item, dict) and item.get(&quot;id&quot;) == message]
+        if len(matches) != 1 or matches[0].get(&quot;type&quot;) != &quot;assistant&quot;:
+            return outcome
+        model = mapping(matches[0].get(&quot;model&quot;))
+        provider, model_id = text(model.get(&quot;providerID&quot;)), text(model.get(&quot;id&quot;))
+    except (ValueError, RecursionError):
+        return outcome
+    if (provider, model_id) != (wire.provider, wire.model_id):
+        return Outcome(wire, &quot;substituted&quot;, &quot;model_mismatch&quot;, (model_id,), session, message)
+    return Outcome(wire, &quot;reachable&quot;, &quot;verified&quot;, (model_id,), session, message)
 </code></pre>
 <footer>Generated from <code>skills/*/SKILL.md</code> — do not edit by hand. MIT.</footer>
 </div></body></html>

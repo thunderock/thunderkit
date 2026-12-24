@@ -55,20 +55,6 @@
         }
       },
       {
-        "name": "compatible hermes host stays owned",
-        "operation": "validate",
-        "config": "hermes",
-        "capabilities": "hermes_omh_full",
-        "expect": {
-          "decision": "owned",
-          "reason_code": "owned_policy",
-          "target_ecosystem": null,
-          "target_selector": null,
-          "exit": 0
-        },
-        "sections": ["Delegation", "Fallback"]
-      },
-      {
         "name": "delegation off still owned",
         "operation": "validate",
         "config": "delegation_off",
@@ -144,7 +130,7 @@
       {
         "name": "missing peer evidence ignored",
         "operation": "validate",
-        "config": "hermes",
+        "config": "opencode",
         "capabilities": "peer_missing",
         "expect": {
           "decision": "owned",

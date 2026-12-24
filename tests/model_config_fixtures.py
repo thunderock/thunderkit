@@ -25,18 +25,18 @@ CATALOG: Final[JsonObject] = {
               "family": family, "harnesses": [
                   {"harness": harness, "provider": provider, "model_id": model_id}]}
         for key, label, provider, model_id, family, harness in (
-            ("opus48", "Opus 4.8", "anthropic", "claude-opus-4-8", "anthropic", "claude"),
-            ("opus5", "Opus 5", "bedrock", "us.anthropic.claude-opus-5", "anthropic", "hermes"),
-            ("fable51", "Fable 5.1", "bedrock", "us.anthropic.claude-fable-5-1", "anthropic", "hermes"),
-            ("sol", "Sol", "openai-codex", "gpt-5.6-sol", "openai", "codex"),
+            ("opus5", "Opus 5", "amazon-bedrock", "us.anthropic.claude-opus-5", "anthropic", "opencode"),
+            ("fable51", "Fable 5.1", "amazon-bedrock", "us.anthropic.claude-fable-5-1", "anthropic", "opencode"),
+            ("sol", "Sol", "openai", "gpt-5.6-sol", "openai", "opencode"),
         )
     },
-    "classes": {"planner": "opus48", "executors": ["opus48"], "reviewers": "all"},
+    "retired": {"opus48": "opus5"},
+    "classes": {"planner": "opus5", "executors": ["opus5"], "reviewers": "all"},
     "families_min_default": 2,
 }
 LIVE: Final[JsonObject] = {
-    "classes": {"planner": "opus48", "executors": ["opus48", "opus5", "fable51"],
-                "reviewers": ["opus48", "opus5", "fable51", "sol"]},
+    "classes": {"planner": "opus5", "executors": ["opus5", "fable51"],
+                "reviewers": ["opus5", "fable51", "sol"]},
     "review_families_min": 2, "max_layers": 3, "frozen_paths": ["LICENSE"],
     "decided_at": "2026-09-04",
 }

@@ -6,7 +6,7 @@
         "name": "compatible opencode planner",
         "operation": "plan",
         "config": "opencode",
-        "capabilities": "opencode_both_peers",
+        "capabilities": "opencode_omo_full",
         "expect": {
           "decision": "delegate",
           "reason_code": "compatible",
@@ -24,24 +24,9 @@
         "frontmatter": {
           "thunderkit-role": "planner",
           "thunderkit-tier": "workflow",
-          "thunderkit-delegates": "omo:ulw-plan omh:ultrawork/ulw-plan",
+          "thunderkit-delegates": "omo:ulw-plan",
           "thunderkit-contract": "1"
         }
-      },
-      {
-        "name": "compatible hermes planner",
-        "operation": null,
-        "config": "hermes",
-        "capabilities": "hermes_both_peers",
-        "expect": {
-          "decision": "delegate",
-          "reason_code": "compatible",
-          "target_ecosystem": "omh",
-          "target_selector": "ultrawork/ulw-plan",
-          "target_mode": "handoff",
-          "exit": 0
-        },
-        "sections": ["Delegation", "Fallback"]
       },
       {
         "name": "delegation disabled",

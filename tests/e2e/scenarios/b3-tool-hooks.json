@@ -1,0 +1,26 @@
+{
+  "agent": "build",
+  "prompt": "Rewrite the notes, check the repository, then read the example in sub/.",
+  "files": {
+    "notes.txt": "Original notes\n",
+    "sub/x.txt": "x content\n",
+    "sub/README.md": "# Sub directory\n\nThe files under sub/ are examples.\n"
+  },
+  "replies": [
+    { "tool": "write", "input": { "path": "notes.txt", "content": "Rewritten notes\n" } },
+    { "tool": "shell", "input": { "command": "echo \"plain: GCM_INTERACTIVE=[$GCM_INTERACTIVE]\"" } },
+    { "tool": "shell", "input": { "command": "git status --short && echo \"git: GCM_INTERACTIVE=[$GCM_INTERACTIVE]\"" } },
+    { "tool": "read", "input": { "path": "sub/x.txt" } },
+    { "text": "Done." }
+  ],
+  "stop": {
+    "agent": "Sisyphus-Junior",
+    "pipe": "pipe",
+    "prompt": "Search the pipe for a word.",
+    "next": "Carry on.",
+    "replies": [
+      { "tool": "grep", "input": { "pattern": "never", "path": "pipe" } },
+      { "text": "The search was stopped." }
+    ]
+  }
+}

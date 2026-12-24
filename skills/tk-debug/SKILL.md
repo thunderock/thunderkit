@@ -1,11 +1,11 @@
 ---
 name: tk-debug
 description: "Use when a lane fails, behavior is wrong or a crash has no obvious cause: preserve symptoms, falsifiable hypotheses, executed probes, a demonstrated root cause and a minimal fix with failing-before/passing-after regression evidence. Separates native investigation advice from executed debugging."
-compatibility: "Python 3.11+ standard library for the bundled resolver; supported channels bound to selected planner and executors, plus the tools needed by each probe. Optional pinned OMO on OpenCode/Codex or OMH on Hermes; OMH requires Node 18+ and Python 3.11+. No automatic debugger installation or host reconfiguration."
+compatibility: "Python 3.11+ standard library for the bundled resolver; channels bound to the selected planner and executors, plus the tools each probe needs. Optional handoff to oh-my-openagent's debugging inside OpenCode 2 through Thunderkit's plugin, which needs the OMO tools it calls and the project's OMO lock. No automatic debugger installation or host reconfiguration."
 metadata:
   thunderkit-role: "debug"
   thunderkit-tier: "verify"
-  thunderkit-delegates: "omo:debugging omh:reviewer/omh-native-debugging gsd:gsd-debug"
+  thunderkit-delegates: "omo:debugging"
   thunderkit-contract: "1"
 ---
 
@@ -20,8 +20,9 @@ Keep a resumable debug record; an investigation plan is not an executed investig
 Default to **`general`**. Select **`native-fault`** explicitly only for genuine native crashes:
 segfaults, native extensions or FFI failures requiring native symbols, stack inspection or DAP.
 A business-logic error, wrong response or ordinary failed test is not a native fault. If an
-explicit native-fault request does not fit, report the scope mismatch before invoking anything;
-correct the classification to general rather than borrowing the OMH component to fill a gap.
+explicit native-fault request does not fit, report the scope mismatch before invoking anything
+and correct the classification to general. Both operations resolve to the same OMO target: the
+operation records the scope, it does not select another owner.
 
 Use **planner** for hypotheses and root-cause reasoning; use **executors** for running probes,
 instrumentation, reproductions, applying the fix and regression commands. Validate all three
@@ -29,7 +30,7 @@ class selections through this skill's [config contract](references/config.schema
 [model roster](references/model-roster.md), including on owned routes or with delegation off.
 Preserve the single planner, ordered plural selections, literal reviewers `"all"`, frozen paths
 and review-family policy. Missing choices are not defaults; a valid legacy preview is not
-permission to rewrite config. The `reviewer/` category of an OMH skill does not change its class.
+permission to rewrite config.
 
 Prove a supported channel's actual binding for every class it uses, including the owner/root.
 Record the selected catalog member, effective host descriptor, provider/model and supported
@@ -55,34 +56,35 @@ repository under investigation, not the skill installation or an incidental shel
 Resolve only its own `references/` and `scripts/`; missing local assets block routing rather
 than triggering a parent-directory or sibling-installation search.
 
-For enabled native candidates, collect current loaded-source and effective-binding evidence
+For enabled delegation, collect current loaded-source, tool and effective-binding evidence
 without credentials or configuration changes. Set `CAPABILITIES_PATH` to that explicit file
-inside the project and `OPERATION` to the validated general or native-fault selection:
+inside the project, listing only the tools this OpenCode session offers, and `OPERATION` to the
+validated general or native-fault selection. Pass the project's OMO lock as the OMO lock
+section below describes:
 
 ```sh
 python3 "$SKILL_ROOT/scripts/tk-resolve.py" --skill tk-debug --operation "$OPERATION" \
   --project-root "$PROJECT_ROOT" --config "$PROJECT_ROOT/.thunderkit/config.json" \
-  --capabilities "$CAPABILITIES_PATH" --json
+  --capabilities "$CAPABILITIES_PATH" --lock "$PROJECT_ROOT/.thunderkit/peers.lock.json" --json
 ```
 
-Config and capability files must resolve inside the actual project, without traversal or
-symlink escape. With delegation off or no enabled ecosystems, omit capabilities and perform
-no native discovery, loading, routing, doctor or installer calls. Config remains required.
+Config, capability and lock files must resolve inside the actual project, without traversal or
+symlink escape. With delegation off or no enabled ecosystems, omit capabilities and the lock and
+perform no native discovery, loading, routing or installer calls. Config remains required.
 
-| Qualified target | Host | Operation | Mode | Registry requirements |
-|---|---|---|---|---|
-| `omo:debugging` | OpenCode or Codex | general, native-fault | handoff | `tool:skill`, `model-binding:planner` |
-| `omh:reviewer/omh-native-debugging` | Hermes | native-fault only | component | `tool:skill`, `model-binding:planner` |
+| Qualified target | Operation | Mode | Registry requirements |
+|---|---|---|---|
+| `omo:debugging` | general, native-fault | handoff | `tool:skill`, `tool:task`, `model-binding:planner` |
 
-These are source-qualified addresses, not slash commands. Invoke only the verified host
-selector after package/version/source, loaded entrypoint and every required file's real bytes
-match the pinned registry. OMO uses `oh-my-openagent@5.0.0-beta.81`; its entire declared debugging
-reference/script tree is required. OMH uses `oh-my-hermes@2.0.3`, categorized selector
-`reviewer/omh-native-debugging` and canonical identity `native-debugging`; its native-debug-loop
-reference and categorized shared rail must both match. Its provenance root contains
-`manifest.json` and `skills/`, not just the skills directory or a task's Hermes home.
-An installed package, same-name file, quarantined companion, self-reported hash or `ready` flag
-is not proof. Never install, render peer code or change host/provider/auth configuration to qualify it.
+OpenCode 2 is the only host and oh-my-openagent (OMO) the only peer: installing Thunderkit's
+plugin installs OMO at the version Thunderkit pins, and the plugin runs it through its bridge.
+OpenCode lists OMO's `task` tool only once the bridge has registered it; without it the route is
+`fallback` / `capability_missing` and the owned loop runs. The address identifies a source, not
+a slash command: load only the verified selector `debugging` through OMO's `skill` tool, after
+the package/version, loaded entrypoint and every required file's real bytes match the registry
+and the lock. OMO's entire declared `debugging` reference and script tree is required.
+An installed package, same-name file, self-reported hash or `ready` flag is not proof. Never
+install, render peer code or change host/provider/auth configuration to qualify it.
 
 Keep the resolver record unchanged: `schema_version`, `skill`, `operation`, `decision`,
 `reason_code`, `detail`, `target`, `bindings`, `runtime_home`, `evidence_paths`. Exit 0 means
@@ -91,6 +93,32 @@ is exit 2. Only `delegate/compatible` admits a native candidate, subject to the 
 scope, role, permission and ownership gates below. Record later invocation failures separately;
 never rewrite a compatible routing reason to explain a failed run. A corrected input produces
 a new record without overwriting the earlier decision.
+
+## OMO lock
+
+The resolver trusts OMO's files only through the project's lock, `.thunderkit/peers.lock.json`:
+the OMO version the bridge loaded, its `gitHead` and the SHA-256 of each skill file
+([delegation.md](references/delegation.md) has the schema). The lock is machine-local; never
+commit it. When the lock exists, every resolver call that passes `--capabilities` also passes
+`--lock "$PROJECT_ROOT/.thunderkit/peers.lock.json"`. The lock needs writing when it is:
+
+- **Missing**: the file does not exist. Do not pass its path, which the resolver refuses
+  (`blocked` / `invalid_config`).
+- **Stale**: the resolver returned `fallback` / `version_mismatch` (OMO changed since the lock
+  was written), or `fallback` / `peer_unlocked` although the lock was passed (it does not cover
+  every file the target needs, or it names a host or peer the registry no longer pairs).
+
+Then ask the user one question, as [asking.md](references/asking.md) describes: may Thunderkit
+record the OMO it has loaded as this project's lock? With consent, call the bridge's
+`thunderkit_lock` tool with `{ "consent": true }`; it writes the lock, and nothing is written
+without that input. Then resolve again with `--lock`, once. Without consent, in a
+non-interactive run, or when OpenCode lists no `thunderkit_lock` tool, write nothing and keep
+the `fallback` route: a stale lock keeps its reason, and a missing lock resolves without
+`--lock` to `peer_unlocked`. Then run the owned loop.
+
+`source_mismatch` is not a stale lock: the bytes OMO loaded differ from the bytes the lock
+recorded for that version. Never re-lock to clear it, which would trust the changed bytes; keep
+the fallback and report the file the resolver names.
 
 ## Native handoff
 
@@ -119,28 +147,12 @@ Do not recreate, rename or copy the journal into Thunderkit state, invent a dige
 the user's existing work. After a known return, the controller references native evidence in
 the debug record and checks the output contract; it does not turn native success text into proof.
 
-## Investigation component
-
-On Hermes, `reviewer/omh-native-debugging` is a bounded, read-only **investigation-planning
-component for native-fault only**, using an already-proven planner channel. Thunderkit remains
-the owner. Supply the native crash evidence and request hypotheses, discriminating probes,
-required debugger/symbol/DAP prerequisites and suggested fix boundaries. Do not ask it to attach
-a debugger, run probes, edit source or start a second workflow. Use the verified host selector;
-do not mutate shared Hermes routing to obtain a binding.
-
-Its returned plan is **planned work only**. It proves neither debugger execution nor a confirmed
-cause nor a working fix, even if it says `done` or exits successfully. After the component's
-known return, hand each approved real probe and any fix to a genuinely bound selected executor.
-The executor's actual outputs, source identity and regression results supply the evidence.
-Until those runs happen, record probes as not executed and the cause/fix as unverified. If the
-component cannot stay within this boundary, do not invoke it; use the fallback guard instead.
-
 ## Fallback
 
 For `owned` or `fallback`, retain the specific resolver reason and use the bounded loop below
 only with valid model selections and genuinely bound planner/executor channels for their work.
-No qualified general target on Hermes means owned investigation, not an OMH native-fault call.
-Missing peers or source companions may allow portable work; missing selected channels do not.
+A missing OMO skill, tool (`capability_missing`) or source companion, or a missing or stale
+lock may allow owned work; missing selected channels do not.
 A `blocked` result stops dispatch and is never reinterpreted as fallback permission. Record a
 separate blocked outcome when a post-resolution gate fails without changing the routing record.
 
@@ -159,15 +171,15 @@ within the approved scope; do not replace missing runtime evidence with a plausi
 
 ## The loop
 
-Use this only for owned work or the real executor work following a returned OMH plan, never
-alongside the OMO owner. Stop at the agreed budget with the remaining gap, not a guessed fix.
+Use this only for owned work, never alongside the OMO owner. Stop at the agreed budget with the
+remaining gap, not a guessed fix.
 
 1. **Symptoms** — capture the exact failing command/input, cwd, source/build identity, exit or
    signal, output and expected versus actual behavior. Preserve diagnostic values; redact secrets.
    Verify the runtime and required probe tools before using them, without installing anything.
 2. **Hypotheses** — the selected planner records 2–4 distinct, falsifiable causes. For each, name
    the smallest discriminating probe, predicted confirming/refuting observations and prerequisites.
-   Keep proposed probes distinct from executed ones; an OMH plan can seed this ledger, not fill results.
+   Keep proposed probes distinct from executed ones; a proposed probe never fills a result.
 3. **Probe** — a selected executor runs the approved experiment in the approved worktree. Record
    exact invocation, timestamp, source/session identity, exit/signal and observed values/output.
    The planner updates each hypothesis from those results; an unavailable probe stays not executed.
@@ -204,7 +216,7 @@ Write `.thunderkit/debug/<slug>.md`, using a safe single-segment slug and a proj
 
 For delegated work retain the common run fields from `references/delegation.md`, including
 `artifact`, `artifact_sha256`, `session_id`, `status` and `evidence_paths`. Record native cleanup
-without fabricating a still-existing artifact. A component plan, process exit, model assertion,
+without fabricating a still-existing artifact. A proposed plan, process exit, model assertion,
 compile check or stale test result cannot satisfy executed-probe or fix evidence. Changed
 source/diff, inputs, artifacts or model bindings invalidate the dependent evidence and readiness.
 

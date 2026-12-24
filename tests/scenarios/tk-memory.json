@@ -71,8 +71,8 @@
           "target_mode": null,
           "exit": 0,
           "requested_bindings": {
-            "planner": "opus48",
-            "executors": ["opus48"],
+            "planner": "opus5",
+            "executors": ["opus5"],
             "reviewers": ["sol", "opus5"]
           }
         }
@@ -90,9 +90,9 @@
           "target_mode": null,
           "exit": 0,
           "requested_bindings": {
-            "planner": "opus48",
-            "executors": ["opus48"],
-            "reviewers": ["opus48", "opus5", "fable51", "sol"]
+            "planner": "opus5",
+            "executors": ["opus5"],
+            "reviewers": ["opus5", "fable51", "sol"]
           }
         }
       },
@@ -128,9 +128,9 @@
           "target_mode": null,
           "exit": 0,
           "requested_bindings": {
-            "planner": "opus48",
-            "executors": ["opus48", "opus5", "fable51"],
-            "reviewers": ["opus48", "opus5", "fable51", "sol"]
+            "planner": "opus5",
+            "executors": ["opus5", "fable51"],
+            "reviewers": ["opus5", "fable51", "sol"]
           }
         }
       }

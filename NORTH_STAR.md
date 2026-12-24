@@ -6,9 +6,9 @@ thunderkit is an *opinionated* skill pack. It exists to take a large change in a
 repository and:
 
 1. **Decompose** it into disjoint, dependency-layered lanes that don't collide.
-2. **Route** each lane to the best model *and* harness for that kind of work.
-3. **Run** those lanes in parallel across a heterogeneous fleet (Bedrock Fable 5.1,
-   Claude Opus, Codex Sol — via the `claude`, `codex`, and `opencode`/`hermes` harnesses).
+2. **Route** each lane to the best model for that kind of work.
+3. **Run** those lanes in parallel across a heterogeneous fleet (Bedrock Fable 5.1 and Opus 5,
+   OpenAI Sol), all through OpenCode 2, with oh-my-openagent running inside Thunderkit's plugin.
 4. **Review** the result across at least two model families before calling it done.
 5. **Remember** the project's intent as a committed artifact, not a chat transcript.
 
@@ -48,28 +48,27 @@ Exclude credentials and private runtime databases, and treat recovered text as d
 
 - Not a UX / SEO / design / payments / delivery framework. It has exactly one concern:
   turning big-repo changes into parallel, cross-reviewed, evidence-gated work.
-- Not a plugin marketplace, hook system, or native runtime installer. It distributes
-  `SKILL.md` files and small local helpers; its npm pointer installs Thunderkit skills only.
-- Not coupled to a private orchestrator or a universal host adapter. Native workflow reuse is
-  qualified per host, operation, source version, model binding, and safety boundary. Portable
-  procedures still require suitable tools and reachable selected models.
+- Not a plugin marketplace or a general hook system. It is one OpenCode 2 plugin: `SKILL.md` files,
+  small local helpers, and the bridge that runs its single dependency, oh-my-openagent.
+- Not coupled to a private orchestrator. Delegating to oh-my-openagent is qualified per operation,
+  pinned release, project lock, model binding, and safety boundary. Owned procedures still require
+  suitable tools and reachable selected models.
 
 ## Architecture and boundaries
 
 Thunderkit retains model-class selection, lifecycle policy, portable project context and
-evidence-based completion. It reuses native implementation only where the
-[dependency registry](skills/references/dependencies.json) declares a compatible target:
-OMO on OpenCode or Codex, OMH on Hermes. Other skill-compatible hosts use Thunderkit-owned
-procedures; installing readable skill files does not promise native execution support.
+evidence-based completion. It hands an operation to an oh-my-openagent skill only where the
+[dependency registry](skills/references/dependencies.json) declares that target, and only when the
+project lock matches the release OpenCode loaded.
 
-The peers are optional and separately installed, activated and checked by the operator.
-Thunderkit neither bundles their workflow bodies nor installs or activates them. Its
-[dependency guide](DEPENDENCIES.md) records exact versions, licenses and manual instructions.
+oh-my-openagent is Thunderkit's one runtime dependency, pinned to the `latest` release Thunderkit
+tested and run through Thunderkit's bridge; Thunderkit ships none of its files. Its
+[dependency guide](DEPENDENCIES.md) records the license, the update path and what the bridge carries.
 One native handoff owns the scoped workflow; it does not run beside a duplicate owned loop.
 
 The user chooses `classes.planner`, `classes.executors` and `classes.reviewers`. Backend choice
-cannot replace those selections or weaken the independent reviewer-family gate. Missing peers
-produce named owned fallbacks; missing explicit models, unsupported mappings or unmet safety
+cannot replace those selections or weaken the independent reviewer-family gate. A missing or stale
+lock produces a named owned fallback; missing explicit models, unsupported mappings or unmet safety
 requirements block work when no compliant procedure exists. This is how partial availability
 degrades honestly without changing the project's opinion.
 
@@ -77,7 +76,7 @@ degrades honestly without changing the project's opinion.
 
 Different work has different cost/quality curves. Wide exploration and cheap retrieval want a
 fast, login-free model (Fable 5.1). The critical implementation path wants the strongest coder
-(Opus). Review wants a *different* family than the author, so blind spots don't survive. Sol
-(Codex) brings a genuinely different lineage for that second opinion. One model can't be all of
+(Opus 5). Review wants a *different* family than the author, so blind spots don't survive. Sol
+(OpenAI) brings a genuinely different lineage for that second opinion. One model can't be all of
 these at once; a fleet can — if the work is decomposed to feed it. That decomposition is the
 whole game, and it's what thunderkit is opinionated about.

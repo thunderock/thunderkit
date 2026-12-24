@@ -1,14 +1,12 @@
 {
   "name": "thunderkit",
   "version": "0.1.1",
-  "description": "Opinionated Agent Skills for shipping big changes in big repos — decompose into parallel lanes, route each to the best model across a heterogeneous fleet (Claude, Codex, Bedrock), review cross-family, ship on evidence.",
+  "description": "Opinionated Agent Skills for shipping big changes in big repos, as one OpenCode 2 plugin with oh-my-openagent inside — decompose into parallel lanes, route each to your chosen models, review cross-family, ship on evidence.",
   "keywords": [
     "agent-skills",
-    "claude-code",
-    "codex",
     "opencode",
-    "hermes",
-    "cursor",
+    "opencode-plugin",
+    "oh-my-openagent",
     "ai-agents",
     "multi-model",
     "parallel",
@@ -27,11 +25,19 @@
   "license": "MIT",
   "author": "Ashutosh Tiwari (https://github.com/thunderock)",
   "type": "module",
+  "exports": {
+    "./server": "./opencode/server.js",
+    "./tui": "./opencode/tui.js",
+    "./package.json": "./package.json"
+  },
   "bin": {
     "thunderkit": "bin/thunderkit.js"
   },
   "engines": {
     "node": ">=18"
+  },
+  "dependencies": {
+    "oh-my-openagent": "5.1.164"
   },
   "scripts": {
     "test": "make run_tests"

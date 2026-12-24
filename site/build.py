@@ -220,7 +220,8 @@ def build(out: str | Path, root: Path = ROOT) -> list[str]:
                     f'<p>Delegates: {html.escape(fm.metadata["thunderkit-delegates"])}</p>'
                     f'<p>Contract: {html.escape(fm.metadata["thunderkit-contract"])}</p>'
                     f'<p>{html.escape(fm.compatibility or "")}</p>'
-                    f'<p class="mut">Install: <code>npx skills add thunderock/thunderkit -s {html.escape(fm.name)} -g</code></p><hr>')
+                    f'<p class="mut">Install: <code>opencode plugin add thunderkit@latest</code> '
+                    '(the one plugin loads every skill)</p><hr>')
         pages[sources[source]] = page(fm.name if fm else source.stem, head + body, sources[source])
 
     # index
@@ -232,8 +233,10 @@ def build(out: str | Path, root: Path = ROOT) -> list[str]:
            "heterogeneity</strong>, not by one smart model. thunderkit turns a large change into "
            "disjoint parallel lanes and routes each to the best model and harness — asking you to "
            "pick the load-bearing ones.</p>"
-           "<h2>Install</h2><pre><code>npx skills add thunderock/thunderkit -s '*' -g</code></pre>"
-           "<p class='mut'>Or one skill: <code>npx skills add thunderock/thunderkit -s tk-router -g</code></p>"
+           "<h2>Install</h2><pre><code>opencode plugin add thunderkit@latest</code></pre>"
+           "<p class='mut'>One OpenCode 2 plugin entry loads every skill and oh-my-openagent, Thunderkit's single "
+           "dependency; list only <code>thunderkit</code> in <code>plugins</code>. Thunderkit is MIT; installing it "
+           "installs oh-my-openagent under SUL-1.0.</p>"
            "<h2>Skills</h2>" + "".join(cards))
     pages[Path("index.html")] = page("Home", idx)
     names = sorted(s.name for s in skills.values())

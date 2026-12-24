@@ -1,42 +1,29 @@
 #!/usr/bin/env node
-// Keep installation delegated to the pinned distribution CLI.
+// Add Thunderkit to OpenCode, list its skills and print its dependency facts.
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-const REPO = "thunderock/thunderkit";
-const DISTRIBUTION_CLI = "skills@1.7.0";
-const INSTALL_NODE = ">=22.20.0";
-const DEPS_NOTE = "Thunderkit never runs these ecosystem install or doctor commands; hints are informational only.";
-
-/** @param {string} version @param {string} min @returns {boolean} */
-export function nodeSatisfies(version, min) {
-  const current = /^(\d+)\.(\d+)\.(\d+)$/.exec(version);
-  const required = /^(?:>=)?(\d+)\.(\d+)\.(\d+)$/.exec(min);
-  if (!current || !required) return false;
-  for (let i = 1; i <= 3; i++) {
-    const difference = Number(current[i]) - Number(required[i]);
-    if (difference !== 0) return difference > 0;
-  }
-  return true;
-}
+const PLUGIN_ADD = ["plugin", "add", "thunderkit@latest"];
+const DEPS_NOTE = "deps and peers only print these hints; thunderkit install runs opencode plugin add thunderkit@latest.";
 
 /** @typedef {{package: string, channel: string, license: string, hosts: string[], runtime?: Record<string, string>, install_hint: string, doctor_hint?: string}} Ecosystem */
-/** @typedef {{schema_version: number, hosts: Record<string, string>, ecosystems: {omo: Ecosystem, omh: Ecosystem, gsd: Ecosystem}, distribution_cli: {package: string, version: string, node: string}} DependencyManifest */
+/** @typedef {{schema_version: number, hosts: Record<string, string>, ecosystems: Record<string, Ecosystem>}} DependencyManifest */
+
+/** @param {unknown} value @returns {value is Record<string, unknown>} */
+const isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** @param {DependencyManifest} manifest @param {{json?: boolean}} options @returns {string} */
 export function renderDeps(manifest, { json = false } = {}) {
-  if (manifest?.schema_version !== 2 || !manifest.hosts || !manifest.ecosystems?.omo || !manifest.ecosystems?.omh
-      || !manifest.ecosystems?.gsd || !manifest.distribution_cli) {
+  if (manifest?.schema_version !== 2 || !isRecord(manifest.hosts) || !isRecord(manifest.ecosystems)
+      || Object.keys(manifest.ecosystems).length === 0) {
     throw new TypeError("unsupported or incomplete dependency manifest");
   }
-  const { omo, omh, gsd } = manifest.ecosystems;
   const output = {
     schema_version: 2,
     hosts: manifest.hosts,
-    ecosystems: { omo, omh, gsd },
-    distribution_cli: manifest.distribution_cli,
+    ecosystems: manifest.ecosystems,
     note: DEPS_NOTE,
   };
   if (json) return JSON.stringify(output, null, 2) + "\n";
@@ -54,8 +41,7 @@ export function renderDeps(manifest, { json = false } = {}) {
       "",
     );
   }
-  const cli = output.distribution_cli;
-  lines.push(DEPS_NOTE, `distribution_cli: ${cli.package}@${cli.version} (Node ${cli.node})`, "");
+  lines.push(DEPS_NOTE, "");
   return lines.join("\n");
 }
 
@@ -108,20 +94,28 @@ export function resolveChannel(channel, versions, distTags) {
 
 /** @param {DependencyManifest} manifest @param {string} host @returns {string} */
 export function peerForHost(manifest, host) {
-  const peer = manifest.hosts[host] ?? manifest.hosts.default;
-  if (peer === undefined || !(peer in manifest.ecosystems)) throw new RangeError(`no required peer for host ${host}`);
+  const peer = Object.hasOwn(manifest.hosts, host) ? manifest.hosts[host] : undefined;
+  if (peer === undefined || !Object.hasOwn(manifest.ecosystems, peer)) throw new RangeError(`no required peer for host ${host}`);
   return peer;
+}
+
+/**
+ * Read `npm view <package> versions dist-tags --json` output: npm 11 prints the object, npm 12 wraps it in a
+ * one-element array. @param {unknown} value @returns {{versions: string[], "dist-tags": Record<string, string>}}
+ */
+export function registryFacts(value) {
+  const facts = Array.isArray(value) && value.length === 1 ? value[0] : value;
+  if (!isRecord(facts) || !Array.isArray(facts.versions) || !isRecord(facts["dist-tags"])) throw new Error("malformed registry facts");
+  return /** @type {{versions: string[], "dist-tags": Record<string, string>}} */ (facts);
 }
 
 /** Build the printed, never-executed install step for one host. @param {DependencyManifest} manifest @param {string} host @param {string} version */
 export function installPlan(manifest, host, version) {
   if (!/^[a-z][a-z0-9-]*$/.test(host)) throw new RangeError(`invalid host: ${host}`);
   const peer = peerForHost(manifest, host);
-  const record = manifest.ecosystems[/** @type {"omo" | "omh" | "gsd"} */ (peer)];
+  const record = manifest.ecosystems[peer];
   const escaped = record.package.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const command = record.install_hint
-    .replace(new RegExp(`${escaped}@(?:latest|<[^>]*>)`, "g"), `${record.package}@${version}`)
-    .replace(/--<runtime>/g, `--${host}`);
+  const command = record.install_hint.replace(new RegExp(`${escaped}@(?:latest|<[^>]*>)`, "g"), `${record.package}@${version}`);
   return { host, peer, package: record.package, channel: record.channel, version, command };
 }
 
@@ -162,47 +156,53 @@ export function parseArgs(argv) {
 function help() {
   process.stdout.write(`thunderkit v${pkg.version} — opinionated Agent Skills for big-repo multi-model work
 
-  thunderkit is a set of plain SKILL.md files (the open Agent Skills standard),
-  installed with the vercel \`skills\` CLI. This command is just a pointer.
+  Thunderkit is an OpenCode 2 plugin: one plugin entry loads its skills and
+  oh-my-openagent, its single dependency.
 
   Usage:
-    npx thunderkit install     Install the whole pack into every detected agent
-    npx thunderkit list        List the skills in the pack (no install)
-    npx thunderkit deps        Show ecosystem dependencies and manual hints
+    npx thunderkit install     Add the plugin to OpenCode (runs opencode ${PLUGIN_ADD.join(" ")})
+    npx thunderkit list        List the skills the plugin registers with OpenCode
+    npx thunderkit deps        Show the dependency and its hints
     npx thunderkit deps --json Print dependency information as JSON
-    npx thunderkit peers --host <name> [--json]
-                               Resolve the host's required peer and print its install command
+    npx thunderkit peers --host opencode [--json]
+                               Resolve the host's required peer from the npm registry
     npx thunderkit help        Show this
     npx thunderkit --version   Show the package version
 
-  install/list require Node ${INSTALL_NODE}; help/version/deps work on Node >=18.
-
-  Equivalent direct commands:
-    npx -y ${DISTRIBUTION_CLI} add ${REPO} --all
-    npx -y ${DISTRIBUTION_CLI} add ${REPO} -s '*' -g --agent claude-code codex opencode hermes-agent
-    npx -y ${DISTRIBUTION_CLI} add ${REPO} -l
+  Equivalent direct command:
+    opencode ${PLUGIN_ADD.join(" ")}
 
   Docs: ${pkg.homepage}
 `);
 }
 
-/** @param {string[]} extra @returns {void} */
-function run(extra) {
-  if (!nodeSatisfies(process.versions.node, INSTALL_NODE)) {
-    process.stderr.write(`install/list require Node ${INSTALL_NODE} for ${DISTRIBUTION_CLI} (current ${process.versions.node}); help/version/deps work on Node >=18\n`);
-    process.exitCode = 2;
-    return;
-  }
-  const r = spawnSync("npx", ["-y", DISTRIBUTION_CLI, "add", REPO, ...extra], { stdio: "inherit" });
+/** Run a child with inherited stdio and report how it ended. @param {string} command @param {string[]} args @returns {void} */
+function run(command, args) {
+  const r = spawnSync(command, args, { stdio: "inherit" });
   if (r.error) {
-    process.stderr.write(`thunderkit: could not run npx: ${r.error.message}\n`);
+    process.stderr.write(`thunderkit: could not run ${command}: ${r.error.message}\n`);
     process.exitCode = 1;
   } else if (r.signal) {
-    process.stderr.write(`thunderkit: npx terminated by ${r.signal}\n`);
+    process.stderr.write(`thunderkit: ${command} terminated by ${r.signal}\n`);
     process.exitCode = 1;
   } else {
     process.exitCode = r.status === null ? 1 : r.status;
   }
+}
+
+function install() {
+  process.stdout.write(`opencode ${PLUGIN_ADD.join(" ")}\n`);
+  run("opencode", PLUGIN_ADD);
+}
+
+/** Print each skill the plugin registers with OpenCode: its registration, collected here instead of sent to OpenCode. */
+async function list() {
+  // Loaded here, not at the top: the other commands run without the plugin's files.
+  const { registerSkills } = await import("../opencode/skills.js");
+  /** @type {{ id: string, description?: string }[]} */
+  const skills = [];
+  await registerSkills({ skill: { transform: async (edit) => edit({ add: (skill) => skills.push(skill) }) } }, () => {});
+  process.stdout.write(skills.map((skill) => `${skill.id}\n  ${skill.description ?? ""}\n`).join(""));
 }
 
 function main() {
@@ -218,10 +218,10 @@ function main() {
 
   switch (options.command) {
     case "install":
-      run(["--all"]);
+      install();
       break;
     case "list":
-      run(["-l"]);
+      void list();
       break;
     case "deps":
       try {
@@ -242,18 +242,18 @@ function main() {
         const record = manifest.ecosystems[peer];
         // THUNDERKIT_PEER_REGISTRY is a test-only offline override: {package: {versions, "dist-tags"}}.
         const override = process.env.THUNDERKIT_PEER_REGISTRY;
-        let facts;
+        let output;
         if (override) {
-          facts = JSON.parse(readFileSync(override, "utf8"))[record.package];
+          output = JSON.parse(readFileSync(override, "utf8"))[record.package];
         } else {
           const view = spawnSync("npm", ["view", record.package, "versions", "dist-tags", "--json"], { stdio: ["ignore", "pipe", "pipe"], encoding: "utf8", timeout: 60_000 });
           if (view.error || view.status !== 0) throw new Error(`npm view ${record.package} failed`);
-          facts = JSON.parse(view.stdout);
+          output = JSON.parse(view.stdout);
         }
-        if (!facts || !Array.isArray(facts.versions) || typeof facts["dist-tags"] !== "object") throw new Error("malformed registry facts");
+        const facts = registryFacts(output);
         const plan = installPlan(manifest, options.host, resolveChannel(record.channel, facts.versions, facts["dist-tags"]));
         process.stdout.write(options.json ? JSON.stringify(plan, null, 2) + "\n"
-          : `${plan.host}: ${plan.peer} ${plan.package}@${plan.version} (channel ${plan.channel})\n  run: ${plan.command}\n  Thunderkit never runs this command.\n`);
+          : `${plan.host}: ${plan.peer} ${plan.package}@${plan.version} (channel ${plan.channel})\n  run: ${plan.command}\n  thunderkit install runs this command; peers only prints it.\n`);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         process.stderr.write(`thunderkit: peers: ${message.replace(/[\r\n]+/g, " ")}\n`);

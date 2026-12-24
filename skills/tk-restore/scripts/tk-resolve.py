@@ -66,15 +66,14 @@ def validate_candidate(candidate: JsonObject, pin: JsonObject) -> None:
     for field in ("package", "channel", "source"):
         if not expect_text(pin.get(field), f"pin.{field}"):
             raise model_config.ConfigError(f"pin.{field} must not be empty")
-    if "source_commit" in pin:
-        expect_text(pin["source_commit"], "pin.source_commit")
     expect_strings(pin.get("hosts"), "pin.hosts")
     if candidate.get("mode") not in ("handoff", "component"):
         raise model_config.ConfigError("target.mode must be handoff or component")
     identity = expect_object(pin.get("provenance_root"), "provenance_root")
     _relative(identity.get("identity_file"), "identity_file")
+    identity_root = _relative(identity.get("identity_root"), "identity_root")
     identity_fields = expect_object(identity.get("identity_fields"), "identity_fields")
-    if (not identity_fields and identity.get("root_kind") != "gsd") or any(type(value) not in (str, int) for value in identity_fields.values()):
+    if not identity_fields or any(type(value) not in (str, int) for value in identity_fields.values()):
         raise model_config.ConfigError("identity_fields must contain string or integer values, not booleans")
     provenance = expect_object(candidate.get("provenance"), "provenance")
     if set(provenance) != {"root_kind", "entrypoint", "files"} or provenance.get("root_kind") != identity.get("root_kind"):
@@ -89,26 +88,16 @@ def validate_candidate(candidate: JsonObject, pin: JsonObject) -> None:
     name = _relative(candidate.get("skill_name"), "skill_name")
     if "/" in name:
         raise model_config.ConfigError("skill_name must be a single path segment")
-    match provenance.get("root_kind"):
-        case "package":
-            expected: JsonObject = {"name": pin["package"]}
-            if selector != name or entrypoint != f"dist/skills/{name}/SKILL.md" or "canonical_name" in candidate:
-                raise model_config.ConfigError("Package selector must identify its exact skill entrypoint")
-        case "omh":
-            expected = {"schema_version": 1, "package": pin["package"]}
-            if (selector.count("/") != 1 or entrypoint != f"skills/{selector}/SKILL.md"
-                    or not expect_text(candidate.get("canonical_name"), "canonical_name")
-                    or identity.get("manifest_record_fields") != ["name", "path", "sha256", "source"]
-                    or not expect_strings(identity.get("manifest_source_values"), "manifest_source_values")):
-                raise model_config.ConfigError("OMH selector and installer identity must be fully qualified")
-        case "gsd":
-            expected = {}
-            if selector != name or not name.startswith("gsd-") or entrypoint != f"skills/{name}/SKILL.md" or "canonical_name" in candidate:
-                raise model_config.ConfigError("GSD selector must identify its installed gsd-<name> skill")
-        case _:
-            raise model_config.ConfigError("root_kind must be package or omh")
-    if identity_fields != expected:
+    if provenance.get("root_kind") != "package":
+        raise model_config.ConfigError("root_kind must be package")
+    # The identity package sits at node_modules/<name> under the peer root, so its package.json names <name>.
+    directory, _, package = identity_root.partition("/")
+    if directory != "node_modules" or "/" in package or identity_fields != {"name": package}:
         raise model_config.ConfigError("Root identity fields must match exact package metadata")
+    pattern = expect_text(identity.get("entrypoint_pattern"), "entrypoint_pattern")
+    if (selector != name or pattern.count("<skill_name>") != 1 or entrypoint != pattern.replace("<skill_name>", name)
+            or "canonical_name" in candidate):
+        raise model_config.ConfigError("Package selector must identify its exact skill entrypoint")
     required: set[str] = set()
     for requirement in expect_strings(candidate.get("requires"), "target.requires"):
         match requirement.partition(":"):
@@ -228,12 +217,18 @@ def resolve(argv: Sequence[str]) -> JsonObject:
         compatible = [target for target in candidates if host in expect_strings(target.get("hosts"), "hosts")]
         if not compatible:
             return finish("fallback", "unsupported_host", f"No enabled target supports host {host!r}")
-        lock = peer_lock.validate_lock(consume(args.lock, "lock")) if args.lock is not None else None
+        if args.lock is not None and not Path(path_text(args.lock, "lock")).exists():
+            raise model_config.ConfigError(f"No project lock at {args.lock}: with the user's consent, record it with the "
+                                           "thunderkit_lock tool ({\"consent\": true}), or resolve without --lock")
+        raw_lock = consume(args.lock, "lock") if args.lock is not None else None
+        removed = peer_lock.removed_peer(raw_lock, expect_object(manifest.get("hosts"), "manifest.hosts"))
+        lock = peer_lock.validate_lock(raw_lock) if raw_lock is not None and removed is None else None
         for candidate in compatible:
             if lock is not None and lock.get("peer") == candidate.get("ecosystem") and lock.get("host") == host:
                 candidate["lock"] = lock
                 candidate["version"] = expect_text(lock.get("version"), "lock.version")
         request = Request(host, project, selected, catalog)
+        note = f"; {removed}" if removed is not None else ""
         failures: list[JsonObject] = []
         for candidate in compatible:
             record["target"] = {field: candidate[field] for field in TARGET_FIELDS}
@@ -241,8 +236,8 @@ def resolve(argv: Sequence[str]) -> JsonObject:
             if verdict.decision == "delegate":
                 bindings["effective"] = verdict.effective
                 record["runtime_home"] = verdict.runtime_home
-                return finish(verdict.decision, verdict.reason, verdict.detail)
-            failures.append(finish(verdict.decision, verdict.reason, verdict.detail))
+                return finish(verdict.decision, verdict.reason, verdict.detail + note)
+            failures.append(finish(verdict.decision, verdict.reason, verdict.detail + note))
         return failures[0]
     except (model_config.ConfigError, ValueError, OSError) as exc:
         return finish("blocked", "invalid_config", str(exc))

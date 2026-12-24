@@ -1,0 +1,8 @@
+{
+  "agent": "build",
+  "prompt": "Plan this change with the tk-plan skill.",
+  "replies": [
+    { "tool": "skill", "input": { "name": "tk-plan" } },
+    { "text": "Loaded tk-plan." }
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "model": "scripted/m1",
+  "agents": ["OpenCode-Builder", "atlas", "build", "explore", "hephaestus", "librarian", "metis", "momus", "multimodal-looker", "oracle", "plan", "prometheus", "sisyphus", "sisyphus-junior"],
+  "categories": ["artistry", "deep", "quick", "ultrabrain", "unspecified-high", "unspecified-low", "visual-engineering", "writing"],
+  "ultrawork": { "agent": "sisyphus", "variant": "max" },
+  "prompts": {
+    "first": "First turn: remember the word heron.",
+    "second": "Second turn: read this session back.",
+    "third": "Third turn: list the sessions.",
+    "ultrawork": "ultrawork: confirm the variant."
+  },
+  "replies": {
+    "first": "Noted: heron.",
+    "read": "Read both turns.",
+    "list": "Listed the sessions.",
+    "ultrawork": "Variant confirmed."
+  },
+  "leftover": {
+    "session": "ses_leftover1",
+    "message": "msg_leftover1",
+    "part": "prt_leftover1",
+    "title": "Left by OpenCode 1.x",
+    "text": "A prompt OpenCode 1.x stored."
+  },
+  "routes": ["/global/health", "/experimental/session", "/session", "/provider", "/config", "/app/agents", "/tui/show-toast"]
+}

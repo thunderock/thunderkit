@@ -47,11 +47,14 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 from typing import Final, NoReturn
 
 
-def failure(reason: str, json_mode: bool) -&gt; int:
+def failure(reason: str, json_mode: bool, detail: str = &quot;&quot;) -&gt; int:
     print(f&quot;preflight: {reason}; check arguments, model classes and skill-local support files&quot;, file=sys.stderr)
+    if detail:
+        print(f&quot;preflight: {detail}&quot;, file=sys.stderr)
     if json_mode:
         print(json.dumps({&quot;schema_version&quot;: 1, &quot;status&quot;: &quot;invalid&quot;, &quot;reason_code&quot;: reason,
                           &quot;models&quot;: {}, &quot;classes&quot;: {}, &quot;reviewer_families&quot;: [], &quot;reviewer_family_count&quot;: 0}))
@@ -68,7 +71,8 @@ try:
     import model_config
     import preflight_protocols
     from model_config import ConfigError, JsonObject, JsonValue, distinct_families, load_json, normalize_config, selected_models
-    from preflight_protocols import Harness, Outcome, ProtocolError, Wire, command, decode, integer, mapping, text
+    from preflight_protocols import (Harness, Outcome, ProtocolError, Status, Wire, command, decode, export_command,
+                                     identify, integer, mapping, text)
     if any(Path(module.__file__ or &quot;&quot;).absolute().parent != Path(__file__).absolute().parent
            for module in (model_config, preflight_protocols)):
         raise ImportError(&quot;local support required&quot;)
@@ -113,37 +117,52 @@ def catalog_wires(catalog: JsonObject) -&gt; dict[str, tuple[Wire, ...]]:
     return result
 
 
-def probe(wire: Wire, timeout: float) -&gt; Outcome:
-    if not isfinite(timeout) or timeout &lt;= 0:
-        raise ProtocolError(&quot;invalid_timeout&quot;)
+def run_child(argv: list[str], timeout: float) -&gt; str | tuple[Status, str]:
+    &quot;&quot;&quot;Run one command in its own process group; return its stdout, or the status and reason of the failure.&quot;&quot;&quot;
     try:
         with tempfile.TemporaryFile() as output:
             try:
-                child = subprocess.Popen(command(wire, timeout), stdin=subprocess.DEVNULL, stdout=output,
+                child = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=output,
                                          stderr=subprocess.DEVNULL, start_new_session=True)
             except FileNotFoundError:
-                return Outcome(wire, &quot;not-installed&quot;, &quot;executable_missing&quot;)
+                return &quot;not-installed&quot;, &quot;executable_missing&quot;
             try:
                 child.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
-                return Outcome(wire, &quot;timeout&quot;, &quot;deadline_exceeded&quot;)
+                return &quot;timeout&quot;, &quot;deadline_exceeded&quot;
             finally:
                 with suppress(ProcessLookupError):
                     os.killpg(child.pid, signal.SIGKILL)
                 child.wait(timeout=2)
             if child.returncode != 0:
-                return Outcome(wire, &quot;unreachable&quot;, &quot;process_exit&quot;)
+                return &quot;unreachable&quot;, &quot;process_exit&quot;
             output.seek(0)
             content = output.read(OUTPUT_LIMIT + 1)
         if len(content) &gt; OUTPUT_LIMIT:
-            return Outcome(wire, &quot;malformed&quot;, &quot;output_limit&quot;)
-        return decode(wire, content.decode(&quot;utf-8&quot;))
+            return &quot;malformed&quot;, &quot;output_limit&quot;
+        return content.decode(&quot;utf-8&quot;)
     except subprocess.TimeoutExpired:
-        return Outcome(wire, &quot;timeout&quot;, &quot;cleanup_timeout&quot;)
+        return &quot;timeout&quot;, &quot;cleanup_timeout&quot;
     except OSError:
-        return Outcome(wire, &quot;unreachable&quot;, &quot;process_error&quot;)
+        return &quot;unreachable&quot;, &quot;process_error&quot;
     except UnicodeError:
-        return Outcome(wire, &quot;malformed&quot;, &quot;invalid_encoding&quot;)
+        return &quot;malformed&quot;, &quot;invalid_encoding&quot;
+
+
+def probe(wire: Wire, timeout: float) -&gt; Outcome:
+    &quot;&quot;&quot;Ask for pong, then read the model OpenCode recorded for the reply; both share the per-model deadline.&quot;&quot;&quot;
+    if not isfinite(timeout) or timeout &lt;= 0:
+        raise ProtocolError(&quot;invalid_timeout&quot;)
+    deadline = time.monotonic() + timeout
+    result = run_child(command(wire), timeout)
+    if isinstance(result, tuple):
+        return Outcome(wire, *result)
+    outcome = decode(wire, result)
+    remaining = deadline - time.monotonic()
+    if outcome.status != &quot;unverified&quot; or outcome.session_id is None or remaining &lt;= 0:
+        return outcome
+    export = run_child(export_command(outcome.session_id), remaining)
+    return outcome if isinstance(export, tuple) else identify(outcome, export)
 
 
 def report_row(outcome: Outcome, known_ids: set[str]) -&gt; JsonObject:
@@ -151,11 +170,7 @@ def report_row(outcome: Outcome, known_ids: set[str]) -&gt; JsonObject:
     observed: JsonValue = [{&quot;model_id&quot;: name, &quot;provider&quot;: None} for name in outcome.observed_models if name in known_ids]
     resume: JsonValue = None
     if session is not None:
-        prefixes = {Harness.CLAUDE: [&quot;claude&quot;, &quot;-p&quot;, &quot;--resume&quot;], Harness.CODEX: [&quot;codex&quot;, &quot;exec&quot;, &quot;resume&quot;],
-                    Harness.HERMES: [&quot;hermes&quot;, &quot;chat&quot;, &quot;--resume&quot;], Harness.OPENCODE: [&quot;opencode&quot;, &quot;run&quot;, &quot;-s&quot;]}
-        resume = [*prefixes[wire.harness], session]
-        if wire.harness == Harness.CODEX:
-            resume.append(&quot;--skip-git-repo-check&quot;)
+        resume = [wire.harness.value, &quot;run&quot;, &quot;-s&quot;, session]
     return {&quot;harness&quot;: wire.harness.value, &quot;status&quot;: outcome.status, &quot;reason_code&quot;: outcome.reason_code,
             &quot;requested&quot;: {&quot;provider&quot;: wire.provider, &quot;model_id&quot;: wire.model_id}, &quot;observed&quot;: observed or None,
             &quot;session_id&quot;: session, &quot;resumable&quot;: session is not None, &quot;resume&quot;: resume}
@@ -221,7 +236,9 @@ def main(argv: Sequence[str] | None = None) -&gt; int:
             return failure(&quot;invalid_config&quot;, json_mode)
         cfg, warnings = normalize_config(load_json(args.config), catalog)
         selection = selected_models(cfg, catalog)
-    except (ConfigError, ProtocolError, ValueError, RecursionError):
+    except ConfigError as exc:
+        return failure(&quot;invalid_config&quot;, json_mode, exc.detail)
+    except (ProtocolError, ValueError, RecursionError):
         return failure(&quot;invalid_config&quot;, json_mode)
     planner, executors, reviewers = selection[&quot;planner&quot;], selection[&quot;executors&quot;], selection[&quot;reviewers&quot;]
     assert isinstance(planner, str) and isinstance(executors, list) and isinstance(reviewers, list)

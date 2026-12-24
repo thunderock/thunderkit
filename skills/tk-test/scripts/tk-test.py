@@ -16,11 +16,14 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 from typing import Final, NoReturn
 
 
-def failure(reason: str, json_mode: bool) -> int:
+def failure(reason: str, json_mode: bool, detail: str = "") -> int:
     print(f"preflight: {reason}; check arguments, model classes and skill-local support files", file=sys.stderr)
+    if detail:
+        print(f"preflight: {detail}", file=sys.stderr)
     if json_mode:
         print(json.dumps({"schema_version": 1, "status": "invalid", "reason_code": reason,
                           "models": {}, "classes": {}, "reviewer_families": [], "reviewer_family_count": 0}))
@@ -37,7 +40,8 @@ try:
     import model_config
     import preflight_protocols
     from model_config import ConfigError, JsonObject, JsonValue, distinct_families, load_json, normalize_config, selected_models
-    from preflight_protocols import Harness, Outcome, ProtocolError, Wire, command, decode, integer, mapping, text
+    from preflight_protocols import (Harness, Outcome, ProtocolError, Status, Wire, command, decode, export_command,
+                                     identify, integer, mapping, text)
     if any(Path(module.__file__ or "").absolute().parent != Path(__file__).absolute().parent
            for module in (model_config, preflight_protocols)):
         raise ImportError("local support required")
@@ -82,37 +86,52 @@ def catalog_wires(catalog: JsonObject) -> dict[str, tuple[Wire, ...]]:
     return result
 
 
-def probe(wire: Wire, timeout: float) -> Outcome:
-    if not isfinite(timeout) or timeout <= 0:
-        raise ProtocolError("invalid_timeout")
+def run_child(argv: list[str], timeout: float) -> str | tuple[Status, str]:
+    """Run one command in its own process group; return its stdout, or the status and reason of the failure."""
     try:
         with tempfile.TemporaryFile() as output:
             try:
-                child = subprocess.Popen(command(wire, timeout), stdin=subprocess.DEVNULL, stdout=output,
+                child = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=output,
                                          stderr=subprocess.DEVNULL, start_new_session=True)
             except FileNotFoundError:
-                return Outcome(wire, "not-installed", "executable_missing")
+                return "not-installed", "executable_missing"
             try:
                 child.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
-                return Outcome(wire, "timeout", "deadline_exceeded")
+                return "timeout", "deadline_exceeded"
             finally:
                 with suppress(ProcessLookupError):
                     os.killpg(child.pid, signal.SIGKILL)
                 child.wait(timeout=2)
             if child.returncode != 0:
-                return Outcome(wire, "unreachable", "process_exit")
+                return "unreachable", "process_exit"
             output.seek(0)
             content = output.read(OUTPUT_LIMIT + 1)
         if len(content) > OUTPUT_LIMIT:
-            return Outcome(wire, "malformed", "output_limit")
-        return decode(wire, content.decode("utf-8"))
+            return "malformed", "output_limit"
+        return content.decode("utf-8")
     except subprocess.TimeoutExpired:
-        return Outcome(wire, "timeout", "cleanup_timeout")
+        return "timeout", "cleanup_timeout"
     except OSError:
-        return Outcome(wire, "unreachable", "process_error")
+        return "unreachable", "process_error"
     except UnicodeError:
-        return Outcome(wire, "malformed", "invalid_encoding")
+        return "malformed", "invalid_encoding"
+
+
+def probe(wire: Wire, timeout: float) -> Outcome:
+    """Ask for pong, then read the model OpenCode recorded for the reply; both share the per-model deadline."""
+    if not isfinite(timeout) or timeout <= 0:
+        raise ProtocolError("invalid_timeout")
+    deadline = time.monotonic() + timeout
+    result = run_child(command(wire), timeout)
+    if isinstance(result, tuple):
+        return Outcome(wire, *result)
+    outcome = decode(wire, result)
+    remaining = deadline - time.monotonic()
+    if outcome.status != "unverified" or outcome.session_id is None or remaining <= 0:
+        return outcome
+    export = run_child(export_command(outcome.session_id), remaining)
+    return outcome if isinstance(export, tuple) else identify(outcome, export)
 
 
 def report_row(outcome: Outcome, known_ids: set[str]) -> JsonObject:
@@ -120,11 +139,7 @@ def report_row(outcome: Outcome, known_ids: set[str]) -> JsonObject:
     observed: JsonValue = [{"model_id": name, "provider": None} for name in outcome.observed_models if name in known_ids]
     resume: JsonValue = None
     if session is not None:
-        prefixes = {Harness.CLAUDE: ["claude", "-p", "--resume"], Harness.CODEX: ["codex", "exec", "resume"],
-                    Harness.HERMES: ["hermes", "chat", "--resume"], Harness.OPENCODE: ["opencode", "run", "-s"]}
-        resume = [*prefixes[wire.harness], session]
-        if wire.harness == Harness.CODEX:
-            resume.append("--skip-git-repo-check")
+        resume = [wire.harness.value, "run", "-s", session]
     return {"harness": wire.harness.value, "status": outcome.status, "reason_code": outcome.reason_code,
             "requested": {"provider": wire.provider, "model_id": wire.model_id}, "observed": observed or None,
             "session_id": session, "resumable": session is not None, "resume": resume}
@@ -190,7 +205,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             return failure("invalid_config", json_mode)
         cfg, warnings = normalize_config(load_json(args.config), catalog)
         selection = selected_models(cfg, catalog)
-    except (ConfigError, ProtocolError, ValueError, RecursionError):
+    except ConfigError as exc:
+        return failure("invalid_config", json_mode, exc.detail)
+    except (ProtocolError, ValueError, RecursionError):
         return failure("invalid_config", json_mode)
     planner, executors, reviewers = selection["planner"], selection["executors"], selection["reviewers"]
     assert isinstance(planner, str) and isinstance(executors, list) and isinstance(reviewers, list)

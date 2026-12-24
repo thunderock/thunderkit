@@ -13,6 +13,7 @@ import unittest
 from resolution_fixtures import (BAD_PATHS, CONFIGLESS_ROWS, KEYS, REFERENCES, SCRATCH,
                                  SCRIPT, SHAPE_ROWS, Fixture, JsonObject, JsonValue,
                                  mapping, sequence, text)
+import scenario_fixtures
 
 
 class ResolutionCliTests(unittest.TestCase):
@@ -50,7 +51,7 @@ class ResolutionCliTests(unittest.TestCase):
 
     def test_missing_evidence_when_native_descriptor_is_blank(self) -> None:
         for host, skill, slot, decision, code in (("opencode", "tk-plan", "root", "blocked", 1),
-                                                 ("hermes", "tk-review", "reviewers", "fallback", 0)):
+                                                 ("opencode", "tk-map", "executors", "fallback", 0)):
             for descriptor in (" \t ", "", " ", "\t", "\r\n", "\u2003"):
                 with self.subTest(host=host, skill=skill, descriptor=descriptor):
                     f = Fixture(self.root, host, skill)
@@ -60,7 +61,7 @@ class ResolutionCliTests(unittest.TestCase):
 
     def test_descriptor_preserved_when_nonblank_text_has_surrounding_whitespace(self) -> None:
         descriptor = " \tfixture:custom descriptor\t "
-        for host, skill, slot in (("opencode", "tk-plan", "root"), ("hermes", "tk-review", "reviewers")):
+        for host, skill, slot in (("opencode", "tk-plan", "root"), ("opencode", "tk-map", "executors")):
             with self.subTest(host=host, skill=skill):
                 f = Fixture(self.root, host, skill)
                 mapping(mapping(f.snapshot["model_bindings"])[slot])["descriptor"] = descriptor
@@ -105,7 +106,7 @@ class ResolutionCliTests(unittest.TestCase):
             self.assertEqual(result["evidence_paths"], ["config.json"])
 
     def test_invalid_config_when_delegation_is_off(self) -> None:
-        self.fixture.config.update(delegation="off", ecosystems=["foreign"])
+        self.fixture.config.update(delegation="off", ecosystems=["omo", "omo"])
         self.cli(self.fixture.arguments(), 2)
 
     def test_unknown_requests_and_missing_arguments_when_parsing_cli(self) -> None:
@@ -154,8 +155,9 @@ class ResolutionCliTests(unittest.TestCase):
         bindings = mapping(self.fixture.snapshot["model_bindings"])
         original = deepcopy(mapping(bindings["root"]))
         cases: tuple[tuple[str, JsonValue], ...] = (
-            ("descriptor", []), ("method", "invented"), ("method", None), ("members", {}),
-            ("members", [None]), ("members", [{"catalog_key": [], "provider": "x", "model_id": "y"}]))
+            ("descriptor", []), ("method", "invented"), ("method", None), ("method", "delegate_route"),
+            ("method", "explicit_dispatch"), ("members", {}), ("members", [None]),
+            ("members", [{"catalog_key": [], "provider": "x", "model_id": "y"}]))
         for field, value in cases:
             bindings["root"] = {**original, field: value}
             self.cli(self.fixture.arguments(), 2)
@@ -167,12 +169,12 @@ class ResolutionCliTests(unittest.TestCase):
         identity = mapping(pin["provenance_root"])
         original = deepcopy(provenance)
         for path in BAD_PATHS:
-            for location in ("entrypoint", "files", "identity_file"):
+            for location in ("entrypoint", "files", "identity_file", "identity_root"):
                 with self.subTest(path=path, location=location):
                     provenance.clear()
                     provenance.update(deepcopy(original))
-                    identity["identity_file"] = "package.json"
-                    if location == "identity_file":
+                    identity.update(identity_file="package.json", identity_root="node_modules/oh-my-opencode")
+                    if location in ("identity_file", "identity_root"):
                         identity[location] = path
                     elif location == "files":
                         sequence(provenance["files"]).append(path)
@@ -191,8 +193,22 @@ class ResolutionCliTests(unittest.TestCase):
             self.fixture.target.update({**original, field: value})
             self.cli(self.fixture.arguments(), 2)
 
+    def test_pin_identity_when_root_name_or_entrypoint_pattern_disagree(self) -> None:
+        identity = mapping(mapping(mapping(self.fixture.manifest["ecosystems"])["omo"])["provenance_root"])
+        original = deepcopy(identity)
+        cases: tuple[tuple[str, JsonValue], ...] = (
+            ("identity_root", "oh-my-opencode"), ("identity_root", "node_modules/oh-my-openagent"),
+            ("identity_root", "node_modules/oh-my-opencode/dist"), ("identity_fields", {"name": "oh-my-openagent"}),
+            ("identity_fields", {"name": "oh-my-opencode", "version": "1.0.0"}),
+            ("entrypoint_pattern", "dist/skills/<skill_name>/SKILL.md"), ("entrypoint_pattern", "packages/shared-skills/skills/SKILL.md"))
+        for field, value in cases:
+            with self.subTest(field=field, value=value):
+                identity.clear()
+                identity.update({**deepcopy(original), field: value})
+                self.cli(self.fixture.arguments(), 2)
+
     def test_unavailable_targets_when_flags_or_other_hosts_claim_readiness(self) -> None:
-        for host, reason in (("claude", "unsupported_host"), ("opencode", "peer_missing")):
+        for host, reason in (("other-host", "unsupported_host"), ("opencode", "peer_missing")):
             self.fixture.snapshot.update(host=host, peers={}, ready=True)
             result = self.cli(self.fixture.arguments())
             self.assertEqual((result["decision"], result["reason_code"]), ("fallback", reason))
@@ -205,23 +221,86 @@ class ResolutionCliTests(unittest.TestCase):
             f.snapshot[field] = []
             self.assertEqual(self.cli(f.arguments(operation), code)["reason_code"], reason)
 
+    def test_lock_when_git_head_or_schema_is_wrong(self) -> None:
+        original = deepcopy(self.fixture.lock)
+        cases: tuple[tuple[str, JsonValue], ...] = (
+            ("git_head", None), ("git_head", "0123456789ABCDEF0123456789ABCDEF01234567"), ("git_head", "0" * 39),
+            ("git_head", "main"), ("schema_version", 1), ("source_commit", "0" * 40))
+        for field, value in cases:
+            with self.subTest(field=field, value=value):
+                self.fixture.lock = deepcopy(original)
+                if value is None:
+                    self.fixture.lock.pop(field)
+                else:
+                    self.fixture.lock[field] = value
+                result = self.cli(self.fixture.arguments(), 2)
+                self.assertEqual(result["evidence_paths"], ["config.json", "capabilities.json", "lock.json"])
+
+    def test_missing_lock_when_named_points_at_the_lock_tool(self) -> None:
+        args = self.fixture.arguments()
+        (self.root / "lock.json").unlink()
+        index = args.index("--lock")
+        for value in (str(self.root / "lock.json"), "lock.json", str(self.root / ".thunderkit" / "peers.lock.json")):
+            with self.subTest(lock=value):
+                result = self.cli([*args[:index + 1], value, *args[index + 2:]], 2)
+                detail = text(result["detail"])
+                self.assertEqual(result["decision"], "blocked")
+                self.assertTrue(detail.startswith(f"No project lock at {value}: "), detail)
+                self.assertIn("thunderkit_lock", detail)
+                self.assertEqual(result["evidence_paths"], ["config.json", "capabilities.json"])
+        outside = self.cli([*args[:index + 1], str(REFERENCES / "dependencies.json"), *args[index + 2:]], 2)
+        self.assertIn("must be inside --project-root", text(outside["detail"]))
+
+    def test_lock_recipes_when_the_project_lock_is_missing_or_stale(self) -> None:
+        library = scenario_fixtures.FixtureLibrary.load(Path(__file__).resolve().parent / "fixtures")
+        for skill, definition in mapping(library.manifest["skills"]).items():
+            targets = [mapping(target) for target in sequence(mapping(definition)["targets"]) if mapping(target)["ecosystem"] == "omo"]
+            operation = text(sequence(targets[0]["operations"])[0]) if targets else None
+            rows = (("opencode_omo_full", True, "delegate", "compatible"), ("opencode_omo_unlocked", False, "fallback", "peer_unlocked"),
+                    ("opencode_omo_stale_lock", True, "fallback", "version_mismatch"))
+            for recipe, locked, decision, reason in rows if operation is not None else ():
+                with self.subTest(skill=skill, recipe=recipe):
+                    root = self.root / f"{skill}-{recipe}"
+                    root.mkdir()
+                    prepared = library.prepare(root, scenario_fixtures.CaseInputs(skill, operation, "opencode", recipe))
+                    self.assertEqual("--lock" in prepared.argv, locked)
+                    result = self.cli(list(prepared.argv))
+                    self.assertEqual((result["decision"], result["reason_code"]), (decision, reason))
+
     def test_denial_when_forged_loaded_digest_matches_tampered_bytes(self) -> None:
         f = self.fixture
         Path(text(f.loaded["path"])).write_bytes(b"tampered")
         f.loaded["sha256"] = hashlib.sha256(b"tampered").hexdigest()
         self.assertEqual(self.cli(f.arguments())["reason_code"], "source_mismatch")
 
-    def test_model_denial_when_known_key_is_out_of_class_or_unmapped_on_host(self) -> None:
-        for key, slot in (("fable51", "root"), ("sol", "momus"), ("opus48", "oracle")):
-            f = Fixture(self.root)
-            mapping(f.config["classes"])["reviewers"] = "all"
-            model = mapping(mapping(f.catalog["models"])[key])
-            mapping(mapping(f.snapshot["model_bindings"])[slot])["members"] = [
-                {"catalog_key": key, "provider": model["provider"], "model_id": model["model_id"]}]
-            self.assertEqual(self.cli(f.arguments(), 1)["reason_code"], "model_mismatch")
+    def test_model_denial_when_key_is_out_of_class_retired_or_not_the_host_identity(self) -> None:
+        # fable51 is outside the planner class; Bedrock without OpenCode's provider id is not the host's identity;
+        # opus48 left the catalog. Sol through its OpenCode mapping binds.
+        rows: tuple[tuple[str, str, str, str, int], ...] = (
+            ("fable51", "root", "amazon-bedrock", "us.anthropic.claude-fable-5-1", 1),
+            ("opus5", "momus", "bedrock", "us.anthropic.claude-opus-5", 1),
+            ("opus48", "oracle", "anthropic", "claude-opus-4-8", 1),
+            ("sol", "momus", "openai", "gpt-5.6-sol", 0))
+        for key, slot, provider, model_id, code in rows:
+            with self.subTest(key=key, provider=provider):
+                f = Fixture(self.root)
+                mapping(f.config["classes"])["reviewers"] = "all"
+                mapping(mapping(f.snapshot["model_bindings"])[slot])["members"] = [
+                    {"catalog_key": key, "provider": provider, "model_id": model_id}]
+                result = self.cli(f.arguments(), code)
+                self.assertEqual((result["decision"], result["reason_code"]),
+                                 ("delegate", "compatible") if code == 0 else ("blocked", "model_mismatch"))
+
+    def test_retired_model_key_when_configured_names_its_replacement(self) -> None:
+        # Given a project config that still selects a model the catalog retired.
+        mapping(self.fixture.config["classes"])["planner"] = "opus48"
+        # When resolving, then the config is invalid and the detail names the replacement key.
+        result = self.cli(self.fixture.arguments(), 2)
+        self.assertIn("'opus48' was removed from the catalog; choose 'opus5' instead", result["detail"])
 
     def test_home_shape_when_malformed_inputs_must_not_raise_tracebacks(self) -> None:
-        f = Fixture(self.root, "hermes", "tk-execute")
+        f = Fixture(self.root, "opencode", "tk-execute")
+        sequence(f.target["requires"]).append("runtime_home:isolated")
         cases: tuple[JsonValue, ...] = (True, [], {"path": 1, "parent_home": "a", "dispatcher_home": "a"},
                                         {"path": "a\x00b", "parent_home": "a", "dispatcher_home": "a"})
         for value in cases:

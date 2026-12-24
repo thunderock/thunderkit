@@ -3,46 +3,37 @@
   "cases": {
     "happy": [
       {
-        "name": "GSD host without GSD installed reports the missing fast peer",
-        "operation": "edit",
-        "config": "sol",
-        "capabilities": "codex_omo_full",
-        "expect": {
-          "decision": "fallback",
-          "reason_code": "peer_missing",
-          "target_ecosystem": "gsd",
-          "target_selector": "gsd-fast",
-          "target_mode": "handoff",
-          "exit": 0
-        },
-        "sections": [
-          "Delegation",
-          "Fallback",
-          "Output contract"
-        ],
-        "frontmatter": {
-          "thunderkit-role": "fast",
-          "thunderkit-tier": "execute",
-          "thunderkit-delegates": "gsd:gsd-fast",
-          "thunderkit-contract": "1"
-        }
-      },
-      {
-        "name": "OpenCode host has no fast target and edits inline",
-        "operation": "edit",
-        "config": "sol",
+        "name": "default edit has no native target and stays inline on OpenCode",
+        "operation": null,
+        "config": "opencode",
         "capabilities": "opencode_omo_full",
         "expect": {
-          "decision": "fallback",
-          "reason_code": "unsupported_host",
+          "decision": "owned",
+          "reason_code": "owned_policy",
           "target_ecosystem": null,
           "target_selector": null,
           "exit": 0
         },
-        "sections": [
-          "Fallback",
-          "Escalation"
-        ]
+        "sections": ["Delegation", "Fallback", "Output contract"],
+        "frontmatter": {
+          "thunderkit-role": "fast",
+          "thunderkit-tier": "execute",
+          "thunderkit-delegates": "none",
+          "thunderkit-contract": "1"
+        }
+      },
+      {
+        "name": "delegation off keeps the edit inline",
+        "operation": "edit",
+        "config": "delegation_off",
+        "capabilities": null,
+        "expect": {
+          "decision": "owned",
+          "reason_code": "disabled",
+          "target_ecosystem": null,
+          "target_selector": null,
+          "exit": 0
+        }
       }
     ],
     "failure": [

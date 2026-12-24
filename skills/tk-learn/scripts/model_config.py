@@ -105,43 +105,61 @@ def _models(catalog: JsonObject) -> dict[str, _Model]:
                 raise ConfigError(f"{field}.harnesses contains duplicate harness mappings")
             names.add(name)
         models[key] = model
+    _retired(source, models)
     return models
 
 
-def _model_key(value: JsonValue, models: dict[str, _Model], field: str) -> str:
+def _retired(catalog: JsonObject, models: dict[str, _Model]) -> dict[str, str]:
+    """Map keys removed from the catalog to the current key that replaces each one."""
+    retired = _object(catalog.get("retired", {}), "catalog.retired")
+    replacements = {}
+    for key, value in retired.items():
+        if key in models or not isinstance(value, str) or value not in models:
+            raise ConfigError("catalog.retired must map removed keys to current catalog keys")
+        replacements[key] = value
+    return replacements
+
+
+def _model_key(value: JsonValue, models: dict[str, _Model], field: str, retired: dict[str, str]) -> str:
     key = _text(value, field)
     if key not in models:
+        if key in retired:
+            raise ConfigError(f"{field}: model key '{key}' was removed from the catalog; "
+                              f"choose '{retired[key]}' instead")
         raise ConfigError(f"{field}: unknown model key; choose a key from catalog.models")
     return key
 
 
-def _model_keys(value: JsonValue, models: dict[str, _Model], field: str) -> tuple[str, ...]:
+def _model_keys(value: JsonValue, models: dict[str, _Model], field: str,
+                retired: dict[str, str]) -> tuple[str, ...]:
     keys = _strings(value, field)
     if not keys:
         raise ConfigError(f"{field} must contain at least one model key")
     if len(set(keys)) != len(keys):
         raise ConfigError(f"{field} contains duplicate model keys; remove repeated entries")
-    return tuple(_model_key(key, models, f"{field}[{index}]") for index, key in enumerate(keys))
+    return tuple(_model_key(key, models, f"{field}[{index}]", retired) for index, key in enumerate(keys))
 
 
-def _classes(raw: JsonObject, models: dict[str, _Model]) -> _Classes:
+def _classes(raw: JsonObject, catalog: JsonObject) -> _Classes:
+    models = _models(catalog)
+    retired = _retired(catalog, models)
     if "models" in raw:
         legacy = raw["models"]
         if ("classes" in raw or not isinstance(legacy, dict)
                 or not {"plan", "critical_path", "review"}.issubset(legacy)):
             raise ConfigError("mixed or incomplete legacy schema")
         _known_keys(legacy, {"plan", "critical_path", "review"}, "models")
-        planner = _model_key(legacy["plan"], models, "models.plan")
-        executors: tuple[str, ...] = (_model_key(legacy["critical_path"], models, "models.critical_path"),)
+        planner = _model_key(legacy["plan"], models, "models.plan", retired)
+        executors: tuple[str, ...] = (_model_key(legacy["critical_path"], models, "models.critical_path", retired),)
         review, review_field = legacy["review"], "models.review"
     else:
         classes = _object(raw.get("classes"), "classes")
         _known_keys(classes, {"planner", "executors", "reviewers"}, "classes")
-        planner = _model_key(classes.get("planner"), models, "classes.planner")
-        executors = _model_keys(classes.get("executors"), models, "classes.executors")
+        planner = _model_key(classes.get("planner"), models, "classes.planner", retired)
+        executors = _model_keys(classes.get("executors"), models, "classes.executors", retired)
         review, review_field = classes.get("reviewers"), "classes.reviewers"
     reviewers: Literal["all"] | tuple[str, ...] = (
-        "all" if review == "all" else _model_keys(review, models, review_field)
+        "all" if review == "all" else _model_keys(review, models, review_field, retired)
     )
     return _Classes(planner, executors, reviewers)
 
@@ -188,7 +206,7 @@ def normalize_config(raw: JsonObject, catalog: JsonObject) -> tuple[JsonObject, 
     source = _object(raw, "config")
     _known_keys(source, {"schema_version", "classes", "models", "review_families_min", "max_layers",
                          "frozen_paths", "ecosystems", "delegation", "decided_at"}, "config")
-    classes = _classes(source, _models(catalog))
+    classes = _classes(source, catalog)
     legacy = "models" in source
     version = source.get("schema_version", 2)
     if type(version) is not int or version not in ((1, 2) if legacy else (2,)):
@@ -220,13 +238,10 @@ def normalize_config(raw: JsonObject, catalog: JsonObject) -> tuple[JsonObject, 
             raise ConfigError(f"frozen_paths[{index}] must be repo-relative using forward slashes, "
                               "without a drive, '..' segments or ASCII control characters")
     normalized["frozen_paths"] = list(paths)
-    ecosystems = _strings(source.get("ecosystems", ["omo", "omh", "gsd"]), "ecosystems")
+    ecosystems = _strings(source.get("ecosystems", ["omo"]), "ecosystems")
     if len(set(ecosystems)) != len(ecosystems):
         raise ConfigError("ecosystems contains duplicate entries; choose each ecosystem only once")
-    for ecosystem in ecosystems:
-        if ecosystem not in ("omo", "omh", "gsd"):
-            raise ConfigError("ecosystems: unsupported value; choose 'omo', 'omh' or 'gsd'")
-    normalized["ecosystems"] = list(ecosystems)
+    normalized["ecosystems"] = [ecosystem for ecosystem in ecosystems if ecosystem == "omo"]
     delegation = _text(source.get("delegation", "auto"), "delegation")
     if delegation not in ("auto", "off"):
         raise ConfigError("delegation must be 'auto' or 'off'")
@@ -239,13 +254,16 @@ def normalize_config(raw: JsonObject, catalog: JsonObject) -> tuple[JsonObject, 
         warnings.append("legacy models schema converted (preview only; not saved)")
     elif "schema_version" not in source:
         warnings.append("schema_version absent; assuming 2")
+    if normalized["ecosystems"] != ecosystems:
+        warnings.append("ecosystems: entries other than 'omo' dropped; oh-my-openagent is the only ecosystem "
+                        "(preview only; not saved)")
     return normalized, warnings
 
 
 def selected_models(cfg: JsonObject, catalog: JsonObject) -> dict[str, str | list[str]]:
     """Separate required selections from the full-catalog review candidate pool."""
     models = _models(catalog)
-    classes = _classes(_object(cfg, "config"), models)
+    classes = _classes(_object(cfg, "config"), catalog)
     explicit = {classes.planner, *classes.executors}
     candidates: list[str] = []
     match classes.reviewers:
@@ -267,13 +285,14 @@ def selected_models(cfg: JsonObject, catalog: JsonObject) -> dict[str, str | lis
 def family_of(key: str, catalog: JsonObject) -> str:
     """Resolve a model's family independently of its provider or harness."""
     models = _models(catalog)
-    known = _model_key(key, models, "model")
+    known = _model_key(key, models, "model", _retired(catalog, models))
     return models[known].family
 
 
 def distinct_families(keys: Iterable[str], catalog: JsonObject) -> set[str]:
     models = _models(catalog)
-    return {models[_model_key(key, models, "model")].family for key in keys}
+    retired = _retired(catalog, models)
+    return {models[_model_key(key, models, "model", retired)].family for key in keys}
 
 
 def menu(catalog: JsonObject, availability: dict[str, str] | None = None) -> list[dict[str, str]]:

@@ -34,15 +34,15 @@
         "frontmatter": {
           "thunderkit-role": "executor",
           "thunderkit-tier": "execute",
-          "thunderkit-delegates": "omo:ulw-execute omh:ultrawork/ulw-work",
+          "thunderkit-delegates": "omo:ulw-execute",
           "thunderkit-contract": "1"
         }
       },
       {
-        "name": "OpenCode selects only its full-plan target with both peers present",
+        "name": "resolver call carries --lock .thunderkit/peers.lock.json and admits OMO ulw-execute",
         "operation": "execute",
         "config": "opencode",
-        "capabilities": "opencode_both_peers",
+        "capabilities": "opencode_omo_full",
         "expect": {
           "decision": "delegate",
           "reason_code": "compatible",
@@ -50,56 +50,8 @@
           "target_selector": "ulw-execute",
           "target_mode": "handoff",
           "exit": 0
-        }
-      },
-      {
-        "name": "OMH execution route requires its task home and selected roles",
-        "operation": "execute",
-        "config": "hermes",
-        "capabilities": "hermes_omh_full",
-        "expect": {
-          "decision": "delegate",
-          "reason_code": "compatible",
-          "target_ecosystem": "omh",
-          "target_selector": "ultrawork/ulw-work",
-          "target_mode": "handoff",
-          "exit": 0,
-          "requested_bindings": {
-            "planner": "opus48",
-            "executors": ["fable51", "opus5"],
-            "reviewers": ["opus48", "opus5"]
-          }
         },
-        "sections": ["Plan and approval gates", "Native handoff", "Layer gating and recovery", "Output"]
-      },
-      {
-        "name": "Default execute operation selects only OMH on Hermes",
-        "operation": null,
-        "config": "hermes",
-        "capabilities": "hermes_both_peers",
-        "expect": {
-          "decision": "delegate",
-          "reason_code": "compatible",
-          "target_ecosystem": "omh",
-          "target_selector": "ultrawork/ulw-work",
-          "target_mode": "handoff",
-          "exit": 0
-        }
-      },
-      {
-        "name": "Codex host falls back from the OpenCode-only OMO ulw-execute target",
-        "operation": "execute",
-        "config": "sol",
-        "capabilities": "codex_omo_full",
-        "expect": {
-          "decision": "fallback",
-          "reason_code": "unsupported_host",
-          "target_ecosystem": null,
-          "target_selector": null,
-          "exit": 0,
-          "requested_bindings": {"planner": "sol", "executors": ["sol"], "reviewers": ["sol"]}
-        },
-        "sections": ["Model contract", "Plan and approval gates"]
+        "sections": ["Delegation", "Project lock", "Fallback"]
       },
       {
         "name": "All reviewers remains a request distinct from the native subset",
@@ -149,9 +101,9 @@
           "target_mode": null,
           "exit": 0,
           "requested_bindings": {
-            "planner": "opus48",
-            "executors": ["opus48", "opus5", "fable51"],
-            "reviewers": ["opus48", "opus5", "fable51", "sol"]
+            "planner": "opus5",
+            "executors": ["opus5", "fable51"],
+            "reviewers": ["opus5", "fable51", "sol"]
           }
         },
         "sections": ["Fallback", "Portable dispatch", "Layer gating and recovery"]
@@ -168,7 +120,7 @@
           "target_selector": null,
           "target_mode": null,
           "exit": 0,
-          "requested_bindings": {"planner": "opus48", "executors": ["opus48"], "reviewers": ["sol", "opus5"]}
+          "requested_bindings": {"planner": "opus5", "executors": ["opus5"], "reviewers": ["sol", "opus5"]}
         },
         "sections": ["Fallback", "Portable dispatch", "Output"]
       }
@@ -205,21 +157,6 @@
         "sections": ["Native handoff"]
       },
       {
-        "name": "A shared Hermes home is not an active task-owned home",
-        "operation": "execute",
-        "config": "hermes",
-        "capabilities": "hermes_omh_shared_home",
-        "expect": {
-          "decision": "blocked",
-          "reason_code": "unsafe_runtime_home",
-          "target_ecosystem": "omh",
-          "target_selector": "ultrawork/ulw-work",
-          "target_mode": "handoff",
-          "exit": 1
-        },
-        "sections": ["Native handoff"]
-      },
-      {
         "name": "Missing OMO root role evidence blocks handoff",
         "operation": "execute",
         "config": "opencode",
@@ -229,19 +166,6 @@
           "reason_code": "missing_evidence",
           "target_ecosystem": "omo",
           "target_selector": "ulw-execute",
-          "exit": 1
-        }
-      },
-      {
-        "name": "Missing OMH root role evidence blocks handoff",
-        "operation": "execute",
-        "config": "hermes",
-        "capabilities": "hermes_missing_role",
-        "expect": {
-          "decision": "blocked",
-          "reason_code": "missing_evidence",
-          "target_ecosystem": "omh",
-          "target_selector": "ultrawork/ulw-work",
           "exit": 1
         }
       },
@@ -259,17 +183,19 @@
         }
       },
       {
-        "name": "Another harness provider mapping is not an OpenCode binding",
+        "name": "OMO tools the bridge has not registered leave execution to the portable owner",
         "operation": "execute",
         "config": "opencode",
-        "capabilities": "wrong_host_bindings",
+        "capabilities": "omo_tools_absent",
         "expect": {
-          "decision": "blocked",
-          "reason_code": "model_mismatch",
+          "decision": "fallback",
+          "reason_code": "capability_missing",
           "target_ecosystem": "omo",
           "target_selector": "ulw-execute",
-          "exit": 1
-        }
+          "target_mode": "handoff",
+          "exit": 0
+        },
+        "sections": ["Delegation", "Fallback"]
       },
       {
         "name": "Plural executor selection cannot collapse to the legacy singleton",
@@ -290,21 +216,7 @@
         }
       },
       {
-        "name": "Hermes cannot substitute its models for a selected Codex executor",
-        "operation": "execute",
-        "config": "sol",
-        "capabilities": "hermes_omh_full",
-        "expect": {
-          "decision": "blocked",
-          "reason_code": "model_mismatch",
-          "target_ecosystem": "omh",
-          "target_selector": "ultrawork/ulw-work",
-          "exit": 1,
-          "requested_bindings": {"planner": "sol", "executors": ["sol"], "reviewers": ["sol"]}
-        }
-      },
-      {
-        "name": "OpenCode cannot substitute its models for a selected Codex executor",
+        "name": "Effective OMO models cannot stand in for the selected sol executor",
         "operation": "execute",
         "config": "sol",
         "capabilities": "opencode_omo_full",
@@ -343,32 +255,6 @@
         }
       },
       {
-        "name": "Changed OMH entrypoint bytes deny native provenance",
-        "operation": "execute",
-        "config": "hermes",
-        "capabilities": "hermes_tampered_peer",
-        "expect": {
-          "decision": "fallback",
-          "reason_code": "source_mismatch",
-          "target_ecosystem": "omh",
-          "target_selector": "ultrawork/ulw-work",
-          "exit": 0
-        }
-      },
-      {
-        "name": "Missing mandatory OMH companion denies native provenance",
-        "operation": "execute",
-        "config": "hermes",
-        "capabilities": "hermes_missing_companion",
-        "expect": {
-          "decision": "fallback",
-          "reason_code": "source_mismatch",
-          "target_ecosystem": "omh",
-          "target_selector": "ultrawork/ulw-work",
-          "exit": 0
-        }
-      },
-      {
         "name": "Unsupported native host has no selected target",
         "operation": "execute",
         "config": "opencode",
@@ -397,20 +283,6 @@
         }
       },
       {
-        "name": "OMH capability evidence cannot replace missing model choices",
-        "operation": "execute",
-        "config": null,
-        "capabilities": "hermes_omh_full",
-        "expect": {
-          "decision": "blocked",
-          "reason_code": "invalid_config",
-          "target_ecosystem": null,
-          "target_selector": null,
-          "exit": 2,
-          "requested_bindings": {}
-        }
-      },
-      {
         "name": "OpenCode config alone is not native capability evidence",
         "operation": "execute",
         "config": "opencode",
@@ -425,24 +297,6 @@
             "planner": "opus5",
             "executors": ["fable51", "opus5"],
             "reviewers": ["fable51", "opus5"]
-          }
-        }
-      },
-      {
-        "name": "Hermes config alone supplies no native home or role evidence",
-        "operation": "execute",
-        "config": "hermes",
-        "capabilities": null,
-        "expect": {
-          "decision": "blocked",
-          "reason_code": "invalid_config",
-          "target_ecosystem": null,
-          "target_selector": null,
-          "exit": 2,
-          "requested_bindings": {
-            "planner": "opus48",
-            "executors": ["fable51", "opus5"],
-            "reviewers": ["opus48", "opus5"]
           }
         }
       },

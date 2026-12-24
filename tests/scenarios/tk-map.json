@@ -3,10 +3,10 @@
   "cases": {
     "happy": [
       {
-        "name": "opencode selects research component among distinct peer targets",
+        "name": "opencode selects the OMO research component",
         "operation": "map",
         "config": "opencode",
-        "capabilities": "opencode_both_peers",
+        "capabilities": "opencode_omo_full",
         "expect": {
           "decision": "delegate",
           "reason_code": "compatible",
@@ -24,48 +24,24 @@
         "frontmatter": {
           "thunderkit-role": "recon",
           "thunderkit-tier": "prep",
-          "thunderkit-delegates": "omo:ulw-research omh:planner/omh-codebase-onboarding",
+          "thunderkit-delegates": "omo:ulw-research",
           "thunderkit-contract": "1"
         }
       },
       {
-        "name": "hermes default operation selects categorized onboarding component",
-        "operation": null,
-        "config": "hermes",
-        "capabilities": "hermes_both_peers",
+        "name": "resolver call carries --lock .thunderkit/peers.lock.json and admits OMO ulw-research",
+        "operation": "map",
+        "config": "opencode",
+        "capabilities": "opencode_omo_full",
         "expect": {
           "decision": "delegate",
           "reason_code": "compatible",
-          "target_ecosystem": "omh",
-          "target_selector": "planner/omh-codebase-onboarding",
+          "target_ecosystem": "omo",
+          "target_selector": "ulw-research",
           "target_mode": "component",
-          "exit": 0,
-          "requested_bindings": {
-            "planner": "opus48",
-            "executors": ["fable51", "opus5"],
-            "reviewers": ["opus48", "opus5"]
-          }
+          "exit": 0
         },
-        "sections": ["Delegation", "Fallback", "Output contract"]
-      },
-      {
-        "name": "Codex host falls back from the OpenCode-only OMO ulw-research target",
-        "operation": "map",
-        "config": "sol",
-        "capabilities": "codex_omo_full",
-        "expect": {
-          "decision": "fallback",
-          "reason_code": "unsupported_host",
-          "target_ecosystem": null,
-          "target_selector": null,
-          "exit": 0,
-          "requested_bindings": {
-            "planner": "sol",
-            "executors": ["sol"],
-            "reviewers": ["sol"]
-          }
-        },
-        "sections": ["Delegation", "Fallback", "Output contract"]
+        "sections": ["Delegation", "Project lock", "Fallback"]
       },
       {
         "name": "empty ecosystem selection computes owned route without native evidence",
@@ -80,8 +56,8 @@
           "target_mode": null,
           "exit": 0,
           "requested_bindings": {
-            "planner": "opus48",
-            "executors": ["opus48"],
+            "planner": "opus5",
+            "executors": ["opus5"],
             "reviewers": ["sol", "opus5"]
           }
         },
@@ -100,9 +76,9 @@
           "target_mode": null,
           "exit": 0,
           "requested_bindings": {
-            "planner": "opus48",
-            "executors": ["opus48", "opus5", "fable51"],
-            "reviewers": ["opus48", "opus5", "fable51", "sol"]
+            "planner": "opus5",
+            "executors": ["opus5", "fable51"],
+            "reviewers": ["opus5", "fable51", "sol"]
           }
         },
         "sections": ["Fallback", "Output contract"]
@@ -185,34 +161,6 @@
         }
       },
       {
-        "name": "modified onboarding bytes fail pinned source qualification",
-        "operation": "map",
-        "config": "hermes",
-        "capabilities": "hermes_tampered_peer",
-        "expect": {
-          "decision": "fallback",
-          "reason_code": "source_mismatch",
-          "target_ecosystem": "omh",
-          "target_selector": "planner/omh-codebase-onboarding",
-          "target_mode": "component",
-          "exit": 0
-        }
-      },
-      {
-        "name": "onboarding without its shared rail is unavailable",
-        "operation": "map",
-        "config": "hermes",
-        "capabilities": "hermes_missing_companion",
-        "expect": {
-          "decision": "fallback",
-          "reason_code": "source_mismatch",
-          "target_ecosystem": "omh",
-          "target_selector": "planner/omh-codebase-onboarding",
-          "target_mode": "component",
-          "exit": 0
-        }
-      },
-      {
         "name": "wrong executor model denies native research",
         "operation": "map",
         "config": "opencode",
@@ -227,18 +175,19 @@
         }
       },
       {
-        "name": "executor provider mapping from another host is not a binding",
+        "name": "OMO tools the bridge has not registered leave mapping to the owned procedure",
         "operation": "map",
         "config": "opencode",
-        "capabilities": "wrong_host_bindings",
+        "capabilities": "omo_tools_absent",
         "expect": {
           "decision": "fallback",
-          "reason_code": "model_mismatch",
+          "reason_code": "capability_missing",
           "target_ecosystem": "omo",
           "target_selector": "ulw-research",
           "target_mode": "component",
           "exit": 0
-        }
+        },
+        "sections": ["Delegation", "Fallback"]
       },
       {
         "name": "research component requires its executor binding slot",
@@ -250,20 +199,6 @@
           "reason_code": "missing_evidence",
           "target_ecosystem": "omo",
           "target_selector": "ulw-research",
-          "target_mode": "component",
-          "exit": 0
-        }
-      },
-      {
-        "name": "onboarding requires executors despite its planner category",
-        "operation": "map",
-        "config": "hermes",
-        "capabilities": "hermes_missing_role",
-        "expect": {
-          "decision": "fallback",
-          "reason_code": "missing_evidence",
-          "target_ecosystem": "omh",
-          "target_selector": "planner/omh-codebase-onboarding",
           "target_mode": "component",
           "exit": 0
         }
@@ -281,9 +216,9 @@
           "target_mode": "component",
           "exit": 0,
           "requested_bindings": {
-            "planner": "opus48",
-            "executors": ["opus48", "opus5", "fable51"],
-            "reviewers": ["opus48", "opus5", "fable51", "sol"]
+            "planner": "opus5",
+            "executors": ["opus5", "fable51"],
+            "reviewers": ["opus5", "fable51", "sol"]
           }
         }
       },
