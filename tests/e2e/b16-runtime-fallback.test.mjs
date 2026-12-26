@@ -6,6 +6,9 @@
 //   providers see one request per model, in the chain's order (OpenCode 2 runs a model without a variant as its
 //   `default` one; handed to oh-my-openagent as a variant, it read each retry as a new model choice and started its
 //   chain again at the first fallback, without end);
+// - a prompt every model refuses asks each model of the chain once, in order, and nothing more: once
+//   oh-my-openagent's attempts are spent, the turn ends with an error naming the models tried, where OpenCode's own
+//   retry would ask the last model again and again;
 // - Sisyphus-Junior, which oh-my-openagent's configuration gives `reasoning: "max"`, runs its prompt on b2's max.
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
@@ -57,7 +60,7 @@ before(async () => {
   run.scratch = mkdtempSync(join(process.env.THUNDERKIT_E2E_TMPDIR ?? tmpdir(), "b16-runtime-fallback-"));
   run.provider = await startScriptedProvider({
     port: base,
-    reply: (request) => (scenario.refused.includes(modelOf(request)) ? { error: scenario.refusal } : { text: scenario.answer }),
+    reply: (request) => (run.refuseAll === true || scenario.refused.includes(modelOf(request)) ? { error: scenario.refusal } : { text: scenario.answer }),
   });
   const packed = JSON.parse(execFileSync("npm", ["pack", "--json", "--ignore-scripts", "--pack-destination", run.scratch], { cwd: repo, encoding: "utf8" }));
   run.registry = await startRegistry({ port: base + 1, packages: [{ manifest, tarball: join(run.scratch, packed[0].filename) }] });
@@ -96,6 +99,20 @@ before(async () => {
   await run.client.prompt(junior.id, scenario.prompt);
   run.juniorEnded = await quiet(junior.id, 3_000, 60_000);
   run.juniorChats = run.provider.chats().slice(before);
+  // A prompt every model refuses: once the chain is spent nothing more is asked for at least 15 seconds.
+  run.refuseAll = true;
+  const spent = (await run.client.createSession({})).data;
+  const first = run.provider.chats().length;
+  const spentMark = run.stream.recorded.length;
+  await pause(600);
+  await run.client.prompt(spent.id, scenario.prompt);
+  run.spentSettled = await quiet(spent.id, 15_000, 180_000);
+  if (!run.spentSettled) await run.client.request("POST", `/api/session/${encodeURIComponent(spent.id)}/abort`).catch(() => {});
+  run.spentAsked = run.provider.chats().slice(first).map(modelOf);
+  run.spentEnds = run.stream.recorded.slice(spentMark).filter((/** @type {any} */ event) => event.data?.sessionID === spent.id && /^session\.execution\.(succeeded|failed|interrupted)$/.test(event.type)).map((/** @type {any} */ event) => event.type);
+  run.spentToasts = run.stream.recorded.slice(spentMark).filter((/** @type {any} */ event) => event.type === "rpc.thunderkit.toast").map((/** @type {any} */ event) => event.data);
+  run.spentActive = JSON.stringify(await run.client.request("GET", "/api/session/active")).includes(spent.id);
+  run.spentLog = run.server.log().split("\n").filter((line) => line.includes("runtime fallback is spent"));
   await run.stream.close();
 });
 
@@ -114,6 +131,20 @@ test("a refused model hands the prompt down Sisyphus's chain: one request per mo
   assert.deepEqual(run.asked, ["scripted/m1", "backup/b1", "scripted/m2", "backup/b2"]);
   assert.equal(run.settled, true);
   assert.equal(run.ends.at(-1), "session.execution.succeeded");
+});
+
+test("a prompt every model refuses asks each model of the chain once, then ends with an error naming them", (t) => {
+  t.diagnostic(`settled ${run.spentSettled}; executions ${JSON.stringify(run.spentEnds)}; models asked ${JSON.stringify(run.spentAsked.slice(0, 40))} (${run.spentAsked.length} requests)`);
+  t.diagnostic(`toasts ${JSON.stringify(run.spentToasts)}; log ${JSON.stringify(run.spentLog)}`);
+  assert.deepEqual(run.spentAsked, ["scripted/m1", "backup/b1", "scripted/m2", "backup/b2"]);
+  assert.equal(run.spentSettled, true);
+  assert.equal(run.spentActive, false);
+  assert.equal(run.spentEnds.at(-1), "session.execution.interrupted");
+  const named = /runtime fallback is spent: tried scripted\/m1, backup\/b1, scripted\/m2, backup\/b2; none answered/;
+  assert.ok(run.spentLog.some((/** @type {string} */ line) => named.test(line) && line.includes("the turn ends")), "the server log names the chain");
+  // The toast goes out as an RPC event; its channel logs each toast it publishes too.
+  const toastLogged = run.spentLog.some((/** @type {string} */ line) => line.includes("toast:") && line.includes(`"variant":"error"`) && named.test(line));
+  assert.ok(toastLogged || run.spentToasts.some((/** @type {any} */ toast) => toast?.variant === "error" && named.test(toast.message)), "a toast names the chain");
 });
 
 test("Sisyphus-Junior runs on the variant its reasoning names", (t) => {
