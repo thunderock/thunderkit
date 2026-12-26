@@ -100,7 +100,8 @@ export function modelRef(model, variant) {
  * unless given) and adds its own rules last, `disable` removes the agent, and the default agent is set when it
  * exists. An entry's `reasoning` gives the agent's model the variant it lowers to (`lowerReasoning`), as
  * oh-my-openagent gave it to each of that agent's prompts under OpenCode 1.x; a model still without a variant takes
- * the one oh-my-openagent's `chat.params` gives the agent (`hookVariants`), which its requests run on.
+ * the one oh-my-openagent's `chat.params` gives the agent (`hookVariants`), which its requests run on. OpenCode 2 gives
+ * every agent the global rules of its configuration after this edit; `ownRulesLast` puts an entry's rules after them.
  * @param {AgentEditor} editor @param {Config} config
  * @param {(model: string) => readonly string[] | undefined} [variantsOf] the variant ids of a "provider/model"
  * @param {ReadonlyMap<string, string>} [given] the variant `chat.params` gives each agent on its model, by agent id
@@ -145,6 +146,46 @@ export function editAgents(editor, config, variantsOf = () => undefined, given =
   if (typeof defaultAgent !== "string" || !ids.has(defaultAgent)) return undefined;
   editor.default(defaultAgent);
   return defaultAgent;
+}
+
+/** @param {Rule | undefined} rule @param {Rule} other */
+const sameRule = (rule, other) => rule !== undefined && rule.action === other.action && rule.resource === other.resource && rule.effect === other.effect;
+
+/**
+ * Put each oh-my-openagent entry's own rules after the global rules of OpenCode's configuration, as OpenCode 1.x
+ * ordered them. OpenCode 2's configuration transform runs after the bridge's edit (`editAgents`, which adds an entry's
+ * rules last) and gives every agent the configuration's global `permissions` after the rules it has, then the rules
+ * the configuration gives that agent (`agents.<id>.permissions`): a global rule matching a call would otherwise win
+ * over the entry's own, such as an `ask` for every call over oracle's `edit` deny. Run from an agent transform OpenCode
+ * runs after its own: the global rules are the rules every agent the edit left has been given since, as far as they
+ * agree. An entry's rules move to right after them, so the rules the configuration gives that agent keep the last
+ * word; an agent without an entry, or whose rules are no longer where the edit left them, stays as it is.
+ * @param {AgentEditor} editor @param {Config} config the configuration the edit applied
+ * @param {ReadonlyMap<string, number>} edited each agent's rule count once the edit was done, by agent id
+ */
+export function ownRulesLast(editor, config, edited) {
+  const agents = editor.list();
+  const added = agents.filter((agent) => (edited.get(agent.id) ?? Infinity) <= agent.permissions.length).map((agent) => agent.permissions.slice(edited.get(agent.id)));
+  if (added.length === 0) return;
+  let global = added[0].length;
+  for (const rules of added) {
+    let count = 0;
+    while (count < global && count < rules.length && sameRule(rules[count], added[0][count])) count += 1;
+    global = count;
+  }
+  if (global === 0) return;
+  for (const [id, entry] of Object.entries(config.agent ?? {})) {
+    const end = edited.get(id);
+    const agent = agents.find((candidate) => candidate.id === id);
+    if (entry.disable === true || end === undefined || agent === undefined || agent.permissions.length < end + global) continue;
+    const own = permissionRules(withTools(entry.tools, entry.permission));
+    const start = end - own.length;
+    if (own.length === 0 || start < 0 || !own.every((rule, index) => sameRule(agent.permissions[start + index], rule))) continue;
+    editor.update(id, (updated) => {
+      const moved = updated.permissions.splice(start, own.length);
+      updated.permissions.splice(start + global, 0, ...moved);
+    });
+  }
 }
 
 /**
@@ -287,8 +328,12 @@ export async function registerAgents(ctx, config, log, { params } = {}) {
     return listed === undefined ? undefined : variantIds(listed);
   };
   let reported = false;
+  /** @type {Map<string, number>} each agent's rule count once the edit was done, by agent id (`ownRulesLast`) */
+  let edited = new Map();
   await ctx.agent.transform((editor) => {
-    if (editAgents(editor, current, variantsOf, given) !== undefined || reported) return;
+    const set = editAgents(editor, current, variantsOf, given);
+    edited = new Map(editor.list().map((agent) => [agent.id, agent.permissions.length]));
+    if (set !== undefined || reported) return;
     reported = true;
     log(`oh-my-openagent's default agent ${current.default_agent ?? "(none)"} is not an OpenCode agent; OpenCode keeps its own default`);
   });
@@ -299,6 +344,12 @@ export async function registerAgents(ctx, config, log, { params } = {}) {
   const settings = agentSettings(config, variantsOf);
   return {
     settings,
+    /**
+     * Put each entry's own rules after the global rules OpenCode's configuration gave the agents after the edit
+     * (`ownRulesLast`); for an agent transform OpenCode runs after its own.
+     * @param {AgentEditor} editor
+     */
+    order: (editor) => ownRulesLast(editor, current, edited),
     /** @param {Config} next */
     replace: async (next) => {
       current = next;
@@ -324,15 +375,16 @@ const RESUBSCRIBE_MS = 1000;
  * the user's configuration and runs no model transform; right after setup it lists them and says so with these events.
  * A model transform sees the configured default model only when it runs after OpenCode's own configuration transform,
  * which registers after the plugin's setup, so the bridge registers its transforms on the first of these events: one
- * that reads the default model and one that gives every `subagent` rule, the user's among them, to oh-my-openagent's
- * `task` (`mirrorSubagentRules`). Each run gets a fresh configuration; OpenCode then builds its agents again from it
+ * that reads the default model and one that puts each oh-my-openagent agent's own rules after the global rules
+ * OpenCode's configuration gives every agent (`ownRulesLast`, through `agents.order`), then gives every `subagent`
+ * rule, the user's among them, to oh-my-openagent's `task` (`mirrorSubagentRules`). Each run gets a fresh configuration; OpenCode then builds its agents again from it
  * (`registerAgents`). A run with the default model and providers of the last one is skipped; a failed run is logged.
  * `ready` settles once the hook has run again and OpenCode has built its agents from that run, or that run failed, or
  * following stops; an evaluation that finds nothing new does not settle it (OpenCode can say its providers changed
  * before it lists any model). `createHold` holds the prompts and commands that arrive before it.
  * @param {Parameters<typeof v1Providers>[0] & { model: { transform: (edit: (editor: { default: { get: () => { providerID: string, modelID: string } | undefined } }) => void) => Promise<unknown> }, agent: { transform: (edit: (editor: AgentEditor) => void) => Promise<unknown> }, event: { subscribe: (options?: { types?: readonly string[], signal?: AbortSignal }) => AsyncIterable<any> } }} ctx
  * @param {(config: Record<string, any>) => Promise<void>} configure oh-my-openagent's `config` hook
- * @param {{ replace: (config: Config) => Promise<void> }} agents what `registerAgents` returned
+ * @param {{ replace: (config: Config) => Promise<void>, order?: (editor: AgentEditor) => void }} agents what `registerAgents` returned
  * @param {(message: string) => void} log
  * @param {{ initial?: Record<string, unknown>, quiet?: { active: boolean } }} [options] the host configuration the hook saw
  *   during setup, and the switch that keeps the toasts a run repeats from being shown (`v1Client`)
@@ -351,6 +403,11 @@ export function followHostConfig(ctx, configure, agents, log, { initial = { prov
         configured = model === undefined ? undefined : `${model.providerID}/${model.modelID}`;
       });
       await ctx.agent.transform((editor) => {
+        try {
+          agents.order?.(editor);
+        } catch (error) {
+          log(`oh-my-openagent's agents' own rules not put after OpenCode's global rules: ${error instanceof Error ? error.message : String(error)}`);
+        }
         try {
           mirrorSubagentRules(editor);
         } catch (error) {
