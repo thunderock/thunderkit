@@ -3,7 +3,9 @@
 // with "omo", Thunderkit runs oh-my-openagent's agents through its bridge. With "slim" the user runs
 // oh-my-opencode-slim as a plugin of their own: Thunderkit then registers only its skills and its status tool, and never
 // loads oh-my-openagent, so none of its agents, tools, hooks, commands, MCP servers or skills reach OpenCode.
-import { listedOmo, readMapping } from "./bridge/status.js";
+import { listedOmo, listedSlim, readMapping } from "./bridge/status.js";
+
+export { listedSlim };
 
 /** The option's values: the default first. */
 export const ORCHESTRATORS = /** @type {const} */ (["omo", "slim"]);
@@ -19,16 +21,6 @@ export function orchestratorOf(options) {
   const known = ORCHESTRATORS.find((name) => name === value);
   if (known === undefined) throw new Error(`thunderkit's "orchestrator" option is ${JSON.stringify(value)}; it takes "omo" (oh-my-openagent, the default) or "slim" (oh-my-opencode-slim)`);
   return known;
-}
-
-/**
- * Entries of OpenCode's plugin list that load oh-my-opencode-slim.
- * @param {readonly import("./bridge/status.js").PluginInfo[]} plugins
- */
-export function listedSlim(plugins) {
-  return plugins
-    .filter((plugin) => plugin.id === "oh-my-opencode-slim" || /^oh-my-opencode-slim(?:@|$)/.test(plugin.source?.target ?? ""))
-    .map((plugin) => ({ id: plugin.id ?? null, source: plugin.source?.target ?? plugin.source?.path ?? plugin.source?.type ?? null, version: plugin.source?.version ?? null, state: plugin.state?.status ?? null }));
 }
 
 /**

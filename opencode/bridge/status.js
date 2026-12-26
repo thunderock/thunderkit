@@ -101,6 +101,16 @@ export function listedOmo(plugins) {
     .map((plugin) => ({ id: plugin.id ?? null, source: plugin.source?.target ?? plugin.source?.path ?? plugin.source?.type ?? null, version: plugin.source?.version ?? null, state: plugin.state?.status ?? null }));
 }
 
+/**
+ * Entries of OpenCode's plugin list that load oh-my-opencode-slim.
+ * @param {readonly PluginInfo[]} plugins
+ */
+export function listedSlim(plugins) {
+  return plugins
+    .filter((plugin) => plugin.id === "oh-my-opencode-slim" || /^oh-my-opencode-slim(?:@|$)/.test(plugin.source?.target ?? ""))
+    .map((plugin) => ({ id: plugin.id ?? null, source: plugin.source?.target ?? plugin.source?.path ?? plugin.source?.type ?? null, version: plugin.source?.version ?? null, state: plugin.state?.status ?? null }));
+}
+
 /** JSON with every object's keys in order, so equal values give equal text. @param {unknown} value */
 export function canonicalJson(value) {
   return JSON.stringify(value, (_key, item) => (item !== null && typeof item === "object" && !Array.isArray(item) ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : item));
@@ -225,6 +235,8 @@ export function createStatus(write, { mapping = readMapping(), env = process.env
   /** @type {{ version: string, kinds: string[], tools: string[] } | undefined} */
   let release;
   let warned = false;
+  // Whether OpenCode's plugin list, when the status last read it, had oh-my-opencode-slim beside Thunderkit.
+  let slimListed = false;
 
   /** @param {string} message */
   const log = (message) => {
@@ -268,11 +280,13 @@ export function createStatus(write, { mapping = readMapping(), env = process.env
   /** @param {StatusContext} ctx */
   const plugins = async (ctx) => {
     if (ctx.plugin === undefined) return [];
-    const listed = listedOmo((await ctx.plugin.list()).data ?? []);
+    const all = (await ctx.plugin.list()).data ?? [];
+    const listed = listedOmo(all);
     if (listed.length > 0 && !warned) {
       warned = true;
       log(pluginWarning(listed));
     }
+    slimListed = listedSlim(all).length > 0;
     return listed;
   };
 
@@ -292,6 +306,7 @@ export function createStatus(write, { mapping = readMapping(), env = process.env
       return [];
     });
     if (listed.length > 0) warnings.push(pluginWarning(listed));
+    if (slimListed) warnings.push(`oh-my-opencode-slim is also listed as an OpenCode plugin, beside the oh-my-openagent Thunderkit runs: to run Slim instead, give Thunderkit's entry the option {"orchestrator": "slim"}; otherwise remove oh-my-opencode-slim`);
     if (release !== undefined && release.version !== mapping.omo) warnings.push(`oh-my-openagent ${release.version} runs, but the bridge's mapping describes ${mapping.omo}`);
     if (found.unmapped.length > 0) warnings.push(`${found.unmapped.length} oh-my-openagent surfaces are unmapped, so the bridge does not carry them: ${found.unmapped.join(", ")}`);
     if (found.invalid.length > 0) warnings.push(`the bridge's mapping breaks its own rules: ${found.invalid.join("; ")}`);

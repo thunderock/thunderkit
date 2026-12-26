@@ -6,6 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { createStatus } from "../opencode/bridge/status.js";
 import { listedSlim, orchestratorOf } from "../opencode/orchestrator.js";
 import plugin from "../opencode/server.js";
 import tui from "../opencode/tui.js";
@@ -126,6 +127,14 @@ test("with \"slim\", a plugin list OpenCode cannot read gives one warning and no
   const report = JSON.parse((await tools[0].execute({})).content);
   assert.deepEqual(report.warnings, ["OpenCode's plugin list could not be read: plugin list unavailable"]);
   assert.deepEqual(report.plugins, { slim: [], omo: [] });
+});
+
+test("without the option, the status warns when OpenCode lists oh-my-opencode-slim beside the oh-my-openagent Thunderkit runs, and only then", async () => {
+  const warnings = async (/** @type {any[]} */ listed) => (await createStatus(() => {}, { fetch: async () => new Response("{}", { status: 404 }), boundMs: 50 }).report(/** @type {any} */ ({ tool: { list: async () => [] }, plugin: { list: async () => ({ data: listed }) } }))).warnings;
+  const beside = (await warnings([THUNDERKIT, SLIM])).filter((line) => /oh-my-opencode-slim/.test(line));
+  assert.equal(beside.length, 1);
+  assert.match(beside[0], /give Thunderkit's entry the option \{"orchestrator": "slim"\}; otherwise remove oh-my-opencode-slim/);
+  assert.deepEqual((await warnings([THUNDERKIT])).filter((line) => /oh-my-opencode-slim/.test(line)), []);
 });
 
 test("the terminal-UI plugin shows no toasts with \"slim\" and listens for them otherwise", () => {
