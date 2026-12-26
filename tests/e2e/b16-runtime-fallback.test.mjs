@@ -9,7 +9,8 @@
 // - a prompt every model refuses asks each model of the chain once, in order, and nothing more: once
 //   oh-my-openagent's attempts are spent, the turn ends with an error naming the models tried, where OpenCode's own
 //   retry would ask the last model again and again;
-// - Sisyphus-Junior, which oh-my-openagent's configuration gives `reasoning: "max"`, runs its prompt on b2's max.
+// - Sisyphus-Junior, which oh-my-openagent's configuration gives `reasoning: "max"`, runs its prompt on b2's max, and
+//   OpenCode lists it on that variant.
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -154,4 +155,5 @@ test("Sisyphus-Junior runs on the variant its reasoning names", (t) => {
   assert.ok(junior.length > 0);
   assert.equal(run.juniorEnded, true);
   assert.deepEqual(run.juniorChats.map((/** @type {any} */ chat) => [modelOf(chat), chat.body.scripted_variant ?? null]), [["backup/b2", "max"]]);
+  assert.deepEqual(junior.map((/** @type {any} */ agent) => agent.model?.variant ?? null), junior.map(() => "max"), "OpenCode lists Sisyphus-Junior on the variant its requests run on");
 });
