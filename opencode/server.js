@@ -36,6 +36,7 @@ import { registerToolHooks } from "./bridge/tool-hooks.js";
 import { observeSkills, registerToolDefinitions, registerTools, skillServed } from "./bridge/tools.js";
 import { createTranscript } from "./bridge/transcript.js";
 import { createSkillListing, startResponder, v1Input } from "./bridge/v1-input.js";
+import { orchestratorOf, registerSlimStatusTool } from "./orchestrator.js";
 import { registerSkills } from "./skills.js";
 
 /** @param {string} message */
@@ -46,12 +47,22 @@ const BRIDGED_CONFIG = new Set(["agent", "command", "default_agent", "mcp", "per
 
 export default {
   id: "thunderkit",
-  /** @param {Parameters<typeof v1Input>[0] & Parameters<typeof registerSkills>[0] & Parameters<typeof registerPromptSystems>[0] & Parameters<typeof registerAgents>[0] & Parameters<typeof followHostConfig>[0] & Parameters<typeof holdPrompts>[0] & Parameters<typeof registerSessionHooks>[0] & Parameters<typeof registerCommands>[0] & Parameters<typeof registerMcpServers>[0] & Parameters<typeof registerOmoSkills>[0] & Parameters<typeof observeSkills>[0] & Parameters<typeof registerTools>[0] & Parameters<typeof registerToolHooks>[0] & Parameters<typeof registerEvents>[0] & Parameters<typeof registerTodoTools>[0] & Parameters<typeof registerToasts>[0] & Parameters<typeof registerProviderCache>[0] & Parameters<typeof registerStatusTool>[0] & Parameters<typeof registerLockTool>[0] & { storage: Parameters<typeof createTodoStore>[0] }} ctx */
+  /** @param {Parameters<typeof v1Input>[0] & Parameters<typeof registerSkills>[0] & Parameters<typeof registerPromptSystems>[0] & Parameters<typeof registerAgents>[0] & Parameters<typeof followHostConfig>[0] & Parameters<typeof holdPrompts>[0] & Parameters<typeof registerSessionHooks>[0] & Parameters<typeof registerCommands>[0] & Parameters<typeof registerMcpServers>[0] & Parameters<typeof registerOmoSkills>[0] & Parameters<typeof observeSkills>[0] & Parameters<typeof registerTools>[0] & Parameters<typeof registerToolHooks>[0] & Parameters<typeof registerEvents>[0] & Parameters<typeof registerTodoTools>[0] & Parameters<typeof registerToasts>[0] & Parameters<typeof registerProviderCache>[0] & Parameters<typeof registerStatusTool>[0] & Parameters<typeof registerLockTool>[0] & { storage: Parameters<typeof createTodoStore>[0], options?: Parameters<typeof orchestratorOf>[0] }} ctx */
   async setup(ctx) {
+    // The plugin's `orchestrator` option: oh-my-openagent (the default) or oh-my-opencode-slim, which the user runs as
+    // a plugin of their own; an unknown value stops the setup before anything is registered.
+    const orchestrator = orchestratorOf(ctx.options);
     // Every bridge message goes to the server log through the status, which keeps those it reports.
     const status = createStatus(log);
     const say = status.log;
-    await registerSkills(ctx, say);
+    const skillIds = await registerSkills(ctx, say);
+    if (orchestrator === "slim") {
+      // Beside oh-my-opencode-slim, Thunderkit runs its skills and its status tool only: oh-my-openagent is never
+      // loaded, so none of its agents, tools, hooks, commands, MCP servers or skills reach OpenCode.
+      await registerSlimStatusTool(ctx, { skills: skillIds });
+      say(`the "orchestrator" option is "slim": oh-my-openagent is not loaded; oh-my-opencode-slim orchestrates beside Thunderkit's skills`);
+      return async () => {};
+    }
     const transcript = createTranscript();
     const todos = createTodoStore(ctx.storage);
     const sessions = createSessionControl(ctx, transcript, say);

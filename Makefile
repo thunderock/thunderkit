@@ -50,7 +50,7 @@ run_tests: check-runtime
 	@set -eu; scratch=$$(mktemp -d "$(TMPDIR)/node-tests.XXXXXX"); \
 	trap 'rm -rf "$$scratch"' EXIT; \
 	printf '%s\n' '{"type":"commonjs"}' > "$$scratch/package.json"; \
-	TMPDIR="$$scratch" $(NODE) --test tests/cli.test.mjs tests/release_*.test.mjs
+	TMPDIR="$$scratch" $(NODE) --test tests/cli.test.mjs tests/release_*.test.mjs tests/slim_setting.test.mjs
 	$(PY) tests/site_drift.py
 
 # Bridge end to end, outside the offline suite: installs oh-my-openagent and the packed build from the network
