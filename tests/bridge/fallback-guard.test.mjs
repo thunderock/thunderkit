@@ -167,6 +167,38 @@ test("a session whose agent has no fallback keeps OpenCode's retry of its model"
   assert.deepEqual(run.shown, []);
 });
 
+test("a run that answers after a refusal ends the turn: oh-my-openagent's next prompt on that model goes", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const run = guarded();
+  run.guard.prompt(SESSION);
+  refuse(run.guard, "scripted/m1");
+  // OpenCode's retry of scripted/m1 answers and the run ends with todos left.
+  run.guard.event({ type: "message.updated", properties: { info: { ...step("scripted/m1").properties.info, time: { created: 1, completed: 2 }, finish: "stop" } } });
+  run.guard.event(idle);
+  // oh-my-openagent's todo continuation prompts the session on the model of its last message.
+  await run.promptAsync({ path: { id: SESSION }, body: { model: { providerID: "scripted", modelID: "m1" } } });
+  run.guard.prompt(SESSION);
+  t.mock.timers.tick(10_000);
+  await settle();
+  assert.deepEqual(run.sent, ["scripted/m1"]);
+  assert.deepEqual(run.interrupted, []);
+  assert.deepEqual(run.shown, []);
+});
+
+test("a refusal after an answer keeps the turn: a model that refused in it is not asked again", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const run = guarded();
+  run.guard.prompt(SESSION);
+  refuse(run.guard, "scripted/m1");
+  await fallBack(run, "backup/b1");
+  // backup/b1 answers one step, then refuses the next.
+  run.guard.event({ type: "message.updated", properties: { info: { ...step("backup/b1").properties.info, time: { created: 1, completed: 2 }, finish: "tool-calls" } } });
+  refuse(run.guard, "backup/b1");
+  await fallBack(run, "scripted/m1");
+  assert.deepEqual(run.sent, ["backup/b1"], "scripted/m1 is not asked twice");
+  assert.deepEqual(run.interrupted, [SESSION]);
+});
+
 test("oh-my-openagent's prompts on a model outside a refused turn go as they are", async () => {
   const run = guarded();
   await run.promptAsync({ path: { id: "ses_child" }, body: { model: { providerID: "scripted", modelID: "m1" } } });

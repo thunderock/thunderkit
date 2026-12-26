@@ -9,13 +9,15 @@
 // turn). A refusal during a walk waits for oh-my-openagent's next prompt until just before OpenCode's retry is due;
 // when none comes, or the retry's time is unknown, the guard stops the session and shows an error naming the models
 // tried. A prompt of oh-my-openagent's on a model that already refused in the turn is not sent: the guard ends the
-// turn the same way, so no model is asked twice. The end of the session's run (its idle) ends the wait. A session
-// whose agent has no fallback never walks and keeps OpenCode's retry of its one model.
+// turn the same way, so no model is asked twice. The end of the session's run (its idle) ends the wait, and ends the
+// turn when a model answered after its last refusal, so oh-my-openagent's next prompt on a named model (its todo
+// continuation, a subagent's next task) starts a new one. A session whose agent has no fallback never walks and keeps
+// OpenCode's retry of its one model.
 
 /** How long before OpenCode's retry is due the guard stops a session whose walk got no next prompt. */
 export const LEAD_MS = 250;
 
-/** @typedef {{ refused: string[], walking: boolean, timer?: ReturnType<typeof setTimeout> }} Turn */
+/** @typedef {{ refused: string[], walking: boolean, answered?: boolean, timer?: ReturnType<typeof setTimeout> }} Turn */
 
 /**
  * The guard: `sending` wraps oh-my-openagent's prompt calls, `prompt` takes each prompt OpenCode runs, `event` each
@@ -96,13 +98,18 @@ export function createFallbackGuard({ interrupt, show, log, leadMs = LEAD_MS }) 
       const info = properties.info;
       if (info?.role === "assistant" && typeof info.sessionID === "string" && typeof info.providerID === "string" && typeof info.modelID === "string") {
         models.set(info.sessionID, `${info.providerID}/${info.modelID}`);
+        // A step that completed without an error: its model answered the turn.
+        const turn = turns.get(info.sessionID);
+        if (turn !== undefined && info.time?.completed !== undefined && info.error === undefined) turn.answered = true;
       }
       return;
     }
     const sessionID = properties.sessionID ?? properties.info?.id;
     if (typeof sessionID !== "string") return;
     if (event.type === "session.idle") {
-      disarm(turns.get(sessionID));
+      const turn = turns.get(sessionID);
+      disarm(turn);
+      if (turn?.answered === true) turns.delete(sessionID);
       return;
     }
     if (event.type === "session.deleted") {
@@ -118,6 +125,7 @@ export function createFallbackGuard({ interrupt, show, log, leadMs = LEAD_MS }) 
       turn = { refused: [], walking: false };
       turns.set(sessionID, turn);
     }
+    turn.answered = false;
     const model = models.get(sessionID) ?? "an unknown model";
     if (turn.refused.at(-1) !== model) turn.refused.push(model);
     if (!turn.walking) return;
