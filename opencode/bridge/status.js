@@ -235,8 +235,6 @@ export function createStatus(write, { mapping = readMapping(), env = process.env
   /** @type {{ version: string, kinds: string[], tools: string[] } | undefined} */
   let release;
   let warned = false;
-  // Whether OpenCode's plugin list, when the status last read it, had oh-my-opencode-slim beside Thunderkit.
-  let slimListed = false;
 
   /** @param {string} message */
   const log = (message) => {
@@ -277,18 +275,24 @@ export function createStatus(write, { mapping = readMapping(), env = process.env
     return { latest: "latest" in npm ? npm.latest : null, registry, line: followLine(npm, running, mapping.omo) };
   };
 
-  /** @param {StatusContext} ctx */
-  const plugins = async (ctx) => {
-    if (ctx.plugin === undefined) return [];
+  /**
+   * The oh-my-openagent and oh-my-opencode-slim entries of OpenCode's plugin list, both from one read of it, so a
+   * read that fails reports neither. Logs, once, an `oh-my-openagent` entry beside Thunderkit.
+   * @param {StatusContext} ctx
+   */
+  const listedPlugins = async (ctx) => {
+    if (ctx.plugin === undefined) return { omo: [], slim: [] };
     const all = (await ctx.plugin.list()).data ?? [];
-    const listed = listedOmo(all);
-    if (listed.length > 0 && !warned) {
+    const omo = listedOmo(all);
+    if (omo.length > 0 && !warned) {
       warned = true;
-      log(pluginWarning(listed));
+      log(pluginWarning(omo));
     }
-    slimListed = listedSlim(all).length > 0;
-    return listed;
+    return { omo, slim: listedSlim(all) };
   };
+
+  /** @param {StatusContext} ctx */
+  const plugins = async (ctx) => (await listedPlugins(ctx)).omo;
 
   /**
    * The bridge's status, as the status tool reports it.
@@ -301,12 +305,12 @@ export function createStatus(write, { mapping = readMapping(), env = process.env
     const found = surfaces();
     /** @type {string[]} */
     const warnings = [];
-    const listed = await plugins(ctx).catch((/** @type {unknown} */ error) => {
+    const { omo: listed, slim } = await listedPlugins(ctx).catch((/** @type {unknown} */ error) => {
       warnings.push(`OpenCode's plugin list could not be read: ${error instanceof Error ? error.message : String(error)}`);
-      return [];
+      return { omo: [], slim: [] };
     });
     if (listed.length > 0) warnings.push(pluginWarning(listed));
-    if (slimListed) warnings.push(`oh-my-opencode-slim is also listed as an OpenCode plugin, beside the oh-my-openagent Thunderkit runs: to run Slim instead, give Thunderkit's entry the option {"orchestrator": "slim"}; otherwise remove oh-my-opencode-slim`);
+    if (slim.length > 0) warnings.push(`oh-my-opencode-slim is also listed as an OpenCode plugin, beside the oh-my-openagent Thunderkit runs: to run Slim instead, give Thunderkit's entry the option {"orchestrator": "slim"}; otherwise remove oh-my-opencode-slim`);
     if (release !== undefined && release.version !== mapping.omo) warnings.push(`oh-my-openagent ${release.version} runs, but the bridge's mapping describes ${mapping.omo}`);
     if (found.unmapped.length > 0) warnings.push(`${found.unmapped.length} oh-my-openagent surfaces are unmapped, so the bridge does not carry them: ${found.unmapped.join(", ")}`);
     if (found.invalid.length > 0) warnings.push(`the bridge's mapping breaks its own rules: ${found.invalid.join("; ")}`);

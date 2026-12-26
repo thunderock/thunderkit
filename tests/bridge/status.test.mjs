@@ -155,6 +155,22 @@ test("oh-my-openagent listed as a plugin beside Thunderkit gets a warning in the
   assert.deepEqual((await alone.report(fakeContext([], plugins.slice(0, 1)).ctx)).warnings, []);
 });
 
+test("a plugin list that cannot be read leaves no Slim warning from an earlier read that listed oh-my-opencode-slim", async () => {
+  const status = createStatus(() => {}, { mapping, env: {}, fetch: offline });
+  status.loaded(RELEASE);
+  /** @type {any[] | Error} */
+  let answer = [
+    { id: "thunderkit", source: { type: "package", target: "thunderkit@0.1.1", version: "0.1.1" }, state: { status: "active" } },
+    { id: "oh-my-opencode-slim", source: { type: "package", target: "oh-my-opencode-slim@latest", version: "3.0.10" }, state: { status: "active" } },
+  ];
+  const ctx = { ...fakeContext([]).ctx, plugin: { list: async () => (answer instanceof Error ? Promise.reject(answer) : { data: answer }) } };
+  const readable = await status.report(ctx);
+  assert.equal(readable.warnings.length, 1);
+  assert.match(readable.warnings[0], /^oh-my-opencode-slim is also listed as an OpenCode plugin/);
+  answer = new Error("plugin list unavailable");
+  assert.deepEqual((await status.report(ctx)).warnings, ["OpenCode's plugin list could not be read: plugin list unavailable"]);
+});
+
 test("the status tells whether OpenCode 1.x's auth.json is in OpenCode's data directory, without reading it", async () => {
   const data = mkdtempSync(join(process.env.THUNDERKIT_E2E_TMPDIR ?? tmpdir(), "status-data-"));
   try {
