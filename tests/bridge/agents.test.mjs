@@ -212,6 +212,52 @@ test("a later run of the config hook replaces what OpenCode's agent build reads 
   assert.deepEqual(second.agents.get("oracle")?.model, { providerID: "scripted", id: "m1" });
 });
 
+test("the listing shows the variant oh-my-openagent's chat.params gives an agent, and the agent's requests keep it", async () => {
+  // oh-my-openagent's chat.params, as 5.1.195 runs it for an agent whose reasoning is max: it takes the model's
+  // variants from the model it is given when that carries capabilities, else from its provider cache, of which it keeps
+  // its first read for the rest of the process, a missing file included. A model without a max variant gets none.
+  /** @type {Record<string, any> | null} */ let file = null;
+  /** @type {Record<string, any> | null | undefined} */ let memo;
+  /** @type {any[]} */ const given = [];
+  /** @type {(input: any, output: any) => Promise<void>} */
+  const params = async (input) => {
+    given.push(input.model);
+    if (input.agent !== "Sisyphus-Junior") return;
+    if (memo === undefined && input.model.capabilities === undefined) memo = file;
+    const model = input.model.capabilities === undefined ? memo?.[`${input.model.providerID}/${input.model.id}`] : input.model;
+    if (Object.keys(model?.variants ?? {}).includes("max") && input.message.variant === undefined) input.message.variant = "max";
+  };
+  /** @type {any[]} */ let listed = [];
+  /** @type {any} */ let edit;
+  const ctx = { agent: { transform: async (/** @type {any} */ callback) => { edit = callback; }, reload: async () => {} }, model: { list: async () => ({ data: listed }) } };
+  const omo = { agent: { "Sisyphus-Junior": { mode: "subagent", model: "backup/b2" }, oracle: config.agent.oracle, explore: { mode: "subagent", model: "backup/b1" } } };
+  // During setup OpenCode lists none of the configuration's models, and the bridge has not yet written the cache.
+  const { replace } = await registerAgents(ctx, omo, () => {}, { params });
+  const early = fakeEditor(native);
+  edit(early.editor);
+  assert.deepEqual(early.agents.get("Sisyphus-Junior")?.model, { providerID: "backup", id: "b2" }, "a model OpenCode does not list gets no variant yet");
+  assert.equal(memo, undefined, "nothing read the provider cache before the bridge wrote it");
+  // Then the bridge writes the cache, OpenCode lists the models, and the config hook runs again.
+  file = { "backup/b2": { variants: { max: {} } }, "backup/b1": { variants: {} } };
+  listed = [
+    { id: "b2", providerID: "backup", capabilities: { tools: true, input: ["text"], output: ["text"] }, variants: [{ id: "max", settings: { reasoningEffort: "max" } }] },
+    { id: "b1", providerID: "backup", capabilities: { tools: true, input: ["text"], output: ["text"] }, variants: [] },
+  ];
+  await replace(omo);
+  const later = fakeEditor(native);
+  edit(later.editor);
+  assert.deepEqual(later.agents.get("Sisyphus-Junior")?.model, { providerID: "backup", id: "b2", variant: "max" });
+  assert.deepEqual(later.agents.get("oracle")?.model, { providerID: "vendor", id: "reasoning-model", variant: "xhigh" }, "an entry's own variant stays");
+  assert.deepEqual(later.agents.get("explore")?.model, { providerID: "backup", id: "b1" }, "an agent chat.params gives no variant keeps none");
+  assert.deepEqual(Object.keys(given.find((model) => model.id === "b2")?.variants ?? {}), ["max"], "the hook got the model as OpenCode lists it");
+  // A request of the agent whose model names no variant runs on the variant the listing shows.
+  /** @type {Record<string, any>} */ const hooks = {};
+  await registerSessionHooks({ session: { hook: async (/** @type {string} */ name, /** @type {any} */ callback) => { hooks[name] = callback; } } }, new Map(), { "chat.params": params });
+  const request = { sessionID: "ses_j", agent: "Sisyphus-Junior", kind: "primary", model: { providerID: "backup", id: "b2" } };
+  await hooks["experimental.model.resolve"](request);
+  assert.deepEqual(request.model, { providerID: "backup", id: "b2", variant: "max" });
+});
+
 test("every subagent rule is followed by the same rule for task, at its place, and a rule already followed so is not doubled", () => {
   const rules = [
     { action: "*", resource: "*", effect: "allow" },

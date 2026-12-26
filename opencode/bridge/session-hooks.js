@@ -121,13 +121,14 @@ async function chatParams(hook, context) {
  * The variant oh-my-openagent gives a request that names none: its `chat.params` writes the variant of the request's
  * agent (its configured `reasoning` or `variant`, lowered for the model) on the user message it gets, where OpenCode
  * 1.19.6 had already read the request's variant. The hook runs on a copy of that message and of the request's
- * settings, so only the variant it names is kept; a hook that fails names none.
- * @param {V1Hook} hook @param {{ sessionID: string, agent: string, model: ModelRef }} request
+ * settings, so only the variant it names is kept; a hook that fails names none. Given the model as OpenCode lists it
+ * (`listed`, in OpenCode 1.x's shape), the hook takes the model's variants from it instead of its provider cache.
+ * @param {V1Hook} hook @param {{ sessionID?: string, agent: string, model: ModelRef, listed?: Record<string, unknown> }} request
  * @returns {Promise<string | undefined>}
  */
 export async function agentVariant(hook, request) {
   const message = { id: "", sessionID: request.sessionID, role: "user", agent: request.agent, model: v1UserModel(request.model) };
-  const input = { sessionID: request.sessionID, agent: request.agent, model: v1Model(request.model), provider: { id: request.model.providerID, info: { id: request.model.providerID } }, message };
+  const input = { sessionID: request.sessionID, agent: request.agent, model: { ...request.listed, ...v1Model(request.model) }, provider: { id: request.model.providerID, info: { id: request.model.providerID } }, message };
   try {
     await hook(input, { temperature: undefined, topP: undefined, topK: undefined, options: {} });
   } catch {

@@ -6,7 +6,8 @@
 // again with OpenCode's default model and providers once OpenCode lists them (`followHostConfig`).
 import { setTimeout as delay } from "node:timers/promises";
 import { v2Actions } from "./names.js";
-import { hostConfig, v1Providers } from "./v1-input.js";
+import { agentVariant } from "./session-hooks.js";
+import { hostConfig, v1Model, v1Providers } from "./v1-input.js";
 
 /** @typedef {{ action: string, resource: string, effect: string }} Rule */
 /** @typedef {{ id: string, model?: { providerID: string, id: string, variant?: string }, system?: string, description?: string, mode: string, hidden: boolean, color?: string, steps?: number, name: string, permissions: Rule[] }} Agent */
@@ -98,12 +99,14 @@ export function modelRef(model, variant) {
  * the global rules after the rules it has, an entry then updates the agent with its id or creates it (mode `all`
  * unless given) and adds its own rules last, `disable` removes the agent, and the default agent is set when it
  * exists. An entry's `reasoning` gives the agent's model the variant it lowers to (`lowerReasoning`), as
- * oh-my-openagent gave it to each of that agent's prompts under OpenCode 1.x.
+ * oh-my-openagent gave it to each of that agent's prompts under OpenCode 1.x; a model still without a variant takes
+ * the one oh-my-openagent's `chat.params` gives the agent (`hookVariants`), which its requests run on.
  * @param {AgentEditor} editor @param {Config} config
  * @param {(model: string) => readonly string[] | undefined} [variantsOf] the variant ids of a "provider/model"
+ * @param {ReadonlyMap<string, string>} [given] the variant `chat.params` gives each agent on its model, by agent id
  * @returns {string | undefined} the default agent that was set
  */
-export function editAgents(editor, config, variantsOf = () => undefined) {
+export function editAgents(editor, config, variantsOf = () => undefined, given = new Map()) {
   const global = permissionRules(withTools(config.tools, config.permission));
   // The agents that exist once this edit is done: OpenCode's own, then those the entries create or remove.
   const ids = new Set(editor.list().map((agent) => agent.id));
@@ -125,6 +128,8 @@ export function editAgents(editor, config, variantsOf = () => undefined) {
       else if (typeof entry.variant === "string" && agent.model) agent.model = { ...agent.model, variant: entry.variant };
       const { variant } = entryReasoning(entry, agent.model, variantsOf);
       if (variant !== undefined && agent.model) agent.model = { ...agent.model, variant };
+      const hooked = given.get(id);
+      if (hooked !== undefined && agent.model && agent.model.variant === undefined) agent.model = { ...agent.model, variant: hooked };
       if (entry.name !== undefined) agent.name = entry.name;
       if (entry.prompt !== undefined) agent.system = entry.prompt;
       if (entry.description !== undefined) agent.description = entry.description;
@@ -214,33 +219,76 @@ export function mirrorSubagentRules(editor) {
 /** @param {unknown} response */
 const dataOf = (response) => /** @type {any} */ (response !== null && typeof response === "object" && "data" in response ? /** @type {any} */ (response).data : response);
 
+/** @param {any} model a model OpenCode lists @returns {string[]} the ids of its variants */
+const variantIds = (model) => (Array.isArray(model.variants) ? model.variants : []).map((/** @type {any} */ variant) => variant?.id).filter((/** @type {unknown} */ id) => typeof id === "string");
+
+/**
+ * The models OpenCode lists, by "provider/model"; none when it lists no models.
+ * @param {{ model?: { list?: () => Promise<unknown> } }} ctx
+ * @returns {Promise<Map<string, any>>}
+ */
+export async function listedModels(ctx) {
+  const models = /** @type {any[]} */ ((ctx.model?.list === undefined ? [] : dataOf(await ctx.model.list())) ?? []);
+  return new Map(models.map((model) => [`${model.providerID}/${model.id}`, model]));
+}
+
 /**
  * The variant ids of each model OpenCode lists, by "provider/model"; none when it lists no models.
  * @param {{ model?: { list?: () => Promise<unknown> } }} ctx
  * @returns {Promise<Map<string, string[]>>}
  */
 export async function modelVariants(ctx) {
-  const models = /** @type {any[]} */ ((ctx.model?.list === undefined ? [] : dataOf(await ctx.model.list())) ?? []);
-  return new Map(models.map((model) => [`${model.providerID}/${model.id}`, (Array.isArray(model.variants) ? model.variants : []).map((/** @type {any} */ variant) => variant?.id).filter((/** @type {unknown} */ id) => typeof id === "string")]));
+  return new Map([...(await listedModels(ctx))].map(([key, model]) => [key, variantIds(model)]));
+}
+
+/**
+ * The variant oh-my-openagent's `chat.params` gives each agent on the model its entry names, by agent id, for the
+ * entries that name no variant and a model OpenCode lists: the requests of such an agent run on that variant
+ * (`agentVariant`), so the listing shows it. The hook gets the model as OpenCode lists it and takes the model's variants
+ * from there. Given only the model's name, oh-my-openagent would read its provider cache, and it keeps what its first
+ * read of that file finds for the rest of the process, a missing file included: a read before the bridge has written
+ * the cache would leave the agent's requests without the variant. A model OpenCode does not list yet gets none.
+ * @param {Config} config @param {ReadonlyMap<string, any>} models the models OpenCode lists, by "provider/model"
+ * @param {((input: any, output: any) => Promise<void>) | undefined} params oh-my-openagent's `chat.params` hook
+ * @returns {Promise<Map<string, string>>}
+ */
+export async function hookVariants(config, models, params) {
+  /** @type {Map<string, string>} */
+  const variants = new Map();
+  if (params === undefined) return variants;
+  for (const [id, entry] of Object.entries(config.agent ?? {})) {
+    if (entry.disable === true || typeof entry.model !== "string" || typeof entry.variant === "string") continue;
+    const listed = models.get(entry.model);
+    if (listed === undefined) continue;
+    const variant = await agentVariant(params, { agent: id, model: modelRef(entry.model, undefined), listed: v1Model(listed) });
+    if (variant !== undefined) variants.set(id, variant);
+  }
+  return variants;
 }
 
 /**
  * Register oh-my-openagent's agents with OpenCode and report what has no destination. OpenCode runs the edit
  * whenever it builds its agent list, so a missing default agent is reported from there. `replace` applies a later run
  * of the `config` hook: the request settings change in place and OpenCode builds its agents again from it. An entry's
- * `reasoning` is lowered against the variants of the models OpenCode lists when the hook's run is applied.
+ * `reasoning` is lowered against the variants of the models OpenCode lists when the hook's run is applied, and the
+ * variant oh-my-openagent's `chat.params` gives each agent is read then (`hookVariants`).
  * @param {{ agent: { transform: (edit: (editor: AgentEditor) => void) => Promise<unknown>, reload?: () => Promise<unknown> }, model?: { list?: () => Promise<unknown> } }} ctx
  * @param {Config} config the 1.x configuration after oh-my-openagent's `config` hook
  * @param {(message: string) => void} log
+ * @param {{ params?: (input: any, output: any) => Promise<void> }} [hooks] oh-my-openagent's `chat.params` hook
  */
-export async function registerAgents(ctx, config, log) {
+export async function registerAgents(ctx, config, log, { params } = {}) {
   let current = config;
-  let variants = await modelVariants(ctx);
+  let models = await listedModels(ctx);
+  let given = await hookVariants(config, models, params);
   /** @param {string} model */
-  const variantsOf = (model) => variants.get(model);
+  const variantsOf = (model) => {
+    const listed = models.get(model);
+    return listed === undefined ? undefined : variantIds(listed);
+  };
   let reported = false;
   await ctx.agent.transform((editor) => {
-    if (editAgents(editor, current, variantsOf) !== undefined || reported) return;
+    if (editAgents(editor, current, variantsOf, given) !== undefined || reported) return;
     reported = true;
     log(`oh-my-openagent's default agent ${current.default_agent ?? "(none)"} is not an OpenCode agent; OpenCode keeps its own default`);
   });
@@ -254,7 +302,8 @@ export async function registerAgents(ctx, config, log) {
     /** @param {Config} next */
     replace: async (next) => {
       current = next;
-      variants = await modelVariants(ctx);
+      models = await listedModels(ctx);
+      given = await hookVariants(next, models, params);
       settings.clear();
       for (const [id, options] of agentSettings(next, variantsOf)) settings.set(id, options);
       await ctx.agent.reload?.();

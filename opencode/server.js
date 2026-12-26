@@ -109,7 +109,7 @@ export default {
       // oh-my-openagent has read its provider cache, once for this process: from now on the bridge writes it whenever
       // OpenCode says its providers or models changed, which it first does once this setup has returned.
       stopProviderCache = registerProviderCache(ctx, say);
-      const agents = await registerAgents(ctx, config, say);
+      const agents = await registerAgents(ctx, config, say, { params: omo.hooks["chat.params"] });
       // OpenCode lists its default model and the providers of the user's configuration once this setup has returned;
       // oh-my-openagent's `config` hook then runs again with them, and its agents are applied again. A prompt or one of
       // its commands that arrives before that waits for it (bounded); the prompt hold comes ahead of the bridge's prompt
