@@ -6,7 +6,7 @@
 // - a session opened directly on oracle, and one on explore, is not offered `edit` or has its call refused: no
 //   permission request is raised and the file stays as it was;
 // - OpenCode's own build agent, which oh-my-openagent gives no rules, still asks for the same call;
-// - a rule the user gives oracle in OpenCode's configuration still comes last.
+// - a rule the user gives oracle in OpenCode's configuration still comes after oracle's own rules.
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -145,11 +145,17 @@ test("OpenCode's own build agent, which oh-my-openagent gives no rules, still as
   assert.equal(attempt.notes, scenario.files["notes.txt"], "the notes are unchanged");
 });
 
-test("the agents OpenCode lists judge the edit the same way, and the rule the user gives oracle still comes last", () => {
-  const rules = (/** @type {string} */ id) => run.agents.find((/** @type {any} */ agent) => agent.id === id)?.permissions ?? [];
+test("the agents OpenCode lists judge the edit the same way: the global ask, then oracle's own edit deny, then the rule the user gives oracle", () => {
+  const rules = (/** @type {string} */ id) => /** @type {any[]} */ (run.agents.find((/** @type {any} */ agent) => agent.id === id)?.permissions ?? []);
   assert.equal(effect(rules("oracle"), "edit", "notes.txt"), "deny");
   assert.equal(effect(rules("explore"), "edit", "notes.txt"), "deny");
   assert.equal(effect(rules("build"), "edit", "notes.txt"), "ask");
   assert.equal(effect(rules("oracle"), "read", "notes.txt"), "ask", "the global rule still governs what oracle's own rules do not name");
-  assert.deepEqual(rules("oracle").at(-1), scenario.config.agents.oracle.permissions[0]);
+  const given = scenario.config.agents.oracle.permissions[0];
+  const at = (/** @type {(rule: any) => boolean} */ found) => rules("oracle").findLastIndex(found);
+  const global = at((rule) => rule.action === "*" && rule.resource === "*" && rule.effect === "ask");
+  const own = at((rule) => rule.action === "edit" && rule.resource === "*" && rule.effect === "deny");
+  const user = at((rule) => rule.action === given.action && rule.resource === given.resource && rule.effect === given.effect);
+  assert.ok(global >= 0 && global < own && own < user, `oracle's rules: the global ask at ${global}, its own edit deny at ${own}, the user's rule at ${user}`);
+  assert.equal(effect(rules("oracle"), given.action, "https://example.com"), given.effect, "the user's rule for oracle keeps the last word");
 });
