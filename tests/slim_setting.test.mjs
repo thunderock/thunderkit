@@ -8,6 +8,7 @@ import { readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { listedSlim, orchestratorOf } from "../opencode/orchestrator.js";
 import plugin from "../opencode/server.js";
+import tui from "../opencode/tui.js";
 
 const SKILLS = readdirSync(fileURLToPath(new URL("../skills/", import.meta.url)), { withFileTypes: true })
   .filter((entry) => entry.isDirectory() && entry.name.startsWith("tk-"))
@@ -20,7 +21,7 @@ const SKILLS = readdirSync(fileURLToPath(new URL("../skills/", import.meta.url))
  * `touched` and answers nothing.
  * @param {Record<string, unknown> | undefined} options @param {any[]} listed OpenCode's plugin list
  */
-function context(options, listed) {
+function context(options, listed, { stop } = /** @type {{ stop?: string }} */ ({})) {
   /** @type {any[]} */
   const skills = [];
   /** @type {any[]} */
@@ -32,13 +33,14 @@ function context(options, listed) {
     location: { directory: "/work", project: { directory: "/work" } },
     skill: { transform: async (/** @type {any} */ edit) => edit({ add: (/** @type {any} */ skill) => skills.push(skill) }) },
     tool: { transform: async (/** @type {any} */ edit) => edit({ add: (/** @type {any} */ tool) => tools.push(tool) }), list: async () => [] },
-    plugin: { list: async () => ({ data: listed }) },
+    plugin: { list: async () => (listed instanceof Error ? Promise.reject(listed) : { data: listed }) },
   };
   /** @param {string} path @returns {any} */
   const recorder = (path) => new Proxy(() => {}, {
     get: (_target, key) => (typeof key === "symbol" || key === "then" ? undefined : recorder(`${path}.${key}`)),
     apply: () => {
       touched.push(path);
+      if (path === stop) throw new Error(`stopped at ${path}`);
       return Promise.resolve(undefined);
     },
   });
@@ -105,5 +107,36 @@ test("an unknown value stops the setup before any skill or tool is registered", 
 });
 
 test("oh-my-opencode-slim entries are found by id or package, and only those", () => {
-  assert.deepEqual(listedSlim([SLIM, THUNDERKIT, { source: { type: "package", target: "oh-my-opencode-slim" } }, { source: { type: "package", target: "oh-my-opencode@5.1.193" } }]).map((entry) => entry.source), ["oh-my-opencode-slim@latest", "oh-my-opencode-slim"]);
+  assert.deepEqual(listedSlim([SLIM, THUNDERKIT, { source: { type: "package", target: "oh-my-opencode-slim" } }, { source: { type: "package", target: "oh-my-opencode@5.1.193" } }, { source: { type: "package", target: "oh-my-opencode-slimmer@1.0.0" } }]).map((entry) => entry.source), ["oh-my-opencode-slim@latest", "oh-my-opencode-slim"]);
+});
+
+test("without the option, or with \"omo\", the setup goes on past the skills to oh-my-openagent's toast channel, which comes before oh-my-openagent loads", async () => {
+  for (const options of [undefined, {}, { orchestrator: "omo" }]) {
+    const { ctx, skills, tools, touched } = context(options, [THUNDERKIT], { stop: "rpc.register" });
+    await assert.rejects(plugin.setup(/** @type {any} */ (ctx)), /stopped at rpc\.register/, JSON.stringify(options));
+    assert.deepEqual(skills.map((skill) => skill.id), SKILLS, `${JSON.stringify(options)}: the skills come first`);
+    assert.deepEqual(tools, [], `${JSON.stringify(options)}: no Slim status tool`);
+    assert.deepEqual(touched, ["rpc.register"], `${JSON.stringify(options)}: the bridge's first registration`);
+  }
+});
+
+test("with \"slim\", a plugin list OpenCode cannot read gives one warning and no Slim warning", async () => {
+  const { ctx, tools } = context({ orchestrator: "slim" }, new Error("plugin list unavailable"));
+  await plugin.setup(/** @type {any} */ (ctx));
+  const report = JSON.parse((await tools[0].execute({})).content);
+  assert.deepEqual(report.warnings, ["OpenCode's plugin list could not be read: plugin list unavailable"]);
+  assert.deepEqual(report.plugins, { slim: [], omo: [] });
+});
+
+test("the terminal-UI plugin shows no toasts with \"slim\" and listens for them otherwise", () => {
+  /** @param {Record<string, unknown> | undefined} options */
+  const listens = (options) => {
+    let subscribed = 0;
+    const cleanup = tui.setup(/** @type {any} */ ({ options, location: { directory: "/work" }, client: { rpc: () => ({ events: { on: () => { subscribed += 1; return () => {}; } } }) }, ui: { toast: { show: () => {} } } }));
+    assert.equal(typeof cleanup, "function");
+    return subscribed;
+  };
+  assert.equal(listens({ orchestrator: "slim" }), 0);
+  assert.equal(listens(undefined), 1);
+  assert.equal(listens({ orchestrator: "omo" }), 1);
 });

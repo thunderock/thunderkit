@@ -17,7 +17,9 @@
 // reports the release and what the bridge carries of each of its surfaces (`bridge/mapping.json`); a surface the
 // mapping does not name, and an `oh-my-openagent` entry in OpenCode's plugins beside Thunderkit, are logged too. The
 // lock tool records the release it loaded as the project's lock, which Thunderkit's skills check oh-my-openagent's
-// skills against, once the user has agreed (`bridge/lock.js`).
+// skills against, once the user has agreed (`bridge/lock.js`). With the plugin option `{"orchestrator": "slim"}`
+// (`orchestrator.js`) it registers Thunderkit's skills and status tool only, beside the user's own
+// oh-my-opencode-slim, and never loads oh-my-openagent.
 import { createHold, followHostConfig, holdPrompts, registerAgents } from "./bridge/agents.js";
 import { registerCommands } from "./bridge/commands.js";
 import { createCompaction } from "./bridge/compaction.js";
