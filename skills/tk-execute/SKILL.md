@@ -103,7 +103,7 @@ Use only the manifest's `tk-execute` / `execute` target, in **handoff** mode:
 
 | Native identity | Loaded provenance | Native role slots → selected classes |
 |---|---|---|
-| `omo:ulw-execute`: the `oh-my-openagent` release Thunderkit pins, on OpenCode 2 | Identity package `node_modules/oh-my-opencode` under the peer root, whose `package.json` names `oh-my-opencode` at the locked version; entry `packages/shared-skills/skills/ulw-execute/SKILL.md` plus any other file of that skill directory the registry lists | `root`, `worker`, `explore`, `librarian` → executors; `gate-reviewer` → reviewers |
+| `omo:ulw-execute`: the `oh-my-openagent` release Thunderkit pins, on OpenCode 2 | Identity package `node_modules/oh-my-opencode` under the peer root, whose `package.json` names `oh-my-opencode` at the locked version; entry `packages/shared-skills/skills/ulw-execute/SKILL.md` plus any other file of that skill directory the registry lists | `root`, `worker`, `explore` → executors; `gate-reviewer` → reviewers |
 
 The address identifies a registry target, not an invented slash command. Invoke `ulw-execute`
 only through the host's `skill` tool, which Thunderkit's bridge serves from OMO. Compare current

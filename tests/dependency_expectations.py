@@ -42,11 +42,11 @@ TARGET_KEYS: Final = frozenset({
 })
 NATIVE_ROLES: Final = {
     ("omo", "ulw-plan"): {
-        "root": "planner", "explore": "executors", "librarian": "executors", "metis": "executors",
+        "root": "planner", "explore": "executors", "metis": "executors",
         "momus": "reviewers", "oracle": "reviewers",
     },
     ("omo", "ulw-execute"): {
-        "root": "executors", "worker": "executors", "explore": "executors", "librarian": "executors",
+        "root": "executors", "worker": "executors", "explore": "executors",
         "gate-reviewer": "reviewers",
     },
 }
