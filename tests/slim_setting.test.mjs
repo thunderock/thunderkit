@@ -137,7 +137,7 @@ test("without the option, the status warns when OpenCode lists oh-my-opencode-sl
   assert.deepEqual((await warnings([THUNDERKIT])).filter((line) => /oh-my-opencode-slim/.test(line)), []);
 });
 
-test("the terminal-UI plugin shows no toasts with \"slim\" and listens for them otherwise", () => {
+test("the terminal-UI plugin listens for toasts only without the option or with \"omo\", and shows none with \"slim\" or a value the option does not take", () => {
   /** @param {Record<string, unknown> | undefined} options */
   const listens = (options) => {
     let subscribed = 0;
@@ -146,6 +146,8 @@ test("the terminal-UI plugin shows no toasts with \"slim\" and listens for them 
     return subscribed;
   };
   assert.equal(listens({ orchestrator: "slim" }), 0);
+  for (const value of ["slimm", "Slim", "", null, 1]) assert.equal(listens({ orchestrator: value }), 0, `${JSON.stringify(value)}: the server plugin refuses to load with it`);
   assert.equal(listens(undefined), 1);
+  assert.equal(listens({}), 1);
   assert.equal(listens({ orchestrator: "omo" }), 1);
 });
