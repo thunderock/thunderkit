@@ -205,7 +205,9 @@ other target [`dependencies.json`](skills/references/dependencies.json) declares
 loaded there is no OMO release to lock and none of its tools, so each skill runs its
 Thunderkit-owned procedure, with the named fallback it reports. OMO stays installed as Thunderkit's
 dependency, unused. An `orchestrator` value other than `"omo"` or `"slim"` stops the plugin from
-loading, and OpenCode logs why.
+loading, and OpenCode logs why. With oh-my-opencode-slim listed and no option, both orchestrators
+load side by side; OpenCode's log (once) and `thunderkit_status` warn about it, so give Thunderkit's
+entry the option or remove Slim.
 
 ```sh
 # the skills the plugin registers, without installing anything

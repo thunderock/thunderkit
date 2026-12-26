@@ -65,7 +65,9 @@ With the plugin option `{"orchestrator": "slim"}` (the README's
 [Install](README.md#two-choices-of-orchestrator) section shows the entry), Thunderkit registers its
 skills and `thunderkit_status` only, beside the user's own oh-my-opencode-slim, and never loads OMO:
 OMO stays installed as the dependency, and the skills run their Thunderkit-owned procedures in place of
-their OMO handoffs ([Fallback and ownership](#fallback-and-ownership)).
+their OMO handoffs ([Fallback and ownership](#fallback-and-ownership)). With oh-my-opencode-slim listed
+and no option, both orchestrators load side by side; the server log (once) and `thunderkit_status`
+warn about it.
 
 ### OMO's configuration
 
