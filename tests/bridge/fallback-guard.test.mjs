@@ -1,0 +1,193 @@
+// @ts-check
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createFallbackGuard } from "../../opencode/bridge/fallback-guard.js";
+
+const SESSION = "ses_walk";
+
+/** A guard whose stops, toasts and sent prompts are recorded. */
+function guarded() {
+  /** @type {string[]} */ const interrupted = [];
+  /** @type {string[]} */ const shown = [];
+  /** @type {string[]} */ const logged = [];
+  /** @type {string[]} */ const sent = [];
+  const guard = createFallbackGuard({
+    interrupt: async (sessionID) => { interrupted.push(sessionID); },
+    show: async (message) => { shown.push(message); },
+    log: (message) => logged.push(message),
+    leadMs: 100,
+  });
+  /** oh-my-openagent's promptAsync, recording the model of each prompt it sends. */
+  const promptAsync = guard.sending(async (/** @type {any} */ input) => {
+    sent.push(`${input.body.model.providerID}/${input.body.model.modelID}`);
+    return { data: {} };
+  });
+  return { guard, interrupted, shown, logged, sent, promptAsync };
+}
+
+/** The 1.x event of a step on a model. @param {string} model "provider/model" */
+const step = (model) => {
+  const [providerID, modelID] = model.split("/");
+  return { type: "message.updated", properties: { info: { id: `msg_${modelID}`, sessionID: SESSION, role: "assistant", providerID, modelID } } };
+};
+/** The 1.x status of OpenCode's retry, due `inMs` from now. @param {number} inMs */
+const retry = (inMs) => ({ type: "session.status", properties: { sessionID: SESSION, status: { type: "retry", attempt: 1, message: "Rate limit exceeded", next: Date.now() + inMs } } });
+const idle = { type: "session.idle", properties: { sessionID: SESSION } };
+
+/**
+ * A model refuses: its step, then OpenCode's retry scheduled two seconds on.
+ * @param {ReturnType<typeof createFallbackGuard>} guard @param {string} model
+ */
+const refuse = (guard, model) => {
+  guard.event(step(model));
+  guard.event(retry(2_000));
+};
+
+/**
+ * oh-my-openagent stops the session and prompts it on the next model, which OpenCode then runs.
+ * @param {ReturnType<typeof guarded>} run @param {string} model "provider/model"
+ */
+const fallBack = async (run, model) => {
+  run.guard.event(idle);
+  const [providerID, modelID] = model.split("/");
+  await run.promptAsync({ path: { id: SESSION }, body: { model: { providerID, modelID }, parts: [{ type: "text", text: "Answer." }] } });
+  run.guard.prompt(SESSION);
+};
+
+/** Let the guard's stop finish: it shows the error once the session is stopped. */
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+test("a walk whose models all refuse ends before OpenCode's retry, with an error naming each model once", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const run = guarded();
+  const { guard, interrupted, shown, logged } = run;
+  guard.prompt(SESSION);
+  refuse(guard, "scripted/m1");
+  t.mock.timers.tick(5_000);
+  assert.deepEqual(interrupted, [], "the head's refusal starts no walk: oh-my-openagent may still fall back");
+  for (const model of ["backup/b1", "scripted/m2"]) {
+    await fallBack(run, model);
+    refuse(guard, model);
+    t.mock.timers.tick(1_000);
+    assert.deepEqual(interrupted, [], `oh-my-openagent's next prompt is awaited after ${model} refuses`);
+  }
+  await fallBack(run, "backup/b2");
+  refuse(guard, "backup/b2");
+  t.mock.timers.tick(1_899);
+  assert.deepEqual(interrupted, []);
+  t.mock.timers.tick(1);
+  assert.deepEqual(interrupted, [SESSION], "the turn ends before OpenCode's retry asks backup/b2 again");
+  await settle();
+  const message = "oh-my-openagent's runtime fallback is spent: tried scripted/m1, backup/b1, scripted/m2, backup/b2; none answered";
+  assert.deepEqual(shown, [message]);
+  assert.ok(logged.some((line) => line.includes(message)));
+  assert.deepEqual(run.sent, ["backup/b1", "scripted/m2", "backup/b2"]);
+});
+
+test("a walk oh-my-openagent stops after fewer attempts than the chain has ends at the next refusal", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const run = guarded();
+  run.guard.prompt(SESSION);
+  refuse(run.guard, "scripted/m1");
+  await fallBack(run, "backup/b1");
+  refuse(run.guard, "backup/b1");
+  // Its attempts spent after one fallback, oh-my-openagent sends no prompt: OpenCode's retry is due in two seconds.
+  t.mock.timers.tick(2_000);
+  assert.deepEqual(run.interrupted, [SESSION]);
+  await settle();
+  assert.deepEqual(run.shown, ["oh-my-openagent's runtime fallback is spent: tried scripted/m1, backup/b1; none answered"]);
+});
+
+test("oh-my-openagent's prompt on a model that already refused in the turn is not sent, and the turn ends", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const run = guarded();
+  run.guard.prompt(SESSION);
+  refuse(run.guard, "scripted/m1");
+  await fallBack(run, "backup/b1");
+  refuse(run.guard, "backup/b1");
+  await fallBack(run, "scripted/m1");
+  assert.deepEqual(run.sent, ["backup/b1"], "scripted/m1 is not asked twice");
+  assert.deepEqual(run.interrupted, [SESSION]);
+  await settle();
+  assert.deepEqual(run.shown, ["oh-my-openagent's runtime fallback is spent: tried scripted/m1, backup/b1; none answered"]);
+});
+
+test("a refusal during a walk whose retry has no time ends the turn at once", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const run = guarded();
+  run.guard.prompt(SESSION);
+  refuse(run.guard, "scripted/m1");
+  await fallBack(run, "backup/b1");
+  run.guard.event(step("backup/b1"));
+  run.guard.event({ type: "session.status", properties: { sessionID: SESSION, status: { type: "retry", attempt: 1, message: "Rate limit exceeded" } } });
+  assert.deepEqual(run.interrupted, [SESSION]);
+});
+
+test("the end of a run or oh-my-openagent's next prompt ends the wait for it", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const run = guarded();
+  run.guard.prompt(SESSION);
+  refuse(run.guard, "scripted/m1");
+  await fallBack(run, "backup/b1");
+  refuse(run.guard, "backup/b1");
+  run.guard.event(idle);
+  t.mock.timers.tick(10_000);
+  await fallBack(run, "scripted/m2");
+  refuse(run.guard, "scripted/m2");
+  const [providerID, modelID] = ["backup", "b2"];
+  await run.promptAsync({ path: { id: SESSION }, body: { model: { providerID, modelID } } });
+  t.mock.timers.tick(10_000);
+  assert.deepEqual(run.interrupted, []);
+});
+
+test("a prompt of anyone else starts a new turn: its first refusal is left to oh-my-openagent", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const run = guarded();
+  run.guard.prompt(SESSION);
+  refuse(run.guard, "scripted/m1");
+  await fallBack(run, "backup/b1");
+  refuse(run.guard, "backup/b1");
+  run.guard.prompt(SESSION);
+  refuse(run.guard, "scripted/m1");
+  t.mock.timers.tick(10_000);
+  assert.deepEqual(run.interrupted, [], "the new turn has not walked: OpenCode's retry or oh-my-openagent's fallback goes on");
+  await fallBack(run, "backup/b1");
+  assert.deepEqual(run.sent, ["backup/b1", "backup/b1"], "a model of an earlier turn is asked again in a new one");
+});
+
+test("a session whose agent has no fallback keeps OpenCode's retry of its model", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const run = guarded();
+  run.guard.prompt(SESSION);
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    refuse(run.guard, "scripted/m1");
+    t.mock.timers.tick(3_000);
+  }
+  assert.deepEqual(run.interrupted, []);
+  assert.deepEqual(run.shown, []);
+});
+
+test("oh-my-openagent's prompts on a model outside a refused turn go as they are", async () => {
+  const run = guarded();
+  await run.promptAsync({ path: { id: "ses_child" }, body: { model: { providerID: "scripted", modelID: "m1" } } });
+  await run.promptAsync({ path: { id: "ses_child" }, body: { model: { providerID: "scripted", modelID: "m1" } } });
+  assert.deepEqual(run.sent, ["scripted/m1", "scripted/m1"]);
+  assert.deepEqual(run.interrupted, []);
+});
+
+test("the guard passes every event on to oh-my-openagent's hook, and forgets a deleted session", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const run = guarded();
+  /** @type {string[]} */ const seen = [];
+  const hook = run.guard.events(({ event }) => { seen.push(event.type); });
+  run.guard.prompt(SESSION);
+  hook({ event: step("scripted/m1") });
+  hook({ event: retry(2_000) });
+  await fallBack(run, "backup/b1");
+  hook({ event: step("backup/b1") });
+  hook({ event: retry(2_000) });
+  hook({ event: { type: "session.deleted", properties: { info: { id: SESSION } } } });
+  t.mock.timers.tick(10_000);
+  assert.deepEqual(seen, ["message.updated", "session.status", "message.updated", "session.status", "session.deleted"]);
+  assert.deepEqual(run.interrupted, []);
+});

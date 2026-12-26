@@ -24,6 +24,7 @@ import { createHold, followHostConfig, holdPrompts, registerAgents } from "./bri
 import { registerCommands } from "./bridge/commands.js";
 import { createCompaction } from "./bridge/compaction.js";
 import { registerEvents } from "./bridge/events.js";
+import { createFallbackGuard } from "./bridge/fallback-guard.js";
 import { loadOmo } from "./bridge/load-omo.js";
 import { registerLockTool } from "./bridge/lock.js";
 import { registerMcpServers } from "./bridge/mcp.js";
@@ -81,16 +82,25 @@ export default {
     try {
       // oh-my-openagent shows toasts while it loads (notices about its configuration), so their channel comes first.
       const toasts = await registerToasts(ctx, say);
+      // Once oh-my-openagent's runtime fallback has walked its chain, OpenCode's own retry would ask the last model
+      // again and again: the guard ends that turn with an error naming the models tried (`bridge/fallback-guard.js`).
+      // It sees oh-my-openagent's prompts on a named model before they go.
+      const guard = createFallbackGuard({
+        interrupt: (sessionID) => ctx.session.interrupt({ sessionID }),
+        show: (message) => toasts.showToast({ body: { title: "Runtime fallback", message, variant: "error" } }),
+        log: say,
+      });
+      const guarded = { ...sessions, promptAsync: guard.sending(sessions.promptAsync), prompt: guard.sending(sessions.prompt) };
       // oh-my-openagent's tmux panes would show child sessions through OpenCode 1.x's `opencode attach`, which OpenCode
       // 2 lacks: it loads without the pane it would split, so it opens none.
       const quiet = { active: false };
       // OpenCode lists the skills of its sources (the project's among them) only once this setup has returned, so the
       // reads of the host's skills oh-my-openagent makes while it loads wait for the first prompt.
       const listing = createSkillListing();
-      const omo = await withoutTmuxPane(() => listing.load(() => loadOmo(v1Input(ctx, say, { transcript, serverUrl: responder.url, todos, sessions, toasts, compaction, quiet, listing }), say)), say);
+      const omo = await withoutTmuxPane(() => listing.load(() => loadOmo(v1Input(ctx, say, { transcript, serverUrl: responder.url, todos, sessions: guarded, toasts, compaction, quiet, listing }), say)), say);
       status.loaded(omo);
       const location = { directory: ctx.location.directory, worktree: ctx.location.project?.directory ?? ctx.location.directory };
-      stopEvents = registerEvents(ctx, compaction.events(forgetDeletedSessions(forgetDeletedTodos(omo.hooks.event, todos, say), sessions)), transcript, location, say);
+      stopEvents = registerEvents(ctx, guard.events(compaction.events(forgetDeletedSessions(forgetDeletedTodos(omo.hooks.event, todos, say), sessions))), transcript, location, say);
       // OpenCode 1.x handed each plugin's `config` hook its configuration to extend; oh-my-openagent's writes into an
       // empty one, and the bridge carries the result over.
       /** @type {Record<string, any>} */
@@ -112,6 +122,9 @@ export default {
         hold = createHold(host.ready, say);
         await holdPrompts(ctx, hold);
       }
+      // oh-my-openagent's fallback prompt continues its session's walk down the chain; any other prompt starts a new
+      // turn.
+      await ctx.session.hook("prompt", (/** @type {{ sessionID: string }} */ prompt) => guard.prompt(prompt.sessionID));
       // A prompt's system prompt joins its session's requests before oh-my-openagent's request hooks see them.
       await registerPromptSystems(ctx, sessions);
       await registerSessionHooks(ctx, agents.settings, omo.hooks, say);
