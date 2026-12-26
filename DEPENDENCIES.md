@@ -128,6 +128,8 @@ OMO's runtime and carries each part of it to OpenCode 2:
 - OMO's own HTTP clients reach a loopback responder of the bridge that answers 404 to every route, so OMO falls back to what the bridge serves in-process; nothing of OMO's calls OpenCode 2's server.
 - Credentials come from OpenCode 2's providers, handed to OMO in memory as OpenCode 1.x did; the bridge never reads `auth.json` and writes no key to OMO's provider cache.
 - OMO's runtime fallback: once its attempts are spent, OpenCode 1.x went on retrying the last model; the bridge stops the session and shows an error naming the models tried (a toast and a server log line), so no model of the chain is asked twice.
+- OMO's runtime fallback walks a chain for any session whose agent has one in OMO's configuration, OpenCode's own agents included: under `"[opencode]"`, `agents.general` with `model` (the model OpenCode runs `general` on) and `fallback_models` gives `general` that chain. Name the `model` too: OMO reads `model` and `fallback_models` as one list whose first entry is the agent's model. A session whose agent has no chain keeps OpenCode's own retry of its model, and so does a refusal during compaction.
+- Permissions: OpenCode 2 adds the global `permissions` of its configuration to every agent after the agent's own rules; the bridge puts each OMO agent's own rules after them again, as OpenCode 1.x ordered them, so a global rule (such as an `ask` for every call) does not loosen the denies of oracle, explore and OMO's other read-only agents. Rules you give an agent under `agents.<id>.permissions` still come last and decide.
 
 ### What the bridge carries
 
