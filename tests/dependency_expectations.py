@@ -42,11 +42,11 @@ TARGET_KEYS: Final = frozenset({
 })
 NATIVE_ROLES: Final = {
     ("omo", "ulw-plan"): {
-        "root": "planner", "explore": "executors", "librarian": "executors", "metis": "executors",
+        "root": "planner", "explore": "executors", "metis": "executors",
         "momus": "reviewers", "oracle": "reviewers",
     },
     ("omo", "ulw-execute"): {
-        "root": "executors", "worker": "executors", "explore": "executors", "librarian": "executors",
+        "root": "executors", "worker": "executors", "explore": "executors",
         "gate-reviewer": "reviewers",
     },
 }
@@ -55,7 +55,7 @@ SINGLE_CLASS: Final = {
     "tk-debug": "planner",
 }
 SHA256: Final = re.compile(r"[0-9a-f]{64}")
-# Skill-local files of oh-my-opencode 5.1.164, listed by tools/omo_files.py from the pinned package and
+# Skill-local files of the oh-my-opencode release Thunderkit pins, listed by tools/omo_files.py from the pinned package and
 # expanded to identity-root-relative paths below.
 _LOCAL_COMPANIONS: Final[dict[tuple[str, str], frozenset[str]]] = {
     ("omo", "ulw-research"): frozenset({

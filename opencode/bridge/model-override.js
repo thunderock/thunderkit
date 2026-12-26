@@ -5,13 +5,17 @@
 // and carries a resolved model forward to the next prompt of a session without a selection of its own, so the bridge
 // sets the asked-for model on the prompt's requests and then puts the session's own selection back. That hook can only
 // switch to a model of the same provider; a request for another provider's model is reported and not served.
+import { v1Variant } from "./names.js";
 
 /** @typedef {import("./messages.js").ModelRef} ModelRef */
 /** @typedef {{ sessionID: string, agent: string, kind: string, model: ModelRef }} Resolve */
 /** @typedef {{ model?: ModelRef, variant?: string }} Override */
 
-/** @param {ModelRef | undefined} a @param {ModelRef | undefined} b */
-export const sameModel = (a, b) => a !== undefined && b !== undefined && a.providerID === b.providerID && a.id === b.id && a.variant === b.variant;
+/**
+ * Whether two references name one model run: OpenCode 2 runs a model without a variant as its `default` one.
+ * @param {ModelRef | undefined} a @param {ModelRef | undefined} b
+ */
+export const sameModel = (a, b) => a !== undefined && b !== undefined && a.providerID === b.providerID && a.id === b.id && v1Variant(a.variant) === v1Variant(b.variant);
 
 /** @param {ModelRef} model */
 const named = (model) => `${model.providerID}/${model.id}${model.variant === undefined ? "" : ` (${model.variant})`}`;

@@ -17,11 +17,14 @@
 // reports the release and what the bridge carries of each of its surfaces (`bridge/mapping.json`); a surface the
 // mapping does not name, and an `oh-my-openagent` entry in OpenCode's plugins beside Thunderkit, are logged too. The
 // lock tool records the release it loaded as the project's lock, which Thunderkit's skills check oh-my-openagent's
-// skills against, once the user has agreed (`bridge/lock.js`).
+// skills against, once the user has agreed (`bridge/lock.js`). With the plugin option `{"orchestrator": "slim"}`
+// (`orchestrator.js`) it registers Thunderkit's skills and status tool only, beside the user's own
+// oh-my-opencode-slim, and never loads oh-my-openagent.
 import { createHold, followHostConfig, holdPrompts, registerAgents } from "./bridge/agents.js";
 import { registerCommands } from "./bridge/commands.js";
 import { createCompaction } from "./bridge/compaction.js";
 import { registerEvents } from "./bridge/events.js";
+import { createFallbackGuard } from "./bridge/fallback-guard.js";
 import { loadOmo } from "./bridge/load-omo.js";
 import { registerLockTool } from "./bridge/lock.js";
 import { registerMcpServers } from "./bridge/mcp.js";
@@ -36,6 +39,7 @@ import { registerToolHooks } from "./bridge/tool-hooks.js";
 import { observeSkills, registerToolDefinitions, registerTools, skillServed } from "./bridge/tools.js";
 import { createTranscript } from "./bridge/transcript.js";
 import { createSkillListing, startResponder, v1Input } from "./bridge/v1-input.js";
+import { orchestratorOf, registerSlimStatusTool } from "./orchestrator.js";
 import { registerSkills } from "./skills.js";
 
 /** @param {string} message */
@@ -46,12 +50,22 @@ const BRIDGED_CONFIG = new Set(["agent", "command", "default_agent", "mcp", "per
 
 export default {
   id: "thunderkit",
-  /** @param {Parameters<typeof v1Input>[0] & Parameters<typeof registerSkills>[0] & Parameters<typeof registerPromptSystems>[0] & Parameters<typeof registerAgents>[0] & Parameters<typeof followHostConfig>[0] & Parameters<typeof holdPrompts>[0] & Parameters<typeof registerSessionHooks>[0] & Parameters<typeof registerCommands>[0] & Parameters<typeof registerMcpServers>[0] & Parameters<typeof registerOmoSkills>[0] & Parameters<typeof observeSkills>[0] & Parameters<typeof registerTools>[0] & Parameters<typeof registerToolHooks>[0] & Parameters<typeof registerEvents>[0] & Parameters<typeof registerTodoTools>[0] & Parameters<typeof registerToasts>[0] & Parameters<typeof registerProviderCache>[0] & Parameters<typeof registerStatusTool>[0] & Parameters<typeof registerLockTool>[0] & { storage: Parameters<typeof createTodoStore>[0] }} ctx */
+  /** @param {Parameters<typeof v1Input>[0] & Parameters<typeof registerSkills>[0] & Parameters<typeof registerPromptSystems>[0] & Parameters<typeof registerAgents>[0] & Parameters<typeof followHostConfig>[0] & Parameters<typeof holdPrompts>[0] & Parameters<typeof registerSessionHooks>[0] & Parameters<typeof registerCommands>[0] & Parameters<typeof registerMcpServers>[0] & Parameters<typeof registerOmoSkills>[0] & Parameters<typeof observeSkills>[0] & Parameters<typeof registerTools>[0] & Parameters<typeof registerToolHooks>[0] & Parameters<typeof registerEvents>[0] & Parameters<typeof registerTodoTools>[0] & Parameters<typeof registerToasts>[0] & Parameters<typeof registerProviderCache>[0] & Parameters<typeof registerStatusTool>[0] & Parameters<typeof registerLockTool>[0] & { storage: Parameters<typeof createTodoStore>[0], options?: Parameters<typeof orchestratorOf>[0] }} ctx */
   async setup(ctx) {
+    // The plugin's `orchestrator` option: oh-my-openagent (the default) or oh-my-opencode-slim, which the user runs as
+    // a plugin of their own; an unknown value stops the setup before anything is registered.
+    const orchestrator = orchestratorOf(ctx.options);
     // Every bridge message goes to the server log through the status, which keeps those it reports.
     const status = createStatus(log);
     const say = status.log;
-    await registerSkills(ctx, say);
+    const skillIds = await registerSkills(ctx, say);
+    if (orchestrator === "slim") {
+      // Beside oh-my-opencode-slim, Thunderkit runs its skills and its status tool only: oh-my-openagent is never
+      // loaded, so none of its agents, tools, hooks, commands, MCP servers or skills reach OpenCode.
+      await registerSlimStatusTool(ctx, { skills: skillIds });
+      say(`the "orchestrator" option is "slim": oh-my-openagent is not loaded; oh-my-opencode-slim orchestrates beside Thunderkit's skills`);
+      return async () => {};
+    }
     const transcript = createTranscript();
     const todos = createTodoStore(ctx.storage);
     const sessions = createSessionControl(ctx, transcript, say);
@@ -68,16 +82,25 @@ export default {
     try {
       // oh-my-openagent shows toasts while it loads (notices about its configuration), so their channel comes first.
       const toasts = await registerToasts(ctx, say);
+      // Once oh-my-openagent's runtime fallback has walked its chain, OpenCode's own retry would ask the last model
+      // again and again: the guard ends that turn with an error naming the models tried (`bridge/fallback-guard.js`).
+      // It sees oh-my-openagent's prompts on a named model before they go.
+      const guard = createFallbackGuard({
+        interrupt: (sessionID) => ctx.session.interrupt({ sessionID }),
+        show: (message) => toasts.showToast({ body: { title: "Runtime fallback", message, variant: "error" } }),
+        log: say,
+      });
+      const guarded = { ...sessions, promptAsync: guard.sending(sessions.promptAsync), prompt: guard.sending(sessions.prompt) };
       // oh-my-openagent's tmux panes would show child sessions through OpenCode 1.x's `opencode attach`, which OpenCode
       // 2 lacks: it loads without the pane it would split, so it opens none.
       const quiet = { active: false };
       // OpenCode lists the skills of its sources (the project's among them) only once this setup has returned, so the
       // reads of the host's skills oh-my-openagent makes while it loads wait for the first prompt.
       const listing = createSkillListing();
-      const omo = await withoutTmuxPane(() => listing.load(() => loadOmo(v1Input(ctx, say, { transcript, serverUrl: responder.url, todos, sessions, toasts, compaction, quiet, listing }), say)), say);
+      const omo = await withoutTmuxPane(() => listing.load(() => loadOmo(v1Input(ctx, say, { transcript, serverUrl: responder.url, todos, sessions: guarded, toasts, compaction, quiet, listing }), say)), say);
       status.loaded(omo);
       const location = { directory: ctx.location.directory, worktree: ctx.location.project?.directory ?? ctx.location.directory };
-      stopEvents = registerEvents(ctx, compaction.events(forgetDeletedSessions(forgetDeletedTodos(omo.hooks.event, todos, say), sessions)), transcript, location, say);
+      stopEvents = registerEvents(ctx, guard.events(compaction.events(forgetDeletedSessions(forgetDeletedTodos(omo.hooks.event, todos, say), sessions))), transcript, location, say);
       // OpenCode 1.x handed each plugin's `config` hook its configuration to extend; oh-my-openagent's writes into an
       // empty one, and the bridge carries the result over.
       /** @type {Record<string, any>} */
@@ -86,7 +109,7 @@ export default {
       // oh-my-openagent has read its provider cache, once for this process: from now on the bridge writes it whenever
       // OpenCode says its providers or models changed, which it first does once this setup has returned.
       stopProviderCache = registerProviderCache(ctx, say);
-      const agents = await registerAgents(ctx, config, say);
+      const agents = await registerAgents(ctx, config, say, { params: omo.hooks["chat.params"] });
       // OpenCode lists its default model and the providers of the user's configuration once this setup has returned;
       // oh-my-openagent's `config` hook then runs again with them, and its agents are applied again. A prompt or one of
       // its commands that arrives before that waits for it (bounded); the prompt hold comes ahead of the bridge's prompt
@@ -99,6 +122,9 @@ export default {
         hold = createHold(host.ready, say);
         await holdPrompts(ctx, hold);
       }
+      // oh-my-openagent's fallback prompt continues its session's walk down the chain; any other prompt starts a new
+      // turn.
+      await ctx.session.hook("prompt", (/** @type {{ sessionID: string }} */ prompt) => guard.prompt(prompt.sessionID));
       // A prompt's system prompt joins its session's requests before oh-my-openagent's request hooks see them.
       await registerPromptSystems(ctx, sessions);
       await registerSessionHooks(ctx, agents.settings, omo.hooks, say);

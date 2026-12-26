@@ -3,10 +3,10 @@
 // registry whose `latest` is a new release (a stand-in around the pinned release's runtime, with oh-my-opencode's skill
 // files changed), a bare git repository standing for GitHub's, and a stand-in GitHub API. A release that passes gives
 // the pin-bump commit on master and the Release dispatch, listing the skill files it adds and removes; a push master
-// refuses and a release that fails give issues; an OpenCode release the end-to-end tests fail on gives its own issue
-// without holding a release back; a dry run pushes, dispatches, opens and publishes nothing. Last, on OpenCode 2 itself:
-// with a newer oh-my-openagent `latest` in the registry, OpenCode installs, and the bridge loads, the release Thunderkit
-// pins.
+// refuses, a release that fails, and one whose skills no longer name a role the registry gives them give issues; an
+// OpenCode release the end-to-end tests fail on gives its own issue without holding a release back; a dry run pushes,
+// dispatches, opens and publishes nothing. Last, on OpenCode 2 itself: with a newer oh-my-openagent `latest` in the
+// registry, OpenCode installs, and the bridge loads, the release Thunderkit pins.
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -26,6 +26,9 @@ const base = Number(process.env.THUNDERKIT_E2E_PORT_BASE ?? "23010");
 const NEWER = `${major}.${minor}.${Number(patch) + 1000}`;
 const FAILING = `${major}.${minor}.${Number(patch) + 1001}`;
 const OLDER = "0.0.1";
+// A release whose ulw-plan skill no longer names one of the roles the registry gives it.
+const UNNAMED = `${major}.${minor}.${Number(patch) + 1002}`;
+const DROPPED_ROLE = "metis";
 const UNKNOWN_HOOK = "experimental.unknown.hook";
 const OPENCODE_PINNED = "2.6.6";
 const OPENCODE_MINOR = "2.7.0";
@@ -36,7 +39,7 @@ const ADDED = `${SKILLS}/ulw-plan/references/follow-added.md`;
 const REMOVED = `${SKILLS}/ulw-plan/agents/openai.yaml`;
 const LOADED = /\[thunderkit\] oh-my-openagent (\S+) loaded: (\d+) hook kinds/;
 /** The files the follow tool reads, as a fresh checkout of the repository has them. */
-const CHECKOUT_FILES = ["package.json", "tools/omo_follow.mjs", "tools/omo_conformance.mjs", "tools/omo_files.py", "tools/omo_requires.py",
+const CHECKOUT_FILES = ["package.json", "tools/omo_follow.mjs", "tools/omo_conformance.mjs", "tools/omo_files.py", "tools/omo_requires.py", "tools/omo_roles.py",
   "opencode/bridge/status.js", "opencode/bridge/mapping.json", "tests/bridge/fixtures/omo-latest.surfaces.json", "skills/references/dependencies.json"];
 const PINNED_FILES = ["opencode/bridge/mapping.json", "package.json", "tests/bridge/fixtures/omo-latest.surfaces.json"];
 const ALL_PASSED = JSON.stringify({ prepare: { result: "success" }, offline: { result: "success" }, e2e: { result: "success" } });
@@ -235,17 +238,19 @@ async function packOmo(version, hooks = []) {
 
 /**
  * oh-my-opencode's skill files at `version`: the files the registry lists for each wrapped skill, each SKILL.md naming
- * the tools the registry requires, then with ulw-plan's agents file gone, a references file added and `look_at` named.
- * @param {string} version
+ * the tools the registry requires and the roles it gives the skill (all but `dropped`), then with ulw-plan's agents
+ * file gone, a references file added and `look_at` named.
+ * @param {string} version @param {string} [dropped]
  */
-async function packSkills(version) {
+async function packSkills(version, dropped = "") {
   const root = join(state.scratch, "releases", `oh-my-opencode-${version}`);
   const registry = JSON.parse(readFileSync(join(repo, "skills/references/dependencies.json"), "utf8"));
   const targets = Object.values(registry.skills).flatMap((/** @type {any} */ skill) => skill.targets ?? []).filter((/** @type {any} */ target) => target.ecosystem === "omo");
   for (const target of targets) {
     const tools = target.requires.filter((/** @type {string} */ item) => item.startsWith("tool:") && item !== "tool:skill").map((/** @type {string} */ item) => `\`${item.slice(5)}\``);
     if (target.selector === "ulw-plan") tools.push("`look_at`");
-    for (const file of target.provenance.files) write(join(root, file), file.endsWith("/SKILL.md") ? `# ${target.selector}\n\nUses ${tools.join(", ")}.\n` : "Notes.\n");
+    const roles = Object.keys(target.native_roles ?? {}).filter((role) => role !== "root" && role !== dropped).map((role) => `\`${role}\``);
+    for (const file of target.provenance.files) write(join(root, file), file.endsWith("/SKILL.md") ? `# ${target.selector}\n\nUses ${tools.join(", ")}.\n\nHands work to ${roles.join(", ")}.\n` : "Notes.\n");
   }
   rmSync(join(root, REMOVED));
   write(join(root, ADDED), "Notes.\n");
@@ -314,8 +319,9 @@ async function follow() {
     write(join(state.scratch, "suites", "pass.test.mjs"), "import { test } from \"node:test\";\ntest(\"the bridge loads\", () => {});\n");
     write(join(state.scratch, "suites", "fail.test.mjs"), "import { test } from \"node:test\";\ntest(\"the bridge loads\", () => {});\ntest(\"a hook the release changed still runs\", () => { throw new Error(\"hook missing\"); });\n");
     write(join(state.scratch, "suites", "probe_offline.py"), "import unittest\n\n\nclass ProbeTests(unittest.TestCase):\n    def test_runtime_tools_are_listed(self):\n        self.fail(\"a runtime tool is missing\")\n\n\nunittest.main()\n");
-    for (const release of [await packOmo(NEWER), await packOmo(FAILING, [UNKNOWN_HOOK]), await packOmo(OLDER)]) state.registry.add(release);
+    for (const release of [await packOmo(NEWER), await packOmo(FAILING, [UNKNOWN_HOOK]), await packOmo(OLDER), await packOmo(UNNAMED)]) state.registry.add(release);
     for (const version of [NEWER, FAILING, OLDER]) state.registry.add(await packSkills(version));
+    state.registry.add(await packSkills(UNNAMED, DROPPED_ROLE));
     state.registry.add({ manifest: { name: "@opencode/cli-linux-x64", version: OPENCODE_MINOR } });
     state.registry.tag("@opencode/cli-linux-x64", { latest: OPENCODE_MINOR });
     const seed = join(state.scratch, "seed");
@@ -332,6 +338,7 @@ async function follow() {
     chmodSync(join(state.refused, "hooks", "pre-receive"), 0o755);
     state.passing = await prepareRun("passing", NEWER);
     state.failing = await prepareRun("failing", FAILING);
+    state.unnamed = await prepareRun("unnamed", UNNAMED);
     state.passed = await gates("passing", { offline: "pass", [`e2e-opencode-${OPENCODE_PINNED}`]: "pass", [`e2e-opencode-${OPENCODE_MINOR}`]: "fail" });
     state.failed = await gates("failing", { offline: "fail-unittest", [`e2e-opencode-${OPENCODE_PINNED}`]: "fail", [`e2e-opencode-${OPENCODE_MINOR}`]: "pass" });
     return state;
@@ -362,6 +369,7 @@ test("prepare takes a newer oh-my-openagent latest as the candidate, pins it, an
   assert.equal(report.conformance.ok, true, JSON.stringify(report.conformance));
   assert.deepEqual(report.skillFiles, { "ulw-plan": { added: [ADDED], removed: [REMOVED] } });
   assert.deepEqual(report.toolRequirements, { "tk-plan omo:ulw-plan": { missing: ["tool:look_at"], extra: [] } });
+  assert.deepEqual(report.roles, {}, "the release names every role the registry gives the wrapped skills");
   assert.deepEqual(report.opencode, { pinned: OPENCODE_PINNED, latest: OPENCODE_MINOR, test: [OPENCODE_PINNED, OPENCODE_MINOR] }, "the pinned OpenCode for the candidate, and OpenCode's new minor release");
   assert.deepEqual(outputs, { candidate: NEWER, bumped: "true", offline: "true", e2e: JSON.stringify([OPENCODE_PINNED, OPENCODE_MINOR]), e2e_run: "true", finish: "true" });
   assert.equal((await git(["diff", "--name-only"], dir)).split("\n").sort().join(","), PINNED_FILES.join(","), "the checkout changes the pinned files and no other");
@@ -435,6 +443,23 @@ test("a release that fails gives an issue with the failing tests and the conform
   assert.equal(again.status, 0, again.stderr);
   assert.equal(github.issues.length, 1, "an issue already open is not opened again");
   assert.match(again.stdout, /is already open \(#1\)/);
+});
+
+test("a release whose skills no longer name a role the registry gives them is blocked, and its issue lists the role", async () => {
+  const { unnamed, passed, github } = await follow();
+  github.reset();
+  const { report } = unnamed;
+  assert.deepEqual([report.candidate, report.bumped, report.conformance.ok], [UNNAMED, true, true], report.error);
+  assert.deepEqual(report.roles, { "tk-plan omo:ulw-plan": [DROPPED_ROLE] });
+  const dir = await checkout("finish-unnamed");
+  const result = await step(dir, ["finish", "--from", unnamed.out, "--results", passed, "--jobs", ALL_PASSED, "--registry", state.registry.url], githubEnv());
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  assert.equal((await remoteLog()).split("\n")[0], state.seed, "nothing is pushed, though every suite passed");
+  assert.equal(github.requests.filter((request) => request.path.endsWith("/dispatches")).length, 0, "no Release dispatch");
+  const issue = github.issues.find((item) => item.title === `oh-my-openagent ${UNNAMED} is blocked: Thunderkit stays on ${pin}`);
+  assert.ok(issue, github.issues.map((item) => item.title).join("\n"));
+  assert.match(issue.body, /- roles check: failed/);
+  assert.match(issue.body, new RegExp(`Roles the registry gives a wrapped skill that the release no longer names:\\n- tk-plan omo:ulw-plan: ${DROPPED_ROLE}`));
 });
 
 test("a dry run never commits to master, never dispatches the Release workflow, never opens an issue and never publishes", async () => {

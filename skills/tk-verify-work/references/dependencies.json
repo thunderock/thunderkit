@@ -511,7 +511,6 @@
           "native_roles": {
             "root": "planner",
             "explore": "executors",
-            "librarian": "executors",
             "metis": "executors",
             "momus": "reviewers",
             "oracle": "reviewers"
@@ -561,7 +560,6 @@
             "root": "executors",
             "worker": "executors",
             "explore": "executors",
-            "librarian": "executors",
             "gate-reviewer": "reviewers"
           },
           "provenance": {

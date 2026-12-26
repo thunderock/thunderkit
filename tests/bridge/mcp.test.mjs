@@ -28,7 +28,7 @@ function mcpContext(configured, rebuilds = 2) {
   return { ctx, servers: () => Object.fromEntries(servers) };
 }
 
-/** oh-my-openagent 5.1.164's four servers, as its `config` hook returns them (paths shortened). */
+/** oh-my-openagent's four servers, as its `config` hook returned them when recorded with 5.1.164 (paths shortened). */
 const OMO_SERVERS = {
   websearch: { type: "remote", url: "https://mcp.exa.ai/mcp?tools=web_search_exa", enabled: true, oauth: false },
   context7: { type: "remote", url: "https://mcp.context7.com/mcp", enabled: true, oauth: false },

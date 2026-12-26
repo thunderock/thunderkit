@@ -1,0 +1,24 @@
+{
+  "providers": {
+    "scripted": { "path": "/v1", "models": ["m1", "m2"] },
+    "backup": { "path": "/backup/v1", "models": ["b1", "b2"] }
+  },
+  "variants": [
+    { "id": "high", "body": { "scripted_variant": "high" } },
+    { "id": "max", "body": { "scripted_variant": "max" } }
+  ],
+  "omo": {
+    "[opencode]": {
+      "model_fallback": true,
+      "runtime_fallback": { "enabled": true, "max_fallback_attempts": 3, "cooldown_seconds": 60, "timeout_seconds": 30 },
+      "agents": {
+        "sisyphus": { "model": "scripted/m1", "fallback_models": ["backup/b1", "scripted/m2", "backup/b2"] },
+        "sisyphus-junior": { "model": "backup/b2", "reasoning": "max" }
+      }
+    }
+  },
+  "refused": ["scripted/m1", "backup/b1", "scripted/m2"],
+  "refusal": { "status": 429, "message": "Rate limit exceeded: too many requests, retry later" },
+  "prompt": "Answer with whichever model can.",
+  "answer": "Answered."
+}

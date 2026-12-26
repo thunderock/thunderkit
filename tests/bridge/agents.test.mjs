@@ -4,7 +4,7 @@
 // rule whose action and resource patterns match decides.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { agentSettings, editAgents, mirrorSubagentRules, modelRef, permissionRules, registerAgents, unmappedFields, withTaskRules, withTools } from "../../opencode/bridge/agents.js";
+import { agentSettings, editAgents, lowerReasoning, mirrorSubagentRules, modelRef, permissionRules, registerAgents, unmappedFields, withTaskRules, withTools } from "../../opencode/bridge/agents.js";
 import { registerSessionHooks } from "../../opencode/bridge/session-hooks.js";
 
 /** @param {string} pattern @param {string} value */
@@ -48,7 +48,7 @@ const config = {
     sisyphus: { name: "Sisyphus - ultraworker", mode: "primary", hidden: true, model: "vendor/large-model", prompt: "SISYPHUS PROMPT", order: 1 },
     oracle: { mode: "subagent", model: "vendor/reasoning-model", variant: "xhigh", prompt: "ORACLE PROMPT", temperature: 0.1, reasoningEffort: "xhigh", textVerbosity: "high", permission: { write: "deny", edit: "deny", apply_patch: "deny", task: "deny" } },
     "multimodal-looker": { mode: "subagent", prompt: "LOOKER PROMPT", permission: { "*": "deny", read: "allow" } },
-    librarian: { mode: "subagent", prompt: "LIBRARIAN PROMPT", permission: { "grep_app_*": "allow" } },
+    explore: { mode: "subagent", prompt: "EXPLORE PROMPT", permission: { "grep_app_*": "allow" } },
     junior: { prompt: "JUNIOR PROMPT", top_p: 0.9, thinking: { type: "enabled", budgetTokens: 32000 }, options: { store: false }, steps: 7 },
     build: { mode: "subagent", hidden: true },
     plan: { disable: true },
@@ -108,7 +108,7 @@ test("permissions keep OpenCode 1.x precedence: defaults, then the global rules,
   assert.equal(effect(rules("Sisyphus - ultraworker"), "task_create"), "allow");
   assert.equal(effect(rules("general"), "subagent"), "deny", "the global rules reach agents oh-my-openagent does not configure");
   assert.equal(effect(rules("general"), "grep_app_search"), "deny", "the tools map disables by wildcard");
-  assert.equal(effect(rules("librarian"), "grep_app_search"), "allow");
+  assert.equal(effect(rules("explore"), "grep_app_search"), "allow");
   assert.equal(effect(rules("multimodal-looker"), "edit"), "deny");
   assert.equal(effect(rules("multimodal-looker"), "read"), "allow");
   assert.equal(effect(rules("build"), "subagent"), "deny");
@@ -129,6 +129,39 @@ test("agent settings become request options, and fields with no destination are 
   assert.equal(settings.has("build"), false);
   assert.equal(settings.has("plan"), false);
   assert.deepEqual(unmappedFields(config), [["order", 2]]);
+});
+
+test("an agent's reasoning lowers as oh-my-openagent lowers it: a variant the model has, else the reasoning effort", () => {
+  assert.deepEqual(lowerReasoning("max", ["high", "max"]), { variant: "max" });
+  assert.deepEqual(lowerReasoning(" MAX ", ["max"]), { variant: "max" });
+  assert.deepEqual(lowerReasoning("xhigh", ["high", "max"]), { reasoningEffort: "xhigh" });
+  assert.deepEqual(lowerReasoning("none", []), { reasoningEffort: "none" });
+  assert.deepEqual(lowerReasoning("off", ["off"]), { variant: "off" });
+  assert.deepEqual(lowerReasoning("auto", ["high"]), {});
+  assert.deepEqual(lowerReasoning("thinking", []), { variant: "thinking" });
+  assert.deepEqual(lowerReasoning("", ["max"]), {});
+});
+
+test("an entry's reasoning without a variant of its own gives its agent the variant, or its requests the reasoning effort", () => {
+  const variants = new Map([["azure/claude", ["high", "max"]], ["azure/small", []]]);
+  /** @param {string} model */
+  const variantsOf = (model) => variants.get(model);
+  const reasoning = {
+    agent: {
+      "Sisyphus-Junior": { model: "azure/claude", reasoning: "max" },
+      kept: { model: "azure/claude", variant: "high", reasoning: "max" },
+      effort: { model: "azure/small", reasoning: "high", fallback_models: ["azure/claude"] },
+    },
+  };
+  const { editor, agents } = fakeEditor(native);
+  editAgents(editor, reasoning, variantsOf);
+  assert.deepEqual(agents.get("Sisyphus-Junior").model, { providerID: "azure", id: "claude", variant: "max" });
+  assert.deepEqual(agents.get("kept").model, { providerID: "azure", id: "claude", variant: "high" });
+  assert.deepEqual(agents.get("effort").model, { providerID: "azure", id: "small" });
+  const settings = agentSettings(reasoning, variantsOf);
+  assert.equal(settings.has("Sisyphus-Junior"), false);
+  assert.deepEqual(settings.get("effort"), { reasoningEffort: "high" });
+  assert.deepEqual(unmappedFields(reasoning), []);
 });
 
 test("the context hook applies an agent's settings to that agent's requests only", async () => {
@@ -177,6 +210,52 @@ test("a later run of the config hook replaces what OpenCode's agent build reads 
   const second = fakeEditor(native);
   edit(second.editor);
   assert.deepEqual(second.agents.get("oracle")?.model, { providerID: "scripted", id: "m1" });
+});
+
+test("the listing shows the variant oh-my-openagent's chat.params gives an agent, and the agent's requests keep it", async () => {
+  // oh-my-openagent's chat.params, as 5.1.195 runs it for an agent whose reasoning is max: it takes the model's
+  // variants from the model it is given when that carries capabilities, else from its provider cache, of which it keeps
+  // its first read for the rest of the process, a missing file included. A model without a max variant gets none.
+  /** @type {Record<string, any> | null} */ let file = null;
+  /** @type {Record<string, any> | null | undefined} */ let memo;
+  /** @type {any[]} */ const given = [];
+  /** @type {(input: any, output: any) => Promise<void>} */
+  const params = async (input) => {
+    given.push(input.model);
+    if (input.agent !== "Sisyphus-Junior") return;
+    if (memo === undefined && input.model.capabilities === undefined) memo = file;
+    const model = input.model.capabilities === undefined ? memo?.[`${input.model.providerID}/${input.model.id}`] : input.model;
+    if (Object.keys(model?.variants ?? {}).includes("max") && input.message.variant === undefined) input.message.variant = "max";
+  };
+  /** @type {any[]} */ let listed = [];
+  /** @type {any} */ let edit;
+  const ctx = { agent: { transform: async (/** @type {any} */ callback) => { edit = callback; }, reload: async () => {} }, model: { list: async () => ({ data: listed }) } };
+  const omo = { agent: { "Sisyphus-Junior": { mode: "subagent", model: "backup/b2" }, oracle: config.agent.oracle, explore: { mode: "subagent", model: "backup/b1" } } };
+  // During setup OpenCode lists none of the configuration's models, and the bridge has not yet written the cache.
+  const { replace } = await registerAgents(ctx, omo, () => {}, { params });
+  const early = fakeEditor(native);
+  edit(early.editor);
+  assert.deepEqual(early.agents.get("Sisyphus-Junior")?.model, { providerID: "backup", id: "b2" }, "a model OpenCode does not list gets no variant yet");
+  assert.equal(memo, undefined, "nothing read the provider cache before the bridge wrote it");
+  // Then the bridge writes the cache, OpenCode lists the models, and the config hook runs again.
+  file = { "backup/b2": { variants: { max: {} } }, "backup/b1": { variants: {} } };
+  listed = [
+    { id: "b2", providerID: "backup", capabilities: { tools: true, input: ["text"], output: ["text"] }, variants: [{ id: "max", settings: { reasoningEffort: "max" } }] },
+    { id: "b1", providerID: "backup", capabilities: { tools: true, input: ["text"], output: ["text"] }, variants: [] },
+  ];
+  await replace(omo);
+  const later = fakeEditor(native);
+  edit(later.editor);
+  assert.deepEqual(later.agents.get("Sisyphus-Junior")?.model, { providerID: "backup", id: "b2", variant: "max" });
+  assert.deepEqual(later.agents.get("oracle")?.model, { providerID: "vendor", id: "reasoning-model", variant: "xhigh" }, "an entry's own variant stays");
+  assert.deepEqual(later.agents.get("explore")?.model, { providerID: "backup", id: "b1" }, "an agent chat.params gives no variant keeps none");
+  assert.deepEqual(Object.keys(given.find((model) => model.id === "b2")?.variants ?? {}), ["max"], "the hook got the model as OpenCode lists it");
+  // A request of the agent whose model names no variant runs on the variant the listing shows.
+  /** @type {Record<string, any>} */ const hooks = {};
+  await registerSessionHooks({ session: { hook: async (/** @type {string} */ name, /** @type {any} */ callback) => { hooks[name] = callback; } } }, new Map(), { "chat.params": params });
+  const request = { sessionID: "ses_j", agent: "Sisyphus-Junior", kind: "primary", model: { providerID: "backup", id: "b2" } };
+  await hooks["experimental.model.resolve"](request);
+  assert.deepEqual(request.model, { providerID: "backup", id: "b2", variant: "max" });
 });
 
 test("every subagent rule is followed by the same rule for task, at its place, and a rule already followed so is not doubled", () => {

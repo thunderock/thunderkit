@@ -4,6 +4,7 @@
 // `{ info, parts }` entries (`experimental.chat.messages.transform`), whose text the hooks may change, add or remove.
 // Content OpenCode 1.x had no part for (media, tool calls and results, reasoning) travels as parts of its own type,
 // which the hooks pass over, and goes back unchanged.
+import { v1Variant } from "./names.js";
 
 /** @typedef {{ providerID: string, id: string, variant?: string }} ModelRef */
 /** @typedef {{ type: string, text?: string, [key: string]: unknown }} Content */
@@ -26,7 +27,7 @@ export const v1ModelName = (model) => ({ providerID: model.providerID, modelID: 
  * A model as OpenCode 1.19.6's user messages named it: provider and model, and the variant inside, when there is one.
  * @param {ModelRef} model
  */
-export const v1UserModel = (model) => ({ ...v1ModelName(model), ...(model.variant === undefined ? {} : { variant: model.variant }) });
+export const v1UserModel = (model) => ({ ...v1ModelName(model), ...(v1Variant(model.variant) === undefined ? {} : { variant: v1Variant(model.variant) }) });
 
 /**
  * The 1.x user message and parts of a prompt, as oh-my-openagent's `chat.message` hooks get them: its text as one text
@@ -43,7 +44,7 @@ export function v1Prompt({ sessionID, messageID, agent, model, text }) {
     time: { created: Date.now() },
     agent,
     ...(model === undefined ? {} : { model: v1UserModel(model) }),
-    ...(model?.variant === undefined ? {} : { variant: model.variant }),
+    ...(v1Variant(model?.variant) === undefined ? {} : { variant: v1Variant(model?.variant) }),
   };
   /** @type {V1Part[]} */
   const promptParts = [{ id: partID(), sessionID, messageID, type: "text", text }];
@@ -82,7 +83,7 @@ export function v1Messages(sessionID, messages, request) {
       sessionID,
       role: message.role,
       ...(message.role === "user" ? { agent: request.agent, model: v1UserModel(request.model) } : {}),
-      ...(message.role === "assistant" ? { providerID: request.model.providerID, modelID: request.model.id, ...(request.model.variant === undefined ? {} : { variant: request.model.variant }) } : {}),
+      ...(message.role === "assistant" ? { providerID: request.model.providerID, modelID: request.model.id, ...(v1Variant(request.model.variant) === undefined ? {} : { variant: v1Variant(request.model.variant) }) } : {}),
     };
     messageOrigins.set(info, message);
     const entryParts = contentOf(message).map((content) => {

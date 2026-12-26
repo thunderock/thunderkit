@@ -43,14 +43,15 @@ opencode plugin add thunderkit@latest
 npx thunderkit install
 ```
 
-OpenCode's configuration then lists `"plugins": ["thunderkit@latest"]`. List only `thunderkit`: OMO
-comes with it. With `oh-my-openagent` listed as well, OMO's own OpenCode 2 entry loads beside the
-bridge without its runtime; `thunderkit_status` warns about it, and every agent, tool, command, skill
-and MCP server still appears once. Remove that entry.
+OpenCode's configuration then lists `"plugins": ["thunderkit@latest"]`. OMO comes with it: do not
+list `oh-my-openagent` or `oh-my-opencode` beside `thunderkit` (oh-my-opencode-slim, the user's own
+plugin, may be listed with the `orchestrator` option below). With `oh-my-openagent` listed as well,
+OMO's own OpenCode 2 entry loads beside the bridge without its runtime; `thunderkit_status` warns about
+it, and every agent, tool, command, skill and MCP server still appears once. Remove that entry.
 
 | Surface | Requirement |
 |---|---|
-| The plugin | OpenCode 2 (CI tests 2.6.6) |
+| The plugin | OpenCode 2 (CI tests 2.6.6 and 2.6.7) |
 | The skills' local helpers (resolver, model configuration, preflight, recovery) | Python ≥3.11 |
 | `npx thunderkit` (install, list, deps, peers) | Node ≥18 |
 
@@ -60,6 +61,14 @@ providers once OpenCode lists them, a moment after start; a prompt or one of OMO
 that waits for them (up to 10 seconds). OMO's default agent (Sisyphus) replaces the default agent you
 configured, because OpenCode 2 gives plugins no way to read your agent settings; choose another agent
 per session when you want one.
+
+With the plugin option `{"orchestrator": "slim"}` (the README's
+[Install](README.md#two-choices-of-orchestrator) section shows the entry), Thunderkit registers its
+skills and `thunderkit_status` only, beside the user's own oh-my-opencode-slim, and never loads OMO:
+OMO stays installed as the dependency, and the skills run their Thunderkit-owned procedures in place of
+their OMO handoffs ([Fallback and ownership](#fallback-and-ownership)). With oh-my-opencode-slim listed
+and no option, both orchestrators load side by side; the server log (once) and `thunderkit_status`
+warn about it.
 
 ### OMO's configuration
 
@@ -118,6 +127,7 @@ OMO's runtime and carries each part of it to OpenCode 2:
 - Every tool the bridge registers is offered to the model directly, outside OpenCode's Code Mode.
 - OMO's own HTTP clients reach a loopback responder of the bridge that answers 404 to every route, so OMO falls back to what the bridge serves in-process; nothing of OMO's calls OpenCode 2's server.
 - Credentials come from OpenCode 2's providers, handed to OMO in memory as OpenCode 1.x did; the bridge never reads `auth.json` and writes no key to OMO's provider cache.
+- OMO's runtime fallback: once its attempts are spent, OpenCode 1.x went on retrying the last model; the bridge stops the session and shows an error naming the models tried (a toast and a server log line), so no model of the chain is asked twice.
 
 ### What the bridge carries
 

@@ -7,8 +7,8 @@
 //   websearch is listed as disabled, and the server log names it kept;
 // - the model is offered every tool of the connected lsp server as a direct tool, not through Code Mode;
 // - OpenCode 2 names an MCP tool `<server>_<tool>`, as OpenCode 1.x did, so oh-my-openagent's rules for them hold:
-//   with a local grep_app server from OpenCode's configuration, librarian is offered its tool and oh-my-openagent's
-//   default agent is not;
+//   with a local grep_app server from OpenCode's configuration, the agent oh-my-openagent allows grep_app's tools is
+//   offered its tool and oh-my-openagent's default agent is not;
 // - test sandboxes leave oh-my-openagent's servers on the internet off unless a test lists its own disabled servers.
 //
 // The reference for oh-my-openagent's servers, tool rules and agents is its own `config` hook, run against the
@@ -199,15 +199,15 @@ before(async () => {
   run.configured = await serve("configured", ["lsp", "grep_app"]);
   const lsp = run.configured.reference.mcp.lsp;
   run.lspTools = await serverTools(lsp, sandboxEnv(run.sandbox, "unused"));
-  // One session of librarian, which oh-my-openagent allows grep_app's tools, and one of its default agent.
-  run.librarian = Object.entries(run.configured.reference.permissions).find(([, permission]) => permission["grep_app_*"] === "allow")?.[0];
+  // One session of the agent oh-my-openagent allows grep_app's tools, and one of its default agent.
+  run.allowed = Object.entries(run.configured.reference.permissions).find(([, permission]) => permission["grep_app_*"] === "allow")?.[0];
   const client = connect(run.server);
   const stream = client.events();
   run.stream = stream;
   await stream.waitFor((/** @type {any} */ event) => event.type === "server.connected");
   /** @type {Record<string, any[]>} */
   run.requests = {};
-  for (const [key, agent] of [["librarian", run.librarian], ["default", undefined]]) {
+  for (const [key, agent] of [["allowed", run.allowed], ["default", undefined]]) {
     const session = (await client.createSession(agent === undefined ? {} : { agent })).data;
     const before = run.provider.chats().length;
     await client.prompt(session.id, scenario.prompt);
@@ -276,15 +276,15 @@ test("the model is offered every tool of the connected lsp server as a direct to
   assert.doesNotMatch(system, /^- lsp(?: \/\/.*)?$|\btools\.lsp\./m, "Code Mode lists no lsp namespace or tool");
 });
 
-test("oh-my-openagent's rules for MCP tools hold: librarian is offered grep_app's tool and the default agent is not", (t) => {
+test("oh-my-openagent's rules for MCP tools hold: the agent it allows grep_app's tools is offered grep_app's tool and the default agent is not", (t) => {
   const { reference } = run.configured;
   const tool = toolName("grep_app", scenario.stubTool);
-  t.diagnostic(`librarian: ${run.librarian}; default agent: ${reference.default_agent}; tool: ${tool}`);
+  t.diagnostic(`allowed agent: ${run.allowed}; default agent: ${reference.default_agent}; tool: ${tool}`);
   assert.equal(reference.tools["grep_app_*"], false, "oh-my-openagent turns grep_app's tools off for every agent");
-  assert.ok(run.librarian !== undefined && run.librarian !== reference.default_agent, "and on for librarian, which is not the default agent");
-  assert.equal(run.requests.librarian.length, 1);
+  assert.ok(run.allowed !== undefined && run.allowed !== reference.default_agent, "and on for one agent, which is not the default agent");
+  assert.equal(run.requests.allowed.length, 1);
   assert.equal(run.requests.default.length, 1);
-  assert.ok(offered(run.requests.librarian[0]).includes(tool), `librarian is offered ${tool}: ${offered(run.requests.librarian[0]).join(", ")}`);
+  assert.ok(offered(run.requests.allowed[0]).includes(tool), `${run.allowed} is offered ${tool}: ${offered(run.requests.allowed[0]).join(", ")}`);
   assert.ok(!offered(run.requests.default[0]).includes(tool), `the default agent is not offered ${tool}`);
 });
 

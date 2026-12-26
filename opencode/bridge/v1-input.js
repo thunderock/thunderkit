@@ -3,6 +3,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createServer } from "node:http";
 import { createSessionControl, v1Session, withPermission } from "./subagents.js";
+import { v1Variant } from "./names.js";
 
 /** Where oh-my-openagent's own HTTP clients go when no loopback responder can listen: nothing listens there. */
 export const SERVER_URL = "http://127.0.0.1:1";
@@ -311,7 +312,7 @@ export function v1Client(ctx, transcript, log, { todos, sessions = createSession
             mode: agent.mode,
             ...(agent.hidden === true ? { hidden: true } : {}),
             ...(agent.model === undefined ? {} : { model: { providerID: agent.model.providerID, modelID: agent.model.id } }),
-            ...(agent.model?.variant === undefined ? {} : { variant: agent.model.variant }),
+            ...(v1Variant(agent.model?.variant) === undefined ? {} : { variant: v1Variant(agent.model?.variant) }),
           })),
         };
       },
