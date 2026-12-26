@@ -50,7 +50,7 @@ and MCP server still appears once. Remove that entry.
 
 | Surface | Requirement |
 |---|---|
-| The plugin | OpenCode 2 (CI tests 2.6.6) |
+| The plugin | OpenCode 2 (CI tests 2.6.6 and 2.6.7) |
 | The skills' local helpers (resolver, model configuration, preflight, recovery) | Python ≥3.11 |
 | `npx thunderkit` (install, list, deps, peers) | Node ≥18 |
 
@@ -60,6 +60,12 @@ providers once OpenCode lists them, a moment after start; a prompt or one of OMO
 that waits for them (up to 10 seconds). OMO's default agent (Sisyphus) replaces the default agent you
 configured, because OpenCode 2 gives plugins no way to read your agent settings; choose another agent
 per session when you want one.
+
+With the plugin option `{"orchestrator": "slim"}` (the README's
+[Install](README.md#two-choices-of-orchestrator) section shows the entry), Thunderkit registers its
+skills and `thunderkit_status` only, beside the user's own oh-my-opencode-slim, and never loads OMO:
+OMO stays installed as the dependency, and the skills run their Thunderkit-owned procedures in place of
+their OMO handoffs ([Fallback and ownership](#fallback-and-ownership)).
 
 ### OMO's configuration
 
