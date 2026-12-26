@@ -7,11 +7,11 @@
     "deepseek": { "deepseek-flash": { "name": "DeepSeek Flash" } }
   },
   "reference": {
-    "about": "What oh-my-openagent 5.1.164 does on OpenCode 1.19.6 with the same providers, model and sandbox layout and one prompt: the models of the agents whose fallback chains the providers cover in part, once its provider cache exists, and its skill-load toasts per folder.",
+    "about": "What oh-my-openagent 5.1.193 does on OpenCode 1.19.6 with the same providers, model and sandbox layout and one prompt: the models of the agents whose fallback chains the providers cover in part, once its provider cache exists; the agents it does not list there (librarian, which 5.1.193 no longer has); and its skill-load toasts per folder.",
     "models": {
-      "explore": { "providerID": "deepseek", "id": "deepseek-flash", "variant": "max" },
-      "librarian": { "providerID": "deepseek", "id": "deepseek-flash", "variant": "max" }
+      "explore": { "providerID": "deepseek", "id": "deepseek-flash", "variant": "max" }
     },
+    "absent": ["librarian"],
     "skillLoadErrors": {
       "~/.claude/skills": 4,
       "~/.agents/skills": 4,
