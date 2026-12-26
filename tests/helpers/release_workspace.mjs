@@ -86,6 +86,10 @@ export function createFixture(sourceDir = repoRoot) {
   assert.ok(pkg !== null && typeof pkg === "object" && !Array.isArray(pkg));
   writeFileSync(manifest, `${JSON.stringify({ ...pkg, version: "0.1.1" }, null, 2)}\n`);
   git(checkoutDir, ["init", "--quiet", "--initial-branch=master"]);
+  // Git's automatic maintenance, which a commit can start in the background, packs the fixture's loose objects and
+  // writes into its .git while a test compares the checkout's bytes, so the fixture runs without it.
+  git(checkoutDir, ["config", "maintenance.auto", "false"]);
+  git(checkoutDir, ["config", "gc.auto", "0"]);
   git(checkoutDir, ["add", "--", "."]);
   git(checkoutDir, ["commit", "--quiet", "-m", "feat: initial package"]);
   const bin = join(root, "allowed-bin");
