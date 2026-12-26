@@ -5,7 +5,8 @@
 // version_mismatch. The session then calls thunderkit_lock with { consent: true }: the stale lock is replaced by one
 // that records the oh-my-openagent release OpenCode loaded (its version, its gitHead and every file of each skill
 // Thunderkit delegates to), and the resolver with that lock delegates to oh-my-openagent's ulw-plan: neither
-// peer_unlocked nor a provenance mismatch.
+// peer_unlocked nor a provenance mismatch. The skills of that release still name every role the registry gives the
+// skills Thunderkit delegates to (`tools/omo_roles.py`), other than their own sessions.
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -213,4 +214,15 @@ test("tk-plan's resolver with that lock delegates to ulw-plan: neither peer_unlo
   assert.equal(record.target.selector, PLAN.selector);
   assert.equal(record.target.version, pin);
   assert.ok(record.evidence_paths.includes(".thunderkit/peers.lock.json"), JSON.stringify(record.evidence_paths));
+});
+
+test("the release OpenCode loaded still names every role the registry gives a delegated skill, other than its own session", (t) => {
+  const result = spawnSync("python3", ["-B", join(repo, "tools", "omo_roles.py"), run.skillsPackage], { encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  const { version, skills } = JSON.parse(result.stdout);
+  t.diagnostic(`${version}: ${JSON.stringify(skills)}`);
+  assert.equal(version, pin);
+  assert.ok(Object.values(skills).some((roles) => Object.keys(/** @type {object} */ (roles)).length > 0), "the registry gives roles to check");
+  const unnamed = Object.entries(skills).flatMap(([target, roles]) => Object.entries(/** @type {Record<string, boolean>} */ (roles)).filter(([, found]) => !found).map(([role]) => `${target}: ${role}`));
+  assert.deepEqual(unnamed, [], "a role the release no longer names leaves the registry asking for an agent the release lacks");
 });
