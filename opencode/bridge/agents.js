@@ -19,7 +19,37 @@ import { hostConfig, v1Providers } from "./v1-input.js";
 const SETTINGS = { temperature: "temperature", top_p: "topP", maxTokens: "maxTokens", reasoningEffort: "reasoningEffort", textVerbosity: "textVerbosity", thinking: "thinking" };
 
 /** Entry fields the bridge carries over; anything else is reported. */
-const FIELDS = new Set(["name", "model", "variant", "prompt", "description", "mode", "hidden", "color", "steps", "maxSteps", "options", "permission", "tools", "disable", ...Object.keys(SETTINGS)]);
+const FIELDS = new Set(["name", "model", "variant", "reasoning", "prompt", "description", "mode", "hidden", "color", "steps", "maxSteps", "options", "permission", "tools", "disable", ...Object.keys(SETTINGS)]);
+
+/** oh-my-openagent's reasoning levels, lowest first. */
+const REASONING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+/**
+ * An agent's `reasoning` for its model, as oh-my-openagent lowers it when it applies an agent's reasoning to a
+ * prompt: a level the model has as a variant is that variant, `auto` is nothing, any other level is the request's
+ * reasoning effort (`off` as `none`), and a value that is no level is a variant by that name.
+ * @param {string} reasoning @param {readonly string[]} variants the model's variant ids
+ * @returns {{ variant?: string, reasoningEffort?: string }}
+ */
+export function lowerReasoning(reasoning, variants) {
+  const normalized = reasoning.trim().toLowerCase();
+  if (normalized === "") return {};
+  const level = normalized === "none" ? "off" : normalized;
+  if (level !== "auto" && !REASONING_LEVELS.includes(level)) return { variant: normalized };
+  if (variants.includes(level)) return { variant: level };
+  if (level === "auto") return {};
+  return { reasoningEffort: level === "off" ? "none" : level };
+}
+
+/**
+ * The `reasoning` of an entry that names no variant of its own, lowered for the agent's model (`lowerReasoning`).
+ * @param {Entry} entry @param {{ providerID: string, id: string } | undefined} model
+ * @param {(model: string) => readonly string[] | undefined} variantsOf the variant ids of a "provider/model"
+ */
+function entryReasoning(entry, model, variantsOf) {
+  if (typeof entry.reasoning !== "string" || typeof entry.variant === "string" || model === undefined) return {};
+  return lowerReasoning(entry.reasoning, variantsOf(`${model.providerID}/${model.id}`) ?? []);
+}
 
 /**
  * OpenCode 1.x permission configuration as OpenCode 2 rules, in order: on both hosts the last rule matching an
@@ -67,11 +97,13 @@ export function modelRef(model, variant) {
  * Apply oh-my-openagent's configuration to OpenCode's agents as OpenCode 1.x built agents from it: every agent gets
  * the global rules after the rules it has, an entry then updates the agent with its id or creates it (mode `all`
  * unless given) and adds its own rules last, `disable` removes the agent, and the default agent is set when it
- * exists.
+ * exists. An entry's `reasoning` gives the agent's model the variant it lowers to (`lowerReasoning`), as
+ * oh-my-openagent gave it to each of that agent's prompts under OpenCode 1.x.
  * @param {AgentEditor} editor @param {Config} config
+ * @param {(model: string) => readonly string[] | undefined} [variantsOf] the variant ids of a "provider/model"
  * @returns {string | undefined} the default agent that was set
  */
-export function editAgents(editor, config) {
+export function editAgents(editor, config, variantsOf = () => undefined) {
   const global = permissionRules(withTools(config.tools, config.permission));
   // The agents that exist once this edit is done: OpenCode's own, then those the entries create or remove.
   const ids = new Set(editor.list().map((agent) => agent.id));
@@ -91,6 +123,8 @@ export function editAgents(editor, config) {
       }
       if (typeof entry.model === "string") agent.model = modelRef(entry.model, entry.variant);
       else if (typeof entry.variant === "string" && agent.model) agent.model = { ...agent.model, variant: entry.variant };
+      const { variant } = entryReasoning(entry, agent.model, variantsOf);
+      if (variant !== undefined && agent.model) agent.model = { ...agent.model, variant };
       if (entry.name !== undefined) agent.name = entry.name;
       if (entry.prompt !== undefined) agent.system = entry.prompt;
       if (entry.description !== undefined) agent.description = entry.description;
@@ -109,17 +143,21 @@ export function editAgents(editor, config) {
 }
 
 /**
- * Request settings per agent id: the entry's `options` with its typed settings on top.
+ * Request settings per agent id: the entry's `options` with its typed settings on top, and the reasoning effort an
+ * entry's `reasoning` lowers to where its model has no variant of that level (`lowerReasoning`).
  * @param {Config} config
+ * @param {(model: string) => readonly string[] | undefined} [variantsOf] the variant ids of a "provider/model"
  * @returns {Map<string, Record<string, unknown>>}
  */
-export function agentSettings(config) {
+export function agentSettings(config, variantsOf = () => undefined) {
   /** @type {Map<string, Record<string, unknown>>} */
   const settings = new Map();
   for (const [id, entry] of Object.entries(config.agent ?? {})) {
     if (entry.disable === true) continue;
     /** @type {Record<string, unknown>} */
     const options = { ...entry.options };
+    const { reasoningEffort } = entryReasoning(entry, typeof entry.model === "string" ? modelRef(entry.model, undefined) : undefined, variantsOf);
+    if (reasoningEffort !== undefined) options.reasoningEffort = reasoningEffort;
     for (const [field, option] of Object.entries(SETTINGS)) if (entry[field] !== undefined) options[option] = entry[field];
     if (Object.keys(options).length > 0) settings.set(id, options);
   }
@@ -172,19 +210,36 @@ export function mirrorSubagentRules(editor) {
   }
 }
 
+/** @param {unknown} response */
+const dataOf = (response) => /** @type {any} */ (response !== null && typeof response === "object" && "data" in response ? /** @type {any} */ (response).data : response);
+
+/**
+ * The variant ids of each model OpenCode lists, by "provider/model"; none when it lists no models.
+ * @param {{ model?: { list?: () => Promise<unknown> } }} ctx
+ * @returns {Promise<Map<string, string[]>>}
+ */
+export async function modelVariants(ctx) {
+  const models = /** @type {any[]} */ ((ctx.model?.list === undefined ? [] : dataOf(await ctx.model.list())) ?? []);
+  return new Map(models.map((model) => [`${model.providerID}/${model.id}`, (Array.isArray(model.variants) ? model.variants : []).map((/** @type {any} */ variant) => variant?.id).filter((/** @type {unknown} */ id) => typeof id === "string")]));
+}
+
 /**
  * Register oh-my-openagent's agents with OpenCode and report what has no destination. OpenCode runs the edit
  * whenever it builds its agent list, so a missing default agent is reported from there. `replace` applies a later run
- * of the `config` hook: the request settings change in place and OpenCode builds its agents again from it.
- * @param {{ agent: { transform: (edit: (editor: AgentEditor) => void) => Promise<unknown>, reload?: () => Promise<unknown> } }} ctx
+ * of the `config` hook: the request settings change in place and OpenCode builds its agents again from it. An entry's
+ * `reasoning` is lowered against the variants of the models OpenCode lists when the hook's run is applied.
+ * @param {{ agent: { transform: (edit: (editor: AgentEditor) => void) => Promise<unknown>, reload?: () => Promise<unknown> }, model?: { list?: () => Promise<unknown> } }} ctx
  * @param {Config} config the 1.x configuration after oh-my-openagent's `config` hook
  * @param {(message: string) => void} log
  */
 export async function registerAgents(ctx, config, log) {
   let current = config;
+  let variants = await modelVariants(ctx);
+  /** @param {string} model */
+  const variantsOf = (model) => variants.get(model);
   let reported = false;
   await ctx.agent.transform((editor) => {
-    if (editAgents(editor, current) !== undefined || reported) return;
+    if (editAgents(editor, current, variantsOf) !== undefined || reported) return;
     reported = true;
     log(`oh-my-openagent's default agent ${current.default_agent ?? "(none)"} is not an OpenCode agent; OpenCode keeps its own default`);
   });
@@ -192,14 +247,15 @@ export async function registerAgents(ctx, config, log) {
   log(`registered ${ids.length} oh-my-openagent agents (default ${config.default_agent ?? "none"}): ${ids.join(", ")}`);
   const unmapped = unmappedFields(config);
   if (unmapped.length > 0) log(`oh-my-openagent agent fields with no OpenCode 2 destination: ${unmapped.map(([field, count]) => `${field} (${count} agents)`).join(", ")}`);
-  const settings = agentSettings(config);
+  const settings = agentSettings(config, variantsOf);
   return {
     settings,
     /** @param {Config} next */
     replace: async (next) => {
       current = next;
+      variants = await modelVariants(ctx);
       settings.clear();
-      for (const [id, options] of agentSettings(next)) settings.set(id, options);
+      for (const [id, options] of agentSettings(next, variantsOf)) settings.set(id, options);
       await ctx.agent.reload?.();
     },
   };

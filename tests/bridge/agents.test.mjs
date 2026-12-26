@@ -4,7 +4,7 @@
 // rule whose action and resource patterns match decides.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { agentSettings, editAgents, mirrorSubagentRules, modelRef, permissionRules, registerAgents, unmappedFields, withTaskRules, withTools } from "../../opencode/bridge/agents.js";
+import { agentSettings, editAgents, lowerReasoning, mirrorSubagentRules, modelRef, permissionRules, registerAgents, unmappedFields, withTaskRules, withTools } from "../../opencode/bridge/agents.js";
 import { registerSessionHooks } from "../../opencode/bridge/session-hooks.js";
 
 /** @param {string} pattern @param {string} value */
@@ -129,6 +129,39 @@ test("agent settings become request options, and fields with no destination are 
   assert.equal(settings.has("build"), false);
   assert.equal(settings.has("plan"), false);
   assert.deepEqual(unmappedFields(config), [["order", 2]]);
+});
+
+test("an agent's reasoning lowers as oh-my-openagent lowers it: a variant the model has, else the reasoning effort", () => {
+  assert.deepEqual(lowerReasoning("max", ["high", "max"]), { variant: "max" });
+  assert.deepEqual(lowerReasoning(" MAX ", ["max"]), { variant: "max" });
+  assert.deepEqual(lowerReasoning("xhigh", ["high", "max"]), { reasoningEffort: "xhigh" });
+  assert.deepEqual(lowerReasoning("none", []), { reasoningEffort: "none" });
+  assert.deepEqual(lowerReasoning("off", ["off"]), { variant: "off" });
+  assert.deepEqual(lowerReasoning("auto", ["high"]), {});
+  assert.deepEqual(lowerReasoning("thinking", []), { variant: "thinking" });
+  assert.deepEqual(lowerReasoning("", ["max"]), {});
+});
+
+test("an entry's reasoning without a variant of its own gives its agent the variant, or its requests the reasoning effort", () => {
+  const variants = new Map([["azure/claude", ["high", "max"]], ["azure/small", []]]);
+  /** @param {string} model */
+  const variantsOf = (model) => variants.get(model);
+  const reasoning = {
+    agent: {
+      "Sisyphus-Junior": { model: "azure/claude", reasoning: "max" },
+      kept: { model: "azure/claude", variant: "high", reasoning: "max" },
+      effort: { model: "azure/small", reasoning: "high" },
+    },
+  };
+  const { editor, agents } = fakeEditor(native);
+  editAgents(editor, reasoning, variantsOf);
+  assert.deepEqual(agents.get("Sisyphus-Junior").model, { providerID: "azure", id: "claude", variant: "max" });
+  assert.deepEqual(agents.get("kept").model, { providerID: "azure", id: "claude", variant: "high" });
+  assert.deepEqual(agents.get("effort").model, { providerID: "azure", id: "small" });
+  const settings = agentSettings(reasoning, variantsOf);
+  assert.equal(settings.has("Sisyphus-Junior"), false);
+  assert.deepEqual(settings.get("effort"), { reasoningEffort: "high" });
+  assert.deepEqual(unmappedFields(reasoning), []);
 });
 
 test("the context hook applies an agent's settings to that agent's requests only", async () => {
