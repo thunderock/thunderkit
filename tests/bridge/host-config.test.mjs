@@ -5,7 +5,7 @@
 // lists the providers of the user's configuration.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createHold, followHostConfig, holdPrompts } from "../../opencode/bridge/agents.js";
+import { createHold, followHostConfig, holdPrompts, registerAgents } from "../../opencode/bridge/agents.js";
 import { createTranscript } from "../../opencode/bridge/transcript.js";
 import { hostConfig, v1Client, v1Providers } from "../../opencode/bridge/v1-input.js";
 
@@ -227,6 +227,60 @@ test("once OpenCode lists its providers, the config hook runs again with the con
   await new Promise((resolve) => setTimeout(resolve, 50));
   assert.equal(seen.length, 1);
   assert.equal(modelTransforms.length, 1, "the transforms are registered once");
+  await stop();
+});
+
+/** @param {string} pattern @param {string} value */
+const matches = (pattern, value) => new RegExp(`^${pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`, "s").test(value);
+
+/** The effect the rules give an action on any resource: the last matching rule, else ask. @param {any[]} rules @param {string} action */
+const effect = (rules, action) => rules.findLast((rule) => matches(rule.action, action) && matches(rule.resource, "*"))?.effect ?? "ask";
+
+test("an oh-my-openagent agent's own rules come after the global rules OpenCode's configuration adds once the bridge has edited the agents, and the user's own rules for the agent stay last", async () => {
+  const { ctx, push, agentTransforms } = host(rows(), { providerID: "scripted", modelID: "m1" });
+  const omo = { permission: { webfetch: "allow" }, agent: { oracle: { mode: "subagent", permission: { write: "deny", edit: "deny", task: "deny" } } } };
+  const agents = await registerAgents(ctx, structuredClone(omo), () => {});
+  // OpenCode's own configuration transform registers after the plugin's setup: it gives every agent the configuration's
+  // global rules after the rules it has, then an agent the rules the configuration gives it.
+  const global = [{ action: "*", resource: "*", effect: "ask" }];
+  const user = [{ action: "webfetch", resource: "*", effect: "deny" }];
+  agentTransforms.push((/** @type {any} */ editor) => {
+    for (const agent of editor.list()) editor.update(agent.id, (/** @type {any} */ edited) => { edited.permissions.push(...structuredClone(global)); });
+    editor.update("oracle", (/** @type {any} */ edited) => { edited.permissions.push(...structuredClone(user)); });
+  });
+  const { stop } = followHostConfig(ctx, async (config) => { Object.assign(config, structuredClone(omo)); }, agents, () => {});
+  push({ type: "model.updated", data: {} });
+  await until(() => agentTransforms.length === 3, "the bridge registers its agent transform after OpenCode's");
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  // OpenCode builds its agents by running the transforms in the order they were registered.
+  const built = new Map([["build", { id: "build", permissions: [{ action: "*", resource: "*", effect: "allow" }] }], ["general", { id: "general", permissions: [{ action: "*", resource: "*", effect: "allow" }] }]]);
+  const editor = {
+    list: () => [...built.values()],
+    get: (/** @type {string} */ id) => built.get(id),
+    default: () => {},
+    update: (/** @type {string} */ id, /** @type {(agent: any) => void} */ edit) => {
+      const agent = built.get(id) ?? { id, permissions: [{ action: "*", resource: "*", effect: "allow" }] };
+      edit(agent);
+      built.set(id, agent);
+    },
+    remove: (/** @type {string} */ id) => { built.delete(id); },
+  };
+  for (const transform of agentTransforms) transform(editor);
+  const rules = (/** @type {string} */ id) => /** @type {any[]} */ (built.get(id)?.permissions);
+  assert.equal(effect(rules("oracle"), "edit"), "deny", "oracle's own deny beats the global ask");
+  assert.equal(effect(rules("oracle"), "subagent"), "deny");
+  assert.equal(effect(rules("oracle"), "read"), "ask", "the global rule governs what oracle's own rules leave out");
+  assert.deepEqual(rules("oracle").at(-1), user[0], "the user's own rule for oracle keeps the last word");
+  assert.equal(effect(rules("build"), "edit"), "ask", "an agent oh-my-openagent gives no rules of its own keeps the global ask");
+  assert.deepEqual(rules("build").at(-1), global[0]);
+  assert.deepEqual(rules("general").slice(1), rules("build").slice(1));
+  // Built again, the agents come out the same.
+  const before = structuredClone([...built.values()]);
+  built.clear();
+  built.set("build", { id: "build", permissions: [{ action: "*", resource: "*", effect: "allow" }] });
+  built.set("general", { id: "general", permissions: [{ action: "*", resource: "*", effect: "allow" }] });
+  for (const transform of agentTransforms) transform(editor);
+  assert.deepEqual([...built.values()], before);
   await stop();
 });
 
