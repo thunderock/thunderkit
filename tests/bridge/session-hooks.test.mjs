@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { requestMessages, v1Messages } from "../../opencode/bridge/messages.js";
 import { askedFor } from "../../opencode/bridge/model-override.js";
 import { hooksAsked, registerSessionHooks } from "../../opencode/bridge/session-hooks.js";
+import { v1Variant } from "../../opencode/bridge/names.js";
 
 /**
  * A plugin context whose session hooks are kept by name, with a session store, an agent list (the default agent
@@ -161,6 +162,33 @@ test("a variant the hooks leave beside the model applies whenever it differs fro
   assert.deepEqual(after(max, (message) => { message.model = { providerID: "p", modelID: "m2" }; message.variant = "low"; }), { model: { providerID: "p", id: "m2" }, variant: "low" }, "a model the hooks switched to comes with the variant beside it");
   assert.deepEqual(after(max, (message) => { message.model = { providerID: "p", modelID: "m2" }; delete message.variant; }), { model: { providerID: "p", id: "m2" } }, "or without one, when they removed it");
   assert.equal(after(max, (message) => { delete message.model; }), undefined, "hooks that leave no model ask for nothing");
+});
+
+test("a request whose model names no variant runs on the one chat.params gives its agent, and a carried-forward one is resolved again", async () => {
+  const { ctx, hooks } = host();
+  await registerSessionHooks(ctx, new Map(), {
+    "chat.params": async (input) => {
+      if (input.agent === "Sisyphus-Junior" && input.message.variant === undefined && input.message.model.variant === undefined) input.message.variant = "max";
+    },
+  });
+  const junior = { sessionID: "ses_j", agent: "Sisyphus-Junior", kind: "primary", model: { providerID: "p", id: "m1", variant: "default" } };
+  await hooks["experimental.model.resolve"](junior);
+  assert.deepEqual(junior.model, { providerID: "p", id: "m1", variant: "max" });
+  const chosen = { sessionID: "ses_c", agent: "Sisyphus-Junior", kind: "primary", model: { providerID: "p", id: "m1", variant: "high" } };
+  await hooks["experimental.model.resolve"](chosen);
+  assert.deepEqual(chosen.model, { providerID: "p", id: "m1", variant: "high" }, "a variant of the session's own stays");
+  const build = { sessionID: "ses_j", agent: "build", kind: "primary", model: { providerID: "p", id: "m1", variant: "max" } };
+  await hooks["experimental.model.resolve"](build);
+  assert.deepEqual(build.model, { providerID: "p", id: "m1" }, "the variant the bridge gave Sisyphus-Junior is not carried to build");
+  const title = { sessionID: "ses_t", agent: "Sisyphus-Junior", kind: "title", model: { providerID: "p", id: "m1" } };
+  await hooks["experimental.model.resolve"](title);
+  assert.deepEqual(title.model, { providerID: "p", id: "m1" });
+});
+
+test("OpenCode 2's default variant is no variant in the 1.x view", () => {
+  assert.equal(v1Variant("default"), undefined);
+  assert.equal(v1Variant("max"), "max");
+  assert.equal(v1Variant(undefined), undefined);
 });
 
 test("each request takes its agent's settings, then chat.params, the system transform and the messages transform", async () => {

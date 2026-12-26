@@ -11,7 +11,8 @@
 // - `chat.headers` sets the headers of the session's model requests (the model request hook).
 // A hook that throws fails the prompt or request, as it did under OpenCode 1.x.
 import { entriesShape, promptText, requestMessages, v1Messages, v1ModelName, v1Prompt, v1UserModel } from "./messages.js";
-import { askedFor, createModelOverrides } from "./model-override.js";
+import { askedFor, createModelOverrides, sameModel } from "./model-override.js";
+import { v1Variant } from "./names.js";
 
 /** @typedef {import("./messages.js").ModelRef} ModelRef */
 /** @typedef {import("./messages.js").RequestMessage} RequestMessage */
@@ -50,7 +51,7 @@ function modelRef(value) {
   const model = /** @type {any} */ (value);
   const id = typeof model?.id === "string" ? model.id : model?.modelID;
   if (typeof model?.providerID !== "string" || typeof id !== "string") return undefined;
-  return { providerID: model.providerID, id, ...(typeof model.variant === "string" ? { variant: model.variant } : {}) };
+  return { providerID: model.providerID, id, ...(v1Variant(model.variant) === undefined ? {} : { variant: v1Variant(model.variant) }) };
 }
 
 /**
@@ -117,6 +118,25 @@ async function chatParams(hook, context) {
 }
 
 /**
+ * The variant oh-my-openagent gives a request that names none: its `chat.params` writes the variant of the request's
+ * agent (its configured `reasoning` or `variant`, lowered for the model) on the user message it gets, where OpenCode
+ * 1.19.6 had already read the request's variant. The hook runs on a copy of that message and of the request's
+ * settings, so only the variant it names is kept; a hook that fails names none.
+ * @param {V1Hook} hook @param {{ sessionID: string, agent: string, model: ModelRef }} request
+ * @returns {Promise<string | undefined>}
+ */
+export async function agentVariant(hook, request) {
+  const message = { id: "", sessionID: request.sessionID, role: "user", agent: request.agent, model: v1UserModel(request.model) };
+  const input = { sessionID: request.sessionID, agent: request.agent, model: v1Model(request.model), provider: { id: request.model.providerID, info: { id: request.model.providerID } }, message };
+  try {
+    await hook(input, { temperature: undefined, topP: undefined, topK: undefined, options: {} });
+  } catch {
+    return undefined;
+  }
+  return v1Variant(/** @type {{ variant?: unknown }} */ (message).variant);
+}
+
+/**
  * Run `experimental.chat.system.transform` on a request's system parts: the hooks edit one string per part; a part
  * keeps its other fields when its text changes, and a string they add becomes a part of its own.
  * @param {V1Hook} hook @param {Context} context
@@ -180,7 +200,7 @@ export async function registerSessionHooks(ctx, settings, hooks = {}, log = () =
       const agents = /** @type {any[]} */ (dataOf(await ctx.agent?.list()) ?? []);
       const agent = typeof session?.agent === "string" ? session.agent : agents[0]?.id;
       const explicit = modelRef(session?.model);
-      const model = explicit ?? overrides.selection(prompt.sessionID) ?? modelRef(agents.find((entry) => entry.id === agent)?.model) ?? modelRef(dataOf(await ctx.model?.default()));
+      const model = explicit ?? modelRef(overrides.selection(prompt.sessionID)) ?? modelRef(agents.find((entry) => entry.id === agent)?.model) ?? modelRef(dataOf(await ctx.model?.default()));
       const { message: v1Message, parts } = v1Prompt({ sessionID: prompt.sessionID, messageID: prompt.messageID, agent, model, text: prompt.prompt.text });
       const input = { sessionID: prompt.sessionID, agent, messageID: prompt.messageID, ...(model === undefined ? {} : { model: v1ModelName(model) }), ...(model?.variant === undefined ? {} : { variant: model.variant }) };
       const output = { message: v1Message, parts };
@@ -191,6 +211,24 @@ export async function registerSessionHooks(ctx, settings, hooks = {}, log = () =
       overrides.prompt(prompt.sessionID, askedFor(model, hooksAsked(model, output.message)), explicit);
     });
     await ctx.session.hook("experimental.model.resolve", (/** @type {import("./model-override.js").Resolve} */ request) => overrides.resolve(request));
+  }
+  if (params !== undefined) {
+    /** @type {Map<string, ModelRef>} the model with the variant the bridge last gave a session's request for its agent */
+    const given = new Map();
+    // A request whose model names no variant runs on the one oh-my-openagent gives its agent (`agentVariant`). OpenCode 2
+    // carries a resolved model forward to the session's next prompt, so a model that still names the variant the
+    // bridge gave is resolved again from the model without it, for the agent of that request. OpenCode runs this after
+    // the model resolution above, so a variant a prompt's hooks asked for stays.
+    await ctx.session.hook("experimental.model.resolve", async (/** @type {import("./model-override.js").Resolve} */ request) => {
+      if (request.kind === "title") return;
+      const last = given.get(request.sessionID);
+      const base = last !== undefined && sameModel(request.model, last) ? { providerID: request.model.providerID, id: request.model.id } : request.model;
+      given.delete(request.sessionID);
+      if (v1Variant(base.variant) !== undefined) return;
+      const variant = await agentVariant(params, { sessionID: request.sessionID, agent: request.agent, model: base });
+      request.model = variant === undefined ? base : { ...base, variant };
+      if (variant !== undefined) given.set(request.sessionID, request.model);
+    });
   }
   if (headers !== undefined) {
     await ctx.session.hook("model.request", async (/** @type {ModelRequest} */ request) => {

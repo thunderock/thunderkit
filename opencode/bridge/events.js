@@ -9,7 +9,7 @@
 // oh-my-openagent sees it, as OpenCode 1.x stored what it published, and events reach the hook in the order
 // OpenCode 2 published them, without waiting for the hook, as OpenCode 1.x delivered them.
 import { setTimeout as delay } from "node:timers/promises";
-import { v1Args, v1Tool } from "./names.js";
+import { v1Args, v1Tool, v1Variant } from "./names.js";
 import { withPermission } from "./subagents.js";
 
 /** @typedef {import("./transcript.js").V1Event} V1Event */
@@ -50,7 +50,7 @@ const textOf = (content) => (content ?? []).filter((item) => item?.type === "tex
  * the session runs one.
  * @param {{ providerID: string, id: string, variant?: string }} model
  */
-const v1Model = (model) => ({ providerID: model.providerID, modelID: model.id, ...(typeof model.variant === "string" ? { variant: model.variant } : {}) });
+const v1Model = (model) => ({ providerID: model.providerID, modelID: model.id, ...(v1Variant(model.variant) === undefined ? {} : { variant: v1Variant(model.variant) }) });
 
 /**
  * A part id in OpenCode 1.x's form, the same for every event about that part.
@@ -180,7 +180,7 @@ export function createTranslator(location) {
           parentID: session.lastUser,
           modelID: data.model.id,
           providerID: data.model.providerID,
-          ...(typeof data.model.variant === "string" ? { variant: data.model.variant } : {}),
+          ...(v1Variant(data.model.variant) === undefined ? {} : { variant: v1Variant(data.model.variant) }),
           mode: data.agent,
           agent: data.agent,
           path: { cwd: location.directory, root: location.worktree },

@@ -150,7 +150,7 @@ test("an entry's reasoning without a variant of its own gives its agent the vari
     agent: {
       "Sisyphus-Junior": { model: "azure/claude", reasoning: "max" },
       kept: { model: "azure/claude", variant: "high", reasoning: "max" },
-      effort: { model: "azure/small", reasoning: "high" },
+      effort: { model: "azure/small", reasoning: "high", fallback_models: ["azure/claude"] },
     },
   };
   const { editor, agents } = fakeEditor(native);

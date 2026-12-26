@@ -165,14 +165,15 @@ export function agentSettings(config, variantsOf = () => undefined) {
 }
 
 /**
- * Entry fields with no OpenCode 2 destination, with how many agents carry each.
+ * Entry fields with no OpenCode 2 destination, with how many agents carry each. `fallback_models` is not among
+ * them: oh-my-openagent's runtime fallback reads it from its own configuration and walks it through the bridge.
  * @param {Config} config
  */
 export function unmappedFields(config) {
   /** @type {Map<string, number>} */
   const counts = new Map();
   for (const entry of Object.values(config.agent ?? {})) {
-    for (const field of Object.keys(entry)) if (!FIELDS.has(field)) counts.set(field, (counts.get(field) ?? 0) + 1);
+    for (const field of Object.keys(entry)) if (!FIELDS.has(field) && field !== "fallback_models") counts.set(field, (counts.get(field) ?? 0) + 1);
   }
   return [...counts].sort(([a], [b]) => a.localeCompare(b));
 }
