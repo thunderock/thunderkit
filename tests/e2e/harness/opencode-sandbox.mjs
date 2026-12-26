@@ -43,7 +43,7 @@ export function sandboxBase() {
  * The scripted provider's models default to `SCRIPTED_MODELS` (model `m1` with its `high` variant). oh-my-openagent's
  * user configuration is `omo` with `REMOTE_MCP_SERVERS` as its disabled MCP servers unless `omo` lists its own.
  * `config` adds top-level keys to OpenCode's configuration (`policies`, for one).
- * @param {{ plugins: readonly string[], providerUrl: string, registry?: string, omo?: Record<string, unknown>, models?: Record<string, unknown>, config?: Record<string, unknown> }} options
+ * @param {{ plugins: readonly (string | { package: string, options?: unknown })[], providerUrl: string, registry?: string, omo?: Record<string, unknown>, models?: Record<string, unknown>, config?: Record<string, unknown> }} options
  */
 export function createSandbox({ plugins, providerUrl, registry, omo, models = SCRIPTED_MODELS, config = {} }) {
   const root = mkdtempSync(join(sandboxBase(), "opencode-sandbox-"));
