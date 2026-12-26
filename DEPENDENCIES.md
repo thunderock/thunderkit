@@ -127,6 +127,7 @@ OMO's runtime and carries each part of it to OpenCode 2:
 - Every tool the bridge registers is offered to the model directly, outside OpenCode's Code Mode.
 - OMO's own HTTP clients reach a loopback responder of the bridge that answers 404 to every route, so OMO falls back to what the bridge serves in-process; nothing of OMO's calls OpenCode 2's server.
 - Credentials come from OpenCode 2's providers, handed to OMO in memory as OpenCode 1.x did; the bridge never reads `auth.json` and writes no key to OMO's provider cache.
+- OMO's runtime fallback: once its attempts are spent, OpenCode 1.x went on retrying the last model; the bridge stops the session and shows an error naming the models tried (a toast and a server log line), so no model of the chain is asked twice.
 
 ### What the bridge carries
 

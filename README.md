@@ -67,6 +67,10 @@ bridge Thunderkit owns: OMO's agents, tools, skills, commands, hooks and MCP ser
 OpenCode 2 as they did on OpenCode 1.x, with the differences
 [Dependencies](DEPENDENCIES.md#known-differences-from-opencode-1x) lists.
 
+When an agent's whole fallback chain refuses a prompt, Thunderkit ends the turn with an error naming
+the models it tried, instead of leaving OpenCode to retry the last model again and again. Each model
+of the chain is asked once, in order. An agent without fallback models keeps OpenCode's own retry.
+
 Thunderkit owns model choice, lifecycle routing, portable project context, cross-family review,
 and completion gates. A stage skill hands an operation to an OMO skill (tk-plan to OMO's
 `ulw-plan`, for one) only when [`dependencies.json`](skills/references/dependencies.json) declares
