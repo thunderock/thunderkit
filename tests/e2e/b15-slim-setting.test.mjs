@@ -3,13 +3,14 @@
 // through the local registry and, against a sandbox without any plugin:
 // - adds exactly Thunderkit's tk-* skills to the skills OpenCode lists, and exactly its thunderkit_status tool, as a
 //   direct tool, to the tools a prompt's chat request offers;
-// - registers no agent, tool or skill of oh-my-openagent's, never loads it, and a prompt sent without an agent runs
-//   OpenCode's own default agent;
-// - with any other value the plugin fails to load, and OpenCode's log names the option and the value.
+// - registers no agent, tool, skill, command or MCP server of oh-my-openagent's, never loads it (so it writes no log
+//   in the sandbox's temporary directory), and a prompt sent without an agent runs OpenCode's own default agent;
+// - with any other value the plugin fails to load, OpenCode's log names the option and the value, and the server
+//   lists the agents, skills, commands and MCP servers OpenCode lists without any plugin.
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -38,27 +39,40 @@ const pause = (/** @type {number} */ ms) => new Promise((resolve) => setTimeout(
 const entry = (options) => ({ package: `thunderkit@${manifest.version}`, options });
 
 /**
- * What one server offers: its agents, its skills, the tools of a prompt's chat request, and the agent that runs a
- * prompt sent without one.
+ * What one server offers: its agents, skills, commands and MCP servers, the tools of a prompt's chat request, and the
+ * agent that runs a prompt sent without one.
  * @param {any} server
  */
 async function offered(server) {
   const client = connect(server);
   const stream = client.events();
-  await stream.waitFor((/** @type {any} */ event) => event.type === "server.connected");
-  const session = (await client.createSession({})).data;
   const before = run.provider.chats().length;
-  await client.prompt(session.id, PROMPT);
-  const ended = await client.waitIdle(session.id, stream);
-  await stream.close();
+  /** @type {any} */
+  let session;
+  /** @type {any} */
+  let ended;
+  try {
+    await stream.waitFor((/** @type {any} */ event) => event.type === "server.connected");
+    session = (await client.createSession({})).data;
+    await client.prompt(session.id, PROMPT);
+    ended = await client.waitIdle(session.id, stream);
+  } finally {
+    // Closed on every path: a wait that fails leaves no stream open to reject once the server stops.
+    await stream.close();
+  }
   const chat = run.provider.chats().slice(before).find((/** @type {any} */ request) => JSON.stringify(request.body.messages ?? []).includes(PROMPT));
   const tools = (chat?.body.tools ?? []).map((/** @type {any} */ tool) => tool.function?.name ?? tool.name).sort();
   const agent = stream.recorded.find((/** @type {any} */ event) => event.type === "session.step.started" && event.data?.sessionID === session.id)?.data?.agent;
   // Listed once the prompt ran, when OpenCode has loaded every skill it serves.
   const agents = /** @type {any[]} */ ((await client.request("GET", "/api/agent")).data).map((agent) => agent.id).sort();
   const skills = /** @type {any[]} */ ((await client.request("GET", "/api/skill")).data).map((skill) => skill.id).sort();
-  return { agents, skills, tools, agent, ended: ended.type };
+  const commands = /** @type {any[]} */ ((await client.request("GET", "/api/command")).data).map((command) => command.name).sort();
+  const mcp = /** @type {any[]} */ ((await client.request("GET", "/api/mcp")).data).map((server) => server.name).sort();
+  return { agents, skills, commands, mcp, tools, agent, ended: ended.type };
 }
+
+/** Whether oh-my-openagent wrote its log in a sandbox's temporary directory, as it does whenever it loads. @param {any} sandbox */
+const omoLogged = (sandbox) => existsSync(join(sandbox.tmp, "oh-my-opencode.log"));
 
 /** Write the sandbox's OpenCode configuration again with other plugin entries. @param {any} sandbox @param {unknown[]} plugins */
 function setPlugins(sandbox, plugins) {
@@ -83,7 +97,7 @@ before(async () => {
   run.server = await startServer(run.sandbox, { port: base + 2 });
   await waitForLog(run.server.log, SLIM, 600_000);
   await pause(2000);
-  run.slim = { ...(await offered(run.server)), log: run.server.log() };
+  run.slim = { ...(await offered(run.server)), log: run.server.log(), omoLogged: omoLogged(run.sandbox) };
   await run.server.stop();
 
   // The same sandbox, the plugin already installed, with a value the option does not take.
@@ -94,7 +108,7 @@ before(async () => {
   while (!FAILED.test(run.server.log().slice(mark)) && Date.now() < deadline) await pause(500);
   await pause(1000);
   const log = run.server.log().slice(mark);
-  run.unknown = { failed: log.match(FAILED)?.[0], log, agents: /** @type {any[]} */ ((await connect(run.server).request("GET", "/api/agent")).data).map((agent) => agent.id).sort() };
+  run.unknown = { failed: log.match(FAILED)?.[0], log, ...(await offered(run.server)), omoLogged: omoLogged(run.sandbox) };
   await run.server.stop();
 });
 
@@ -133,10 +147,21 @@ test("thunderkit_status is the only tool added, offered directly", (t) => {
   assert.deepEqual(run.slim.tools, [...run.alone.tools, "thunderkit_status"].sort());
 });
 
+test("no command or MCP server is added, and oh-my-openagent writes no log", (t) => {
+  t.diagnostic(`commands: ${run.slim.commands.join(", ")}; MCP servers: ${run.slim.mcp.join(", ") || "none"}`);
+  assert.deepEqual(run.slim.commands, run.alone.commands);
+  assert.deepEqual(run.slim.mcp, run.alone.mcp);
+  assert.equal(run.slim.omoLogged, false, "no oh-my-opencode.log in the sandbox's temporary directory");
+});
+
 test("any other value fails to load the plugin, with a message naming the option and the value", (t) => {
   t.diagnostic(`${run.unknown.failed}`);
   assert.ok(run.unknown.failed, "OpenCode logs that the plugin failed to load");
   assert.match(run.unknown.failed, new RegExp(`thunderkit's \\\\*"orchestrator\\\\*" option is \\\\*"${UNKNOWN}\\\\*"`));
   assert.doesNotMatch(run.unknown.log, /\[thunderkit\] registered/, "Thunderkit registers nothing");
   assert.deepEqual(run.unknown.agents, run.alone.agents);
+  assert.deepEqual(run.unknown.skills, run.alone.skills);
+  assert.deepEqual(run.unknown.commands, run.alone.commands);
+  assert.deepEqual(run.unknown.mcp, run.alone.mcp);
+  assert.equal(run.unknown.omoLogged, false, "no oh-my-opencode.log in the sandbox's temporary directory");
 });
