@@ -23,9 +23,9 @@ class OmoRolesTests(unittest.TestCase):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory(dir=SCRATCH)))
         self.package = self.root / "package"
         self.write("package.json", json.dumps({"name": "omo-core", "version": "9.1.2"}))
-        self.write(f"{SKILLS}/plan/SKILL.md", "Send the Scout to map the code, then ask a Critic.\n")
-        self.write(f"{SKILLS}/plan/references/review.md", "The critic answers once.\n")
-        self.write(f"{SKILLS}/build/SKILL.md", 'Hand each item to a worker; the `acme-gate-reviewer` agent, or a gate reviewer, confirms.\n')
+        self.write(f"{SKILLS}/plan/SKILL.md", 'Send `scout` to map the code, then ask the "Critic" agent.\n')
+        self.write(f"{SKILLS}/plan/references/review.md", "Spawn `critic` once.\n")
+        self.write(f"{SKILLS}/build/SKILL.md", "Hand each item to `acme-worker-<low|high>`; the `acme-gate-reviewer` agent confirms.\n")
         self.roles = {"tk-a": {"root": "planner", "scout": "executors", "critic": "reviewers"},
                       "tk-b": {"root": "executors", "worker": "executors", "gate-reviewer": "reviewers"},
                       "tk-c": {}}
@@ -50,12 +50,13 @@ class OmoRolesTests(unittest.TestCase):
         return subprocess.run([sys.executable, "-B", str(OMO_ROLES), str(self.package), "--manifest", str(self.manifest), *extra],
                               capture_output=True, text=True, timeout=30, check=False)
 
-    def test_a_role_is_named_as_a_word_in_any_case_with_a_prefix_or_more_letters(self) -> None:
-        for role, text in (("worker", "a worker"), ("worker", "Workers run"), ("worker", "worker-low"), ("explore", "explorer"),
-                           ("gate-reviewer", "the acme-gate-reviewer"), ("gate-reviewer", "a gate reviewer"),
-                           ("gate-reviewer", "GATE-REVIEWER")):
+    def test_a_role_is_named_as_an_identifier_with_a_prefix_or_more_after_it_and_not_in_prose(self) -> None:
+        for role, text in (("worker", "use `worker`"), ("worker", 'the "Workers"'), ("worker", "`acme-worker-<low|high>`"),
+                           ("explore", "an `explorer`"), ("explore", 'subagent_type="explore"'), ("explore", "`agents/explore`"),
+                           ("gate-reviewer", "'acme-gate-reviewer'"), ("gate-reviewer", "`GATE-REVIEWER`")):
             self.assertIsNotNone(role_pattern(role).search(text), (role, text))
-        for role, text in (("worker", "coworker"), ("worker", "work"), ("oracle", "oracle_x"), ("gate-reviewer", "gatereviewer")):
+        for role, text in (("worker", "a worker"), ("explore", "Explore-first, then explore a lot"), ("worker", "`coworker`"),
+                           ("oracle", "`oracle_x`"), ("gate-reviewer", "a gate reviewer"), ("gate-reviewer", "`gate reviewer`")):
             self.assertIsNone(role_pattern(role).search(text), (role, text))
 
     def test_lists_each_target_with_its_roles_other_than_root(self) -> None:
@@ -71,11 +72,11 @@ class OmoRolesTests(unittest.TestCase):
         self.assertEqual((result.returncode, json.loads(result.stdout)), (0, {}), result.stderr)
 
     def test_check_reports_a_role_no_file_of_its_skill_names(self) -> None:
-        # Given a role the registry still lists after the release dropped it, and one only another skill names.
+        # Given a role the registry still lists after the release dropped it, and one the skill names only in prose.
         self.roles["tk-a"]["librarian"] = "executors"
         self.roles["tk-a"]["worker"] = "executors"
         self.write_manifest()
-        self.write(f"{SKILLS}/plan/SKILL.md", "Send the scout to map the code.\n")
+        self.write(f"{SKILLS}/plan/SKILL.md", "Send `scout` to map the code; a worker helps.\n")
         result = self.run_tool("--check")
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual(json.loads(result.stdout), {"tk-a omo:plan": ["librarian", "worker"]})

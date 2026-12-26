@@ -5,11 +5,12 @@ Offline and read-only. PACKAGE is the extracted identity package of the OMO pin 
 `npm pack oh-my-opencode@<version>`, or the installed `node_modules/oh-my-opencode`). Each OMO target in the registry
 maps the skill's roles to model binding classes (`native_roles`): `root` is the session the skill runs in, and every
 other role is an agent or a worker the skill hands work to, which a release can drop. A role counts as named when a
-file below the skill's directory carries it as a word, in any case, where a hyphen in the role also matches a space,
-and the word may carry a hyphenated prefix (`lazycodex-gate-reviewer`) or more letters (`explorer`, `workers`).
-Prints {"package", "version", "skills"}, where "skills" maps each target, as "<skill> omo:<selector>", to its
-non-root roles and whether each is named. --check prints the roles no file of their skill names, per target: exit 1
-when any role is unnamed, 2 on invalid input.
+file below the skill's directory writes it as an identifier: inside backticks or quotes, in any case, possibly after
+a hyphenated prefix (`acme-gate-reviewer`) or with more letters or hyphenated parts after it (`explorer`,
+`worker-high`). Prose does not count, so a role that is also an ordinary word (explore, worker) stops being named
+once the skill no longer names it as an agent. Prints {"package", "version", "skills"}, where "skills" maps each
+target, as "<skill> omo:<selector>", to its non-root roles and whether each is named. --check prints the roles no file
+of their skill names, per target: exit 1 when any role is unnamed, 2 on invalid input.
 """
 from __future__ import annotations
 
@@ -57,9 +58,10 @@ def skill_directory(manifest: dict[str, object]) -> tuple[str, str]:
 
 
 def role_pattern(role: str) -> re.Pattern[str]:
-    """Match a role as a word: any case, a hyphen also as a space, a hyphenated prefix and more letters allowed."""
-    words = r"[-\s]".join(re.escape(word) for word in role.split("-"))
-    return re.compile(rf"(?<![A-Za-z0-9_]){words}[A-Za-z]*(?![A-Za-z0-9_])", re.IGNORECASE)
+    """Match a role written as an identifier: inside backticks or quotes, in any case, after a prefix that ends in a
+    hyphen or a slash, and with more letters or hyphenated parts after it."""
+    words = "-".join(re.escape(word) for word in role.split("-"))
+    return re.compile(rf"[`\"'](?:[\w.]+[-/])*{words}[A-Za-z]*(?:-[\w<>|]+)*[`\"']", re.IGNORECASE)
 
 
 def skill_texts(directory: Path) -> list[str]:
