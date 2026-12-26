@@ -377,8 +377,9 @@ const RESUBSCRIBE_MS = 1000;
  * which registers after the plugin's setup, so the bridge registers its transforms on the first of these events: one
  * that reads the default model and one that puts each oh-my-openagent agent's own rules after the global rules
  * OpenCode's configuration gives every agent (`ownRulesLast`, through `agents.order`), then gives every `subagent`
- * rule, the user's among them, to oh-my-openagent's `task` (`mirrorSubagentRules`). Each run gets a fresh configuration; OpenCode then builds its agents again from it
- * (`registerAgents`). A run with the default model and providers of the last one is skipped; a failed run is logged.
+ * rule, the user's among them, to oh-my-openagent's `task` (`mirrorSubagentRules`). Each run gets a fresh
+ * configuration; OpenCode then builds its agents again from it (`registerAgents`). A run with the default model and
+ * providers of the last one is skipped; a failed run is logged.
  * `ready` settles once the hook has run again and OpenCode has built its agents from that run, or that run failed, or
  * following stops; an evaluation that finds nothing new does not settle it (OpenCode can say its providers changed
  * before it lists any model). `createHold` holds the prompts and commands that arrive before it.
