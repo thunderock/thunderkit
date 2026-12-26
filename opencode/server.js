@@ -159,6 +159,7 @@ export default {
       status.plugins(ctx).catch(() => {});
       return async () => {
         await stopEvents();
+        guard.dispose();
         await stopProviderCache();
         await stopHostConfig();
         await omo.dispose();

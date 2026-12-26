@@ -223,3 +223,17 @@ test("the guard passes every event on to oh-my-openagent's hook, and forgets a d
   assert.deepEqual(seen, ["message.updated", "session.status", "message.updated", "session.status", "session.deleted"]);
   assert.deepEqual(run.interrupted, []);
 });
+
+test("a disposed guard ends its waits: no session is stopped once the bridge shuts down", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const run = guarded();
+  run.guard.prompt(SESSION);
+  refuse(run.guard, "scripted/m1");
+  await fallBack(run, "backup/b1");
+  refuse(run.guard, "backup/b1");
+  run.guard.dispose();
+  t.mock.timers.tick(10_000);
+  await settle();
+  assert.deepEqual(run.interrupted, []);
+  assert.deepEqual(run.shown, []);
+});

@@ -166,6 +166,13 @@ export function createFallbackGuard({ interrupt, show, log, leadMs = LEAD_MS }) 
       }
       return call(input);
     },
+    /** Ends every session's wait and forgets every turn: the bridge is shutting down. */
+    dispose: () => {
+      for (const turn of turns.values()) disarm(turn);
+      turns.clear();
+      models.clear();
+      expected.clear();
+    },
   };
 }
 
