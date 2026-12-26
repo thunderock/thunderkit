@@ -3,7 +3,7 @@
     "deepseek": { "deepseek-flash": { "name": "DeepSeek Flash" } }
   },
   "reference": {
-    "about": "oh-my-openagent 5.1.193 on OpenCode 1.19.6 with the same providers, `model: scripted/m1`, no agent models in its configuration and the same sandbox layout, at a warm start (its provider cache exists): each agent's model and variant as OpenCode 1.x's `/agent` listed them; null means no model. Hephaestus was not listed, and librarian, which 5.1.193 no longer has, neither.",
+    "about": "Recorded with oh-my-openagent 5.1.193 on OpenCode 1.19.6, with the same providers, `model: scripted/m1`, no agent models in its configuration and the same sandbox layout, at a warm start (its provider cache exists): each agent's model and variant as OpenCode 1.x's `/agent` listed them; null means no model. Hephaestus was not listed, and librarian, which 5.1.193 no longer has, neither.",
     "models": {
       "Sisyphus - ultraworker": { "providerID": "scripted", "id": "m1" },
       "Prometheus - Plan Builder": null,

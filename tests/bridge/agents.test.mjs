@@ -48,7 +48,7 @@ const config = {
     sisyphus: { name: "Sisyphus - ultraworker", mode: "primary", hidden: true, model: "vendor/large-model", prompt: "SISYPHUS PROMPT", order: 1 },
     oracle: { mode: "subagent", model: "vendor/reasoning-model", variant: "xhigh", prompt: "ORACLE PROMPT", temperature: 0.1, reasoningEffort: "xhigh", textVerbosity: "high", permission: { write: "deny", edit: "deny", apply_patch: "deny", task: "deny" } },
     "multimodal-looker": { mode: "subagent", prompt: "LOOKER PROMPT", permission: { "*": "deny", read: "allow" } },
-    librarian: { mode: "subagent", prompt: "LIBRARIAN PROMPT", permission: { "grep_app_*": "allow" } },
+    explore: { mode: "subagent", prompt: "EXPLORE PROMPT", permission: { "grep_app_*": "allow" } },
     junior: { prompt: "JUNIOR PROMPT", top_p: 0.9, thinking: { type: "enabled", budgetTokens: 32000 }, options: { store: false }, steps: 7 },
     build: { mode: "subagent", hidden: true },
     plan: { disable: true },
@@ -108,7 +108,7 @@ test("permissions keep OpenCode 1.x precedence: defaults, then the global rules,
   assert.equal(effect(rules("Sisyphus - ultraworker"), "task_create"), "allow");
   assert.equal(effect(rules("general"), "subagent"), "deny", "the global rules reach agents oh-my-openagent does not configure");
   assert.equal(effect(rules("general"), "grep_app_search"), "deny", "the tools map disables by wildcard");
-  assert.equal(effect(rules("librarian"), "grep_app_search"), "allow");
+  assert.equal(effect(rules("explore"), "grep_app_search"), "allow");
   assert.equal(effect(rules("multimodal-looker"), "edit"), "deny");
   assert.equal(effect(rules("multimodal-looker"), "read"), "allow");
   assert.equal(effect(rules("build"), "subagent"), "deny");
