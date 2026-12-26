@@ -173,9 +173,10 @@ use only for your own internal business purposes or for non-commercial or person
 [Dependencies](DEPENDENCIES.md#license) before installing.
 
 The plugin entry loads all 22 skills and oh-my-openagent, Thunderkit's single runtime dependency,
-pinned to the release Thunderkit tested. List only `thunderkit` in OpenCode's `plugins`; OMO comes
-with it. OpenCode updates a `thunderkit@latest` entry on startup and every 24 hours, and Thunderkit
-follows OMO's npm `latest` with tested patch releases
+pinned to the release Thunderkit tested. OMO comes with it: do not list `oh-my-openagent` or
+`oh-my-opencode` beside `thunderkit` in OpenCode's `plugins` (Slim, a plugin of your own, is listed
+with the option below). OpenCode updates a `thunderkit@latest` entry on startup and every 24 hours,
+and Thunderkit follows OMO's npm `latest` with tested patch releases
 ([updates](DEPENDENCIES.md#staying-on-oh-my-openagents-latest)).
 
 **Requirements:** OpenCode 2 (CI tests 2.6.6 and 2.6.7). The skills' local resolver, model and recovery

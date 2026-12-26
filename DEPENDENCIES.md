@@ -43,10 +43,11 @@ opencode plugin add thunderkit@latest
 npx thunderkit install
 ```
 
-OpenCode's configuration then lists `"plugins": ["thunderkit@latest"]`. List only `thunderkit`: OMO
-comes with it. With `oh-my-openagent` listed as well, OMO's own OpenCode 2 entry loads beside the
-bridge without its runtime; `thunderkit_status` warns about it, and every agent, tool, command, skill
-and MCP server still appears once. Remove that entry.
+OpenCode's configuration then lists `"plugins": ["thunderkit@latest"]`. OMO comes with it: do not
+list `oh-my-openagent` or `oh-my-opencode` beside `thunderkit` (oh-my-opencode-slim, the user's own
+plugin, may be listed with the `orchestrator` option below). With `oh-my-openagent` listed as well,
+OMO's own OpenCode 2 entry loads beside the bridge without its runtime; `thunderkit_status` warns about
+it, and every agent, tool, command, skill and MCP server still appears once. Remove that entry.
 
 | Surface | Requirement |
 |---|---|
