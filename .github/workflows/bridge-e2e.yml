@@ -10,6 +10,11 @@ jobs:
   e2e:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    # The release the OMO follow job pins first, then OpenCode's npm latest, which users get.
+    strategy:
+      fail-fast: false
+      matrix:
+        opencode: ["2.6.6", "2.6.7"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -28,14 +33,16 @@ jobs:
           cd "$RUNNER_TEMP"
           npm install --prefix "$prefix" --ignore-scripts --no-audit --no-fund --package-lock=false npm@11.19.1
           printf '%s\n' "$prefix/node_modules/.bin" >> "$GITHUB_PATH"
-      - name: Install OpenCode 2.6.6
+      - name: Install OpenCode ${{ matrix.opencode }}
         run: |
           umask 077
           prefix="$(mktemp -d "$RUNNER_TEMP/opencode.XXXXXX")"
           cd "$RUNNER_TEMP"
-          npm install --prefix "$prefix" --ignore-scripts --no-audit --no-fund --package-lock=false @opencode/cli-linux-x64@2.6.6
+          npm install --prefix "$prefix" --ignore-scripts --no-audit --no-fund --package-lock=false "@opencode/cli-linux-x64@$OPENCODE_VERSION"
           binary="$prefix/node_modules/@opencode/cli-linux-x64/bin/opencode"
           "$binary" --version
           printf 'OPENCODE2_BIN=%s\n' "$binary" >> "$GITHUB_ENV"
+        env:
+          OPENCODE_VERSION: ${{ matrix.opencode }}
       - name: Bridge end-to-end tests
         run: make e2e
