@@ -44,7 +44,7 @@ export const baseModel = (model) => model.replace(/\([^()]*\)\s*$/, "").trim();
  *   log: (message: string) => void,
  *   leadMs?: number,
  *   floorMs?: number,
- *   chainOf?: (agent: string) => Chain | undefined,
+ *   chainOf?: (agent: string, session: { child: boolean }) => Chain | undefined,
  *   walk?: (sessionID: string, step: { agent: string, model: string }) => Promise<unknown>,
  * }} options `interrupt` stops a session's run, `show` shows the error to the user; `chainOf` gives the chain the
  * bridge walks for an agent oh-my-openagent's runtime fallback does not name, `walk` stops a session's run and prompts
@@ -61,6 +61,8 @@ export function createFallbackGuard({ interrupt, show, log, leadMs = LEAD_MS, fl
   const expected = new Set();
   /** @type {Set<string>} sessions running a compaction */
   const compacting = new Set();
+  /** @type {Set<string>} delegated sessions: those with a parent session */
+  const children = new Set();
   /** @param {Turn | undefined} turn */
   const disarm = (turn) => {
     if (turn?.timer === undefined) return;
@@ -170,6 +172,10 @@ export function createFallbackGuard({ interrupt, show, log, leadMs = LEAD_MS, fl
     }
     const sessionID = properties.sessionID ?? properties.info?.id;
     if (typeof sessionID !== "string") return;
+    if (event.type === "session.created" || event.type === "session.updated") {
+      if (typeof properties.info?.parentID === "string" && properties.info.parentID !== "") children.add(sessionID);
+      return;
+    }
     // A compaction's own request runs on the session's model; a refusal of it keeps OpenCode's own retry.
     if (event.type === "session.compaction.started") {
       compacting.add(sessionID);
@@ -193,6 +199,7 @@ export function createFallbackGuard({ interrupt, show, log, leadMs = LEAD_MS, fl
       agents.delete(sessionID);
       expected.delete(sessionID);
       compacting.delete(sessionID);
+      children.delete(sessionID);
       return;
     }
     if (event.type !== "session.status" || properties.status?.type !== "retry") return;
@@ -209,7 +216,7 @@ export function createFallbackGuard({ interrupt, show, log, leadMs = LEAD_MS, fl
     // chain its configuration gives the agent.
     if (turn.bridge === undefined && !turn.walking && chainOf !== undefined && walk !== undefined) {
       const agent = agents.get(sessionID);
-      const chain = agent === undefined ? undefined : chainOf(agent);
+      const chain = agent === undefined ? undefined : chainOf(agent, { child: children.has(sessionID) });
       if (agent !== undefined && chain !== undefined) turn.bridge = { agent, fallbacks: chain.fallbacks, attempts: chain.attempts, prompted: 0 };
     }
     if (turn.bridge !== undefined) {
@@ -263,6 +270,7 @@ export function createFallbackGuard({ interrupt, show, log, leadMs = LEAD_MS, fl
       agents.clear();
       expected.clear();
       compacting.clear();
+      children.clear();
     },
   };
 }

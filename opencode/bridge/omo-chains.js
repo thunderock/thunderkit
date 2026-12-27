@@ -212,7 +212,7 @@ function profileName(env) {
 /**
  * oh-my-openagent's configuration as a chain reads it, with the reason when it reads none.
  * @param {string} cwd @param {Record<string, string | undefined>} env
- * @returns {{ config?: { agents: Record<string, any>, categories: Record<string, any>, runtime_fallback: { enabled: boolean, max_fallback_attempts: number }, disabled_providers: string[] }, files: string[], skipped?: string }}
+ * @returns {{ config?: { agents: Record<string, any>, categories: Record<string, any>, runtime_fallback: { enabled: boolean, max_fallback_attempts: number }, disabled_providers: string[], allowed_providers: boolean }, files: string[], skipped?: string }}
  */
 export function readChainConfig(cwd, env) {
   const agentDir = AGENT_DIR_ENV.find((name) => env[name]?.trim());
@@ -254,9 +254,12 @@ export function readChainConfig(cwd, env) {
   }
   const fallback = merged.runtime_fallback;
   const runtime = isRecord(fallback) ? { ...RUNTIME_FALLBACK, ...fallback } : { ...RUNTIME_FALLBACK };
+  // oh-my-openagent keeps a delegated session's chain to the providers `task.allowedProviders` allows, from any level.
+  const allows = (/** @type {Record<string, any>} */ config) => isRecord(config.task) && Object.hasOwn(config.task, "allowedProviders");
+  const allowedProviders = layers.some((layer) => [layer.config, block(layer.config), pick(layer.config), block(pick(layer.config))].some(allows));
   return {
     files: layers.map((layer) => layer.path),
-    config: { agents: merged.agents ?? {}, categories: merged.categories ?? {}, runtime_fallback: { enabled: runtime.enabled === true, max_fallback_attempts: Number(runtime.max_fallback_attempts) || RUNTIME_FALLBACK.max_fallback_attempts }, disabled_providers: merged.disabled_providers ?? [] },
+    config: { agents: merged.agents ?? {}, categories: merged.categories ?? {}, runtime_fallback: { enabled: runtime.enabled === true, max_fallback_attempts: Number(runtime.max_fallback_attempts) || RUNTIME_FALLBACK.max_fallback_attempts }, disabled_providers: merged.disabled_providers ?? [], allowed_providers: allowedProviders },
   };
 }
 
@@ -310,12 +313,19 @@ export function createChains(directory, env, log) {
   const noted = new Set();
   return {
     /**
-     * @param {string} agent
+     * @param {string} agent @param {{ child?: boolean }} [session] whether the session is a delegated one
      * @returns {{ fallbacks: string[], attempts: number } | undefined}
      */
-    chainOf: (agent) => {
+    chainOf: (agent, { child = false } = {}) => {
       const config = read.config;
       if (config === undefined || !config.runtime_fallback.enabled || omoFallbackAgent(agent) !== undefined) return undefined;
+      if (child && config.allowed_providers) {
+        if (!noted.has(`child:${agent}`)) {
+          noted.add(`child:${agent}`);
+          log(`${agent}'s delegated sessions keep OpenCode's own retry: task.allowedProviders is set, which oh-my-openagent applies to a delegated session's chain`);
+        }
+        return undefined;
+      }
       const chain = chainOf(config, agent);
       if (chain.skipped !== undefined && !noted.has(agent)) {
         noted.add(agent);

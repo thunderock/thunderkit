@@ -139,6 +139,45 @@ test("the bridge walks only agents oh-my-openagent's runtime fallback does not n
   const off = configured(t, { user: { "[opencode]": { agents: { "file-executor": CHAIN } } } });
   assert.equal(createChains(off.work, off.env, () => {}).chainOf("file-executor"), undefined);
   assert.deepEqual(logged, []);
+  assert.deepEqual(chains.chainOf("file-executor", { child: true }), { fallbacks: ["backup/b1", "scripted/m2", "backup/b2"], attempts: 3 }, "a delegated session walks while no provider list applies");
+});
+
+test("with task.allowedProviders at any level, a delegated session of an agent the bridge walks keeps OpenCode's own retry", (t) => {
+  for (const user of [
+    { task: { allowedProviders: ["backup"] }, "[opencode]": { runtime_fallback: RUNTIME, agents: { "file-executor": CHAIN } } },
+    { "[opencode]": { task: { allowedProviders: [] }, runtime_fallback: RUNTIME, agents: { "file-executor": CHAIN } } },
+  ]) {
+    const dirs = configured(t, { user });
+    /** @type {string[]} */ const logged = [];
+    const chains = createChains(dirs.work, dirs.env, (message) => logged.push(message));
+    assert.deepEqual(chains.chainOf("file-executor"), { fallbacks: ["backup/b1", "scripted/m2", "backup/b2"], attempts: 3 });
+    assert.equal(chains.chainOf("file-executor", { child: true }), undefined);
+    assert.equal(chains.chainOf("file-executor", { child: true }), undefined);
+    assert.deepEqual(logged, ["file-executor's delegated sessions keep OpenCode's own retry: task.allowedProviders is set, which oh-my-openagent applies to a delegated session's chain"]);
+  }
+});
+
+test("the guard tells the chain whether a session is delegated: a session created with a parent is", async () => {
+  /** @type {{ agent: string, child: boolean }[]} */ const asked = [];
+  const guard = createFallbackGuard({
+    interrupt: async () => {},
+    show: async () => {},
+    log: () => {},
+    chainOf: (agent, { child }) => {
+      asked.push({ agent, child });
+      return undefined;
+    },
+    walk: async () => {},
+  });
+  guard.event(step("scripted/m1"));
+  guard.event(retry);
+  guard.event({ type: "session.idle", properties: { sessionID: SESSION } });
+  guard.event({ type: "session.created", properties: { info: { id: "ses_child", parentID: SESSION } } });
+  const childStep = JSON.parse(JSON.stringify(step("scripted/m1")).replaceAll(SESSION, "ses_child"));
+  guard.event(childStep);
+  guard.event({ ...retry, properties: { ...retry.properties, sessionID: "ses_child" } });
+  await settle();
+  assert.deepEqual(asked, [{ agent: "file-executor", child: false }, { agent: "file-executor", child: true }]);
 });
 
 /** The 1.x event of a step on a model by the session's agent. @param {string} model @param {{ completed?: boolean }} [end] */
