@@ -1,6 +1,6 @@
 {
-  "omo": "5.1.196",
-  "gitHead": "f9e5e517b6a9e09311cedd3a5987c4b10f4c45da",
+  "omo": "5.1.198",
+  "gitHead": "7e8b3e62facb6b21b885c079f7fb96ca935bb33e",
   "surfaces": {
     "hooks": {
       "chat.headers": "bridged",
