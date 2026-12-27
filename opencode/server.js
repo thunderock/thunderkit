@@ -28,6 +28,7 @@ import { createFallbackGuard } from "./bridge/fallback-guard.js";
 import { loadOmo } from "./bridge/load-omo.js";
 import { registerLockTool } from "./bridge/lock.js";
 import { registerMcpServers } from "./bridge/mcp.js";
+import { createChains, walkTo } from "./bridge/omo-chains.js";
 import { registerOmoSkills } from "./bridge/omo-skills.js";
 import { registerProviderCache } from "./bridge/provider-cache.js";
 import { registerSessionHooks } from "./bridge/session-hooks.js";
@@ -84,13 +85,20 @@ export default {
       const toasts = await registerToasts(ctx, say);
       // Once oh-my-openagent's runtime fallback has walked its chain, OpenCode's own retry would ask the last model
       // again and again: the guard ends that turn with an error naming the models tried (`bridge/fallback-guard.js`).
-      // It sees oh-my-openagent's prompts on a named model before they go.
+      // It sees oh-my-openagent's prompts on a named model before they go. For an agent that runtime fallback does not
+      // name, the guard walks the chain oh-my-openagent's configuration gives it (`bridge/omo-chains.js`).
+      const chains = createChains(ctx.location.directory, process.env, say);
+      /** @type {{ promptAsync: (input: any) => Promise<any> }} */
+      const prompts = { promptAsync: async () => ({}) };
       const guard = createFallbackGuard({
         interrupt: (sessionID) => ctx.session.interrupt({ sessionID }),
         show: (message) => toasts.showToast({ body: { title: "Runtime fallback", message, variant: "error" } }),
         log: say,
+        chainOf: chains.chainOf,
+        walk: (sessionID, step) => walkTo(ctx, transcript, prompts, sessionID, step),
       });
       const guarded = { ...sessions, promptAsync: guard.sending(sessions.promptAsync), prompt: guard.sending(sessions.prompt) };
+      prompts.promptAsync = guarded.promptAsync;
       // oh-my-openagent's tmux panes would show child sessions through OpenCode 1.x's `opencode attach`, which OpenCode
       // 2 lacks: it loads without the pane it would split, so it opens none.
       const quiet = { active: false };

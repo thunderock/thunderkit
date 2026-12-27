@@ -15,6 +15,11 @@
 // end of the session's run (its idle) ends the wait, and ends the turn when a model answered after its last refusal,
 // so oh-my-openagent's next prompt on a named model (its todo continuation, a subagent's next task) starts a new one. A
 // session whose agent has no fallback never walks and keeps OpenCode's retry of its one model.
+// oh-my-openagent's runtime fallback walks only the agents it names (`omo-chains.js`); for a session of any other agent
+// whose chain its configuration gives (`chainOf`), the guard walks that chain itself on the session's refusals: it
+// stops the refused run and prompts the session again on the next model of the chain no refusal of the turn named,
+// with the turn's last user message and the session's agent (`walk`), as oh-my-openagent's walk does, within the
+// configuration's attempts; once none is left, the turn ends the same way.
 
 /** How long before OpenCode's retry is due the guard stops a session whose walk got no next prompt. */
 export const LEAD_MS = 250;
@@ -22,7 +27,12 @@ export const LEAD_MS = 250;
 /** How long after a refusal during a walk OpenCode's retry is due at the soonest. */
 export const RETRY_FLOOR_MS = 2_000;
 
-/** @typedef {{ refused: string[], walking: boolean, answered?: boolean, timer?: ReturnType<typeof setTimeout> }} Turn */
+/** @typedef {{ fallbacks: string[], attempts: number }} Chain a chain the bridge walks: the models after the agent's, and how many it may prompt */
+/** @typedef {{ agent: string, fallbacks: string[], attempts: number, prompted: number, from?: string }} BridgeWalk */
+/** @typedef {{ refused: string[], walking: boolean, answered?: boolean, timer?: ReturnType<typeof setTimeout>, bridge?: BridgeWalk }} Turn */
+
+/** A chain entry's model without its variant: `provider/model` of `provider/model(variant)`. @param {string} model */
+export const baseModel = (model) => model.replace(/\([^()]*\)\s*$/, "").trim();
 
 /**
  * The guard: `sending` wraps oh-my-openagent's prompt calls, `prompt` takes each prompt OpenCode runs, `retry` each
@@ -34,15 +44,25 @@ export const RETRY_FLOOR_MS = 2_000;
  *   log: (message: string) => void,
  *   leadMs?: number,
  *   floorMs?: number,
- * }} options `interrupt` stops a session's run, `show` shows the error to the user
+ *   chainOf?: (agent: string, session: { child: boolean }) => Chain | undefined,
+ *   walk?: (sessionID: string, step: { agent: string, model: string }) => Promise<unknown>,
+ * }} options `interrupt` stops a session's run, `show` shows the error to the user; `chainOf` gives the chain the
+ * bridge walks for an agent oh-my-openagent's runtime fallback does not name, `walk` stops a session's run and prompts
+ * it again on a model
  */
-export function createFallbackGuard({ interrupt, show, log, leadMs = LEAD_MS, floorMs = RETRY_FLOOR_MS }) {
+export function createFallbackGuard({ interrupt, show, log, leadMs = LEAD_MS, floorMs = RETRY_FLOOR_MS, chainOf, walk }) {
   /** @type {Map<string, Turn>} each session's turn */
   const turns = new Map();
   /** @type {Map<string, string>} the model of each session's latest step, "provider/model" */
   const models = new Map();
+  /** @type {Map<string, string>} the agent of each session's latest step */
+  const agents = new Map();
   /** @type {Set<string>} sessions whose next prompt is oh-my-openagent's fallback prompt */
   const expected = new Set();
+  /** @type {Set<string>} sessions running a compaction */
+  const compacting = new Set();
+  /** @type {Set<string>} delegated sessions: those with a parent session */
+  const children = new Set();
   /** @param {Turn | undefined} turn */
   const disarm = (turn) => {
     if (turn?.timer === undefined) return;
@@ -95,6 +115,33 @@ export function createFallbackGuard({ interrupt, show, log, leadMs = LEAD_MS, fl
     turns.delete(sessionID);
   };
   /**
+   * The bridge's walk after a refusal: the next model of the chain no refusal of the turn named, while attempts are
+   * left; else the turn ends. Each refusal is acted on once.
+   * @param {string} sessionID @param {Turn} turn
+   */
+  const step = async (sessionID, turn) => {
+    const bridge = /** @type {BridgeWalk} */ (turn.bridge);
+    const from = turn.refused.at(-1);
+    if (bridge.from === from) return;
+    bridge.from = from;
+    const next = bridge.fallbacks.find((model) => !turn.refused.includes(baseModel(model)));
+    if (next === undefined || bridge.prompted >= bridge.attempts) {
+      await stop(sessionID, turn, next === undefined ? "no model of the chain is left" : `its ${bridge.attempts} attempts are spent`);
+      return;
+    }
+    bridge.prompted += 1;
+    turn.walking = true;
+    // The step's prompt continues the turn.
+    expected.add(sessionID);
+    log(`session ${sessionID}: ${from} refused; ${bridge.agent}'s chain goes on with ${next} (oh-my-openagent's runtime fallback does not name ${bridge.agent})`);
+    try {
+      await /** @type {NonNullable<typeof walk>} */ (walk)(sessionID, { agent: bridge.agent, model: next });
+    } catch (error) {
+      log(`session ${sessionID} could not be prompted on ${next}: ${error instanceof Error ? error.message : String(error)}`);
+      await stop(sessionID, turn, `the prompt on ${next} failed`);
+    }
+  };
+  /**
    * OpenCode deciding on its own retry of a session's refused request (OpenCode 2's `retry` hook). During a walk a
    * retry due sooner than `floorMs` is put off to `floorMs`; any other decision stays OpenCode's.
    * @param {{ sessionID?: unknown, decision?: { retry: boolean, delay?: number } }} retry
@@ -115,6 +162,8 @@ export function createFallbackGuard({ interrupt, show, log, leadMs = LEAD_MS, fl
       const info = properties.info;
       if (info?.role === "assistant" && typeof info.sessionID === "string" && typeof info.providerID === "string" && typeof info.modelID === "string") {
         models.set(info.sessionID, `${info.providerID}/${info.modelID}`);
+        const agent = typeof info.agent === "string" ? info.agent : info.mode;
+        if (typeof agent === "string") agents.set(info.sessionID, agent);
         // A step that completed without an error: its model answered the turn.
         const turn = turns.get(info.sessionID);
         if (turn !== undefined && info.time?.completed !== undefined && info.error === undefined) turn.answered = true;
@@ -123,7 +172,21 @@ export function createFallbackGuard({ interrupt, show, log, leadMs = LEAD_MS, fl
     }
     const sessionID = properties.sessionID ?? properties.info?.id;
     if (typeof sessionID !== "string") return;
+    if (event.type === "session.created" || event.type === "session.updated") {
+      if (typeof properties.info?.parentID === "string" && properties.info.parentID !== "") children.add(sessionID);
+      return;
+    }
+    // A compaction's own request runs on the session's model; a refusal of it keeps OpenCode's own retry.
+    if (event.type === "session.compaction.started") {
+      compacting.add(sessionID);
+      return;
+    }
+    if (event.type === "session.compacted" || event.type === "session.compaction.failed") {
+      compacting.delete(sessionID);
+      return;
+    }
     if (event.type === "session.idle") {
+      compacting.delete(sessionID);
       const turn = turns.get(sessionID);
       disarm(turn);
       if (turn?.answered === true) turns.delete(sessionID);
@@ -133,10 +196,14 @@ export function createFallbackGuard({ interrupt, show, log, leadMs = LEAD_MS, fl
       disarm(turns.get(sessionID));
       turns.delete(sessionID);
       models.delete(sessionID);
+      agents.delete(sessionID);
       expected.delete(sessionID);
+      compacting.delete(sessionID);
+      children.delete(sessionID);
       return;
     }
     if (event.type !== "session.status" || properties.status?.type !== "retry") return;
+    if (compacting.has(sessionID)) return;
     let turn = turns.get(sessionID);
     if (turn === undefined) {
       turn = { refused: [], walking: false };
@@ -145,6 +212,17 @@ export function createFallbackGuard({ interrupt, show, log, leadMs = LEAD_MS, fl
     turn.answered = false;
     const model = models.get(sessionID) ?? "an unknown model";
     if (turn.refused.at(-1) !== model) turn.refused.push(model);
+    // The first refusal of a turn whose agent oh-my-openagent's runtime fallback does not name: the bridge walks the
+    // chain its configuration gives the agent.
+    if (turn.bridge === undefined && !turn.walking && chainOf !== undefined && walk !== undefined) {
+      const agent = agents.get(sessionID);
+      const chain = agent === undefined ? undefined : chainOf(agent, { child: children.has(sessionID) });
+      if (agent !== undefined && chain !== undefined) turn.bridge = { agent, fallbacks: chain.fallbacks, attempts: chain.attempts, prompted: 0 };
+    }
+    if (turn.bridge !== undefined) {
+      void step(sessionID, turn);
+      return;
+    }
     if (!turn.walking) return;
     const next = properties.status.next;
     if (typeof next !== "number") {
@@ -189,7 +267,10 @@ export function createFallbackGuard({ interrupt, show, log, leadMs = LEAD_MS, fl
       for (const turn of turns.values()) disarm(turn);
       turns.clear();
       models.clear();
+      agents.clear();
       expected.clear();
+      compacting.clear();
+      children.clear();
     },
   };
 }
