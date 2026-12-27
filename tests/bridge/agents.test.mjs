@@ -4,7 +4,7 @@
 // rule whose action and resource patterns match decides.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { agentSettings, editAgents, lowerReasoning, mirrorSubagentRules, modelRef, permissionRules, registerAgents, unmappedFields, withTaskRules, withTools } from "../../opencode/bridge/agents.js";
+import { agentSettings, editAgents, lowerReasoning, mirrorSubagentRules, modelRef, ownRulesLast, permissionRules, registerAgents, unmappedFields, withTaskRules, withTools } from "../../opencode/bridge/agents.js";
 import { registerSessionHooks } from "../../opencode/bridge/session-hooks.js";
 
 /** @param {string} pattern @param {string} value */
@@ -283,4 +283,26 @@ test("every subagent rule is followed by the same rule for task, at its place, a
   assert.equal(effect(agents.get("build")?.permissions ?? [], "task"), "deny");
   assert.equal(effect(agents.get("general")?.permissions ?? [], "task"), "allow");
   assert.equal(effect(agents.get("oracle")?.permissions ?? [], "task"), "deny", "oh-my-openagent's own task rules keep their effect");
+});
+
+/** The rules OpenCode 2's browser plugin denies every agent once the rules of its configuration are in. */
+const browserRules = [{ action: "browser", resource: "*", effect: "deny" }, { action: "skill", resource: "browser", effect: "deny" }];
+
+test("an oh-my-openagent agent's own rules come after the global rules of OpenCode's configuration and before the browser rules OpenCode denies every agent; with no global rule nothing moves", () => {
+  const omo = { agent: { sisyphus: { mode: "primary", permission: { "*": "allow" } }, oracle: { mode: "subagent", permission: { edit: "deny" } } } };
+  for (const global of [[{ action: "*", resource: "*", effect: "ask" }], []]) {
+    const { editor, agents } = fakeEditor(native);
+    editAgents(editor, omo);
+    const edited = new Map(editor.list().map((agent) => [agent.id, agent.permissions.length]));
+    // OpenCode's configuration transform, then its browser plugin's, both after the bridge's edit.
+    for (const agent of editor.list()) editor.update(agent.id, (/** @type {any} */ built) => { built.permissions.push(...structuredClone(global), ...structuredClone(browserRules)); });
+    const before = structuredClone([...agents.values()]);
+    ownRulesLast(editor, omo, edited);
+    const sisyphus = agents.get("sisyphus")?.permissions ?? [];
+    assert.deepEqual(sisyphus.slice(-2), browserRules, "the browser rules keep the last word");
+    assert.equal(effect(sisyphus, "browser"), "deny");
+    assert.equal(effect(sisyphus, "skill", "browser"), "deny");
+    if (global.length === 0) assert.deepEqual([...agents.values()], before, "with no global rule nothing moves");
+    else assert.equal(effect(agents.get("oracle")?.permissions ?? [], "edit"), "deny", "oracle's own deny beats the global ask");
+  }
 });

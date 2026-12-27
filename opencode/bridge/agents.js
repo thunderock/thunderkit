@@ -152,6 +152,13 @@ export function editAgents(editor, config, variantsOf = () => undefined, given =
 const sameRule = (rule, other) => rule !== undefined && rule.action === other.action && rule.resource === other.resource && rule.effect === other.effect;
 
 /**
+ * The rules OpenCode 2's browser plugin denies every agent once the rules of its configuration are in (its own check
+ * lifts them per session): they follow the global rules on every agent without being among them.
+ * @type {readonly Rule[]}
+ */
+const BROWSER_RULES = [{ action: "browser", resource: "*", effect: "deny" }, { action: "skill", resource: "browser", effect: "deny" }];
+
+/**
  * Put each oh-my-openagent entry's own rules after the global rules of OpenCode's configuration, as OpenCode 1.x
  * ordered them. OpenCode 2's configuration transform runs after the bridge's edit (`editAgents`, which adds an entry's
  * rules last) and gives every agent the configuration's global `permissions` after the rules it has, then the rules
@@ -173,6 +180,9 @@ export function ownRulesLast(editor, config, edited) {
     while (count < global && count < rules.length && sameRule(rules[count], added[0][count])) count += 1;
     global = count;
   }
+  // Where no agent has rules of its own in the configuration, the browser rules agree too: they stay out of the run.
+  const tail = global - BROWSER_RULES.length;
+  if (tail >= 0 && BROWSER_RULES.every((rule, index) => sameRule(added[0][tail + index], rule))) global = tail;
   if (global === 0) return;
   for (const [id, entry] of Object.entries(config.agent ?? {})) {
     const end = edited.get(id);
