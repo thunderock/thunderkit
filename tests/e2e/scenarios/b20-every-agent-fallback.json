@@ -31,5 +31,6 @@
     { "kind": "agent file, primary", "agent": "file-primary" }
   ],
   "parent": "sisyphus",
-  "children": ["file-executor", "config-runner"]
+  "children": ["file-executor", "config-runner"],
+  "internal": ["compaction", "title", "summary"]
 }

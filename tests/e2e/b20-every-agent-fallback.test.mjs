@@ -19,6 +19,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { omoFallbackAgent } from "../../opencode/bridge/omo-chains.js";
 import { createSandbox, startServer, waitForLog } from "./harness/opencode-sandbox.mjs";
 import { startRegistry } from "./harness/registry.mjs";
 import { startScriptedProvider } from "./harness/scripted-provider.mjs";
@@ -49,40 +50,50 @@ const pause = (/** @type {number} */ ms) => new Promise((resolve) => setTimeout(
 
 /** A session's prompt for an agent; its requests carry the marker. @param {string} agent */
 const markerOf = (agent) => `KIND:${agent}:`;
+/** A session's prompt for an agent while every model refuses; its requests carry the marker. @param {string} agent */
+const spentMarkerOf = (agent) => `SPENT:${agent}:`;
 /** A child's task prompt; its requests carry the marker. @param {string} agent */
 const childMarkerOf = (agent) => `CHILD:${agent}:`;
 /** A parent's prompt asking for a child of `agent`. @param {string} agent */
 const parentMarkerOf = (agent) => `PARENT:${agent}:`;
 
 /**
- * The scripted models: a parent delegates its child through the task tool and answers once the tool returned; any
- * other request is refused on a refused model of the current phase and answered otherwise.
+ * The scripted models: a parent delegates its child through the task tool once and answers with the tool's result
+ * once its conversation holds one; any other request is refused on a refused model of the current phase and answered
+ * otherwise.
  * @param {any} request
  */
 function reply(request) {
   const body = request.body;
-  const tail = body?.messages?.at(-1);
+  const messages = /** @type {any[]} */ (body?.messages ?? []);
   const users = usersOf(body);
   const parent = scenario.children.find((/** @type {string} */ child) => users.includes(parentMarkerOf(child)) && !users.includes(childMarkerOf(child)));
   if (parent !== undefined) {
-    if (tail?.role === "tool") return { text: `Parent done: ${textOf(tail.content).slice(0, 200)}` };
+    // The roles closing each parent request, to show where the task tool's result sits.
+    run.parentTails.push(messages.slice(-2).map((message) => message.role));
+    const result = messages.findLast((message) => message.role === "tool");
+    if (result !== undefined) return { text: `Parent done: ${textOf(result.content).slice(0, 200)}` };
     return { tool: "task", input: { subagent_type: parent, run_in_background: false, load_skills: [], description: `Delegate to ${parent}`, prompt: `${childMarkerOf(parent)} answer with whichever model can.` } };
   }
   const refused = run.refuseAll === true ? true : scenario.refused.includes(modelOf(request));
   return refused ? { error: scenario.refusal } : { text: scenario.answer };
 }
 
+/** The chat requests whose user messages carry one of `markers`. @param {string[]} markers */
+const chatsOf = (markers) => run.provider.chats().filter((/** @type {any} */ request) => markers.some((marker) => usersOf(request.body).includes(marker)));
+
 /**
- * Whether a session became quiet: not active, with no chat request for `quietMs`, within `timeoutMs`.
- * @param {string} sessionID @param {number} quietMs @param {number} timeoutMs
+ * Whether a session became quiet: not active, with no chat request carrying one of `markers` for `quietMs`, within
+ * `timeoutMs`. Only the phase's own requests count, so another session's late retry cannot hold the phase open.
+ * @param {string} sessionID @param {string[]} markers @param {number} quietMs @param {number} timeoutMs
  */
-async function quiet(sessionID, quietMs, timeoutMs) {
+async function quiet(sessionID, markers, quietMs, timeoutMs) {
   const deadline = Date.now() + timeoutMs;
   let count = -1;
   let since = Date.now();
   while (Date.now() < deadline) {
     const active = JSON.stringify(await run.client.request("GET", "/api/session/active")).includes(sessionID);
-    const chats = run.provider.chats().length;
+    const chats = chatsOf(markers).length;
     if (active || chats !== count) {
       count = chats;
       since = Date.now();
@@ -100,17 +111,19 @@ const ends = (sessionID, mark) =>
 const askedSince = (from, marker) => run.provider.chats().slice(from).filter((/** @type {any} */ request) => usersOf(request.body).includes(marker)).map(modelOf);
 
 /**
- * One prompt to a new session of `agent`, followed until it is quiet: what the providers were asked and how it ended.
- * @param {string} agent @param {string} text @param {string} marker @param {{ quietMs: number, timeoutMs: number }} wait
+ * One prompt to a new session of `agent`, followed until it and the requests carrying `markers` are quiet: what the
+ * providers were asked for `marker` and how it ended.
+ * @param {string} agent @param {string} text @param {string} marker @param {string[]} markers
+ * @param {{ quietMs: number, timeoutMs: number }} wait
  */
-async function promptOnce(agent, text, marker, wait) {
+async function promptOnce(agent, text, marker, markers, wait) {
   const session = (await run.client.createSession({ agent })).data;
   const first = run.provider.chats().length;
   const mark = run.stream.recorded.length;
   const logFrom = run.server.log().length;
   await pause(600);
   await run.client.prompt(session.id, text);
-  const settled = await quiet(session.id, wait.quietMs, wait.timeoutMs);
+  const settled = await quiet(session.id, markers, wait.quietMs, wait.timeoutMs);
   if (!settled) await run.client.request("POST", `/api/session/${encodeURIComponent(session.id)}/abort`).catch(() => {});
   return {
     id: session.id,
@@ -128,6 +141,7 @@ async function promptOnce(agent, text, marker, wait) {
 const agentFile = (fields, name) => `---\n${Object.entries(fields).map(([key, value]) => `${key}: ${value}`).join("\n")}\n---\n\nYou are ${name}. Do what the prompt asks.\n`;
 
 before(async () => {
+  run.parentTails = [];
   run.scratch = mkdtempSync(join(process.env.THUNDERKIT_E2E_TMPDIR ?? tmpdir(), "b20-every-agent-fallback-"));
   run.provider = await startScriptedProvider({ port: base, reply });
   const packed = JSON.parse(execFileSync("npm", ["pack", "--json", "--ignore-scripts", "--pack-destination", run.scratch], { cwd: repo, encoding: "utf8" }));
@@ -155,18 +169,22 @@ before(async () => {
   run.stream = run.client.events();
   await run.stream.waitFor((/** @type {any} */ event) => event.type === "server.connected");
   run.agents = /** @type {any[]} */ ((await run.client.request("GET", "/api/agent")).data);
-  run.registered = (run.server.log().match(REGISTERED)?.[1] ?? "").split(", ").filter(Boolean);
+  // Every agent the bridge registered for oh-my-openagent across its configuration passes (the later pass adds some).
+  run.registered = [...new Set([...run.server.log().matchAll(new RegExp(REGISTERED.source, "gm"))].flatMap((match) => match[1].split(", ").filter(Boolean)))];
   run.walks = {};
-  for (const { agent } of scenario.kinds) run.walks[agent] = await promptOnce(agent, `${markerOf(agent)} answer with whichever model can.`, markerOf(agent), { quietMs: 8_000, timeoutMs: 45_000 });
+  for (const { agent } of scenario.kinds) run.walks[agent] = await promptOnce(agent, `${markerOf(agent)} answer with whichever model can.`, markerOf(agent), [markerOf(agent)], { quietMs: 8_000, timeoutMs: 45_000 });
   run.children = {};
   for (const child of scenario.children) {
-    const parent = await promptOnce(scenario.parent, `${parentMarkerOf(child)} delegate this to ${child}.`, childMarkerOf(child), { quietMs: 8_000, timeoutMs: 60_000 });
-    const answered = run.stream.recorded.some((/** @type {any} */ event) => JSON.stringify(event).includes("Parent done:") && JSON.stringify(event).includes(scenario.answer));
-    run.children[child] = { ...parent, answered };
+    const mark = run.stream.recorded.length;
+    const parent = await promptOnce(scenario.parent, `${parentMarkerOf(child)} delegate this to ${child}.`, childMarkerOf(child), [parentMarkerOf(child), childMarkerOf(child)], { quietMs: 8_000, timeoutMs: 60_000 });
+    const answered = run.stream.recorded.slice(mark).some((/** @type {any} */ event) => JSON.stringify(event).includes("Parent done:") && JSON.stringify(event).includes(scenario.answer));
+    const parents = chatsOf([parentMarkerOf(child)]).filter((/** @type {any} */ request) => !usersOf(request.body).includes(childMarkerOf(child))).length;
+    const delegations = (await run.client.request("GET", `/api/session/${encodeURIComponent(parent.id)}/children`).catch(() => ({ data: undefined }))).data;
+    run.children[child] = { ...parent, answered, parents, delegations: Array.isArray(delegations) ? delegations.length : null };
   }
   run.refuseAll = true;
   run.spent = {};
-  for (const { agent } of scenario.kinds) run.spent[agent] = await promptOnce(agent, `${markerOf(agent)} answer with whichever model can.`, markerOf(agent), { quietMs: 15_000, timeoutMs: 60_000 });
+  for (const { agent } of scenario.kinds) run.spent[agent] = await promptOnce(agent, `${spentMarkerOf(agent)} answer with whichever model can.`, spentMarkerOf(agent), [spentMarkerOf(agent)], { quietMs: 15_000, timeoutMs: 60_000 });
   await run.stream.close();
 });
 
@@ -202,20 +220,36 @@ for (const { kind, agent } of scenario.kinds) {
 for (const child of scenario.children) {
   test(`a ${child} child spawned through the task tool walks its chain and its parent gets the answer`, (t) => {
     const parent = run.children[child];
-    t.diagnostic(`parent settled ${parent.settled}; parent executions ${JSON.stringify(parent.ends)}; child models asked ${JSON.stringify(parent.asked.slice(0, 40))} (${parent.asked.length} requests); answered ${parent.answered}`);
+    t.diagnostic(`parent settled ${parent.settled}; parent executions ${JSON.stringify(parent.ends)}; parent requests ${parent.parents}; child sessions ${parent.delegations}; child models asked ${JSON.stringify(parent.asked.slice(0, 40))} (${parent.asked.length} requests); answered ${parent.answered}; parent request tails ${JSON.stringify(run.parentTails.slice(0, 12))}`);
     assert.deepEqual(parent.asked, scenario.walked);
     assert.equal(parent.settled, true);
     assert.equal(parent.answered, true);
   });
 }
 
-test("every agent OpenCode lists is of a kind these tests or b16 cover", (t) => {
-  const listed = run.agents.map((/** @type {any} */ agent) => agent.id);
+test("every agent OpenCode lists is walked by oh-my-openagent or the bridge, of a kind a walk test prompts", (t) => {
   t.diagnostic(`listed ${JSON.stringify(run.agents.map((/** @type {any} */ agent) => ({ id: agent.id, mode: agent.mode, hidden: agent.hidden })))}; registered by the bridge ${JSON.stringify(run.registered)}`);
   const files = new Set(Object.keys(scenario.fileAgents));
   const configured = new Set(Object.keys(scenario.configAgents));
   const builtins = new Set(scenario.kinds.filter((/** @type {any} */ kind) => kind.kind === "OpenCode built-in").map((/** @type {any} */ kind) => kind.agent));
-  const omo = new Set(run.registered);
-  const uncovered = listed.filter((/** @type {string} */ id) => !files.has(id) && !configured.has(id) && !builtins.has(id) && !omo.has(id));
-  assert.deepEqual(uncovered, []);
+  const internal = new Set(scenario.internal);
+  /** @type {Record<string, string>} */
+  const kinds = {};
+  for (const agent of run.agents) {
+    const id = agent.id;
+    // OpenCode's own hidden agents (compaction, title, summary) run no turn of a user's prompt: no chain applies.
+    if (internal.has(id) && agent.hidden === true) kinds[id] = "OpenCode internal";
+    // The agents oh-my-openagent's runtime fallback names walk by it: the built-ins here, its own agents in b16.
+    else if (omoFallbackAgent(id) !== undefined && builtins.has(id)) kinds[id] = "OpenCode built-in, walked by oh-my-openagent";
+    else if (omoFallbackAgent(id) !== undefined && !files.has(id) && !configured.has(id)) kinds[id] = "oh-my-openagent agent, walked by oh-my-openagent";
+    // Every other agent walks by the bridge: the configuration's agents entries and agent files, prompted here.
+    else if (omoFallbackAgent(id) === undefined && configured.has(id)) kinds[id] = "configuration agents entry, walked by the bridge";
+    else if (omoFallbackAgent(id) === undefined && files.has(id)) kinds[id] = "agent file, walked by the bridge";
+  }
+  t.diagnostic(`kinds ${JSON.stringify(kinds)}`);
+  const uncovered = run.agents.map((/** @type {any} */ agent) => agent.id).filter((/** @type {string} */ id) => kinds[id] === undefined);
+  assert.deepEqual(uncovered, [], "an agent OpenCode lists is of a kind no walk test covers");
+  const prompted = new Set(scenario.kinds.map((/** @type {any} */ kind) => kind.agent));
+  const bridgeWalked = Object.entries(kinds).filter(([, kind]) => kind.endsWith("walked by the bridge")).map(([id]) => id);
+  assert.deepEqual(bridgeWalked.filter((id) => !prompted.has(id)), [], "every agent the bridge walks is prompted by a walk test");
 });
