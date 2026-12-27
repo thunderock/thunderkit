@@ -8,29 +8,35 @@
 // prompted the session on a named model after a refusal, since the last prompt of anyone else, which starts a new
 // turn). A refusal during a walk waits for oh-my-openagent's next prompt until just before OpenCode's retry is due;
 // when none comes, or the retry's time is unknown, the guard stops the session and shows an error naming the models
-// tried. A prompt of oh-my-openagent's on a model that already refused in the turn is not sent: the guard ends the
-// turn the same way, so no model is asked twice. The end of the session's run (its idle) ends the wait, and ends the
-// turn when a model answered after its last refusal, so oh-my-openagent's next prompt on a named model (its todo
-// continuation, a subagent's next task) starts a new one. A session whose agent has no fallback never walks and keeps
-// OpenCode's retry of its one model.
+// tried. OpenCode's retry of a refusal during a walk is due no sooner than `RETRY_FLOOR_MS` (OpenCode 2's `retry` hook;
+// a provider's `retry-after-ms` or `retry-after` header can ask for one at once), so oh-my-openagent has time to prompt
+// the next model and the guard to stop the session first when none comes. A prompt of oh-my-openagent's on a model
+// that already refused in the turn is not sent: the guard ends the turn the same way, so no model is asked twice. The
+// end of the session's run (its idle) ends the wait, and ends the turn when a model answered after its last refusal,
+// so oh-my-openagent's next prompt on a named model (its todo continuation, a subagent's next task) starts a new one. A
+// session whose agent has no fallback never walks and keeps OpenCode's retry of its one model.
 
 /** How long before OpenCode's retry is due the guard stops a session whose walk got no next prompt. */
 export const LEAD_MS = 250;
 
+/** How long after a refusal during a walk OpenCode's retry is due at the soonest. */
+export const RETRY_FLOOR_MS = 2_000;
+
 /** @typedef {{ refused: string[], walking: boolean, answered?: boolean, timer?: ReturnType<typeof setTimeout> }} Turn */
 
 /**
- * The guard: `sending` wraps oh-my-openagent's prompt calls, `prompt` takes each prompt OpenCode runs, `event` each
- * OpenCode 1.x event the bridge gives oh-my-openagent, and `events` wraps oh-my-openagent's `event` hook so the guard
- * sees each event first.
+ * The guard: `sending` wraps oh-my-openagent's prompt calls, `prompt` takes each prompt OpenCode runs, `retry` each
+ * retry OpenCode decides on, `event` each OpenCode 1.x event the bridge gives oh-my-openagent, and `events` wraps
+ * oh-my-openagent's `event` hook so the guard sees each event first.
  * @param {{
  *   interrupt: (sessionID: string) => Promise<unknown>,
  *   show: (message: string) => Promise<unknown>,
  *   log: (message: string) => void,
  *   leadMs?: number,
+ *   floorMs?: number,
  * }} options `interrupt` stops a session's run, `show` shows the error to the user
  */
-export function createFallbackGuard({ interrupt, show, log, leadMs = LEAD_MS }) {
+export function createFallbackGuard({ interrupt, show, log, leadMs = LEAD_MS, floorMs = RETRY_FLOOR_MS }) {
   /** @type {Map<string, Turn>} each session's turn */
   const turns = new Map();
   /** @type {Map<string, string>} the model of each session's latest step, "provider/model" */
@@ -89,6 +95,17 @@ export function createFallbackGuard({ interrupt, show, log, leadMs = LEAD_MS }) 
     turns.delete(sessionID);
   };
   /**
+   * OpenCode deciding on its own retry of a session's refused request (OpenCode 2's `retry` hook). During a walk a
+   * retry due sooner than `floorMs` is put off to `floorMs`; any other decision stays OpenCode's.
+   * @param {{ sessionID?: unknown, decision?: { retry: boolean, delay?: number } }} retry
+   */
+  const retry = (retry) => {
+    const decision = retry?.decision;
+    if (typeof retry?.sessionID !== "string" || decision?.retry !== true || turns.get(retry.sessionID)?.walking !== true) return;
+    if (typeof decision.delay === "number" && decision.delay >= floorMs) return;
+    retry.decision = { ...decision, delay: floorMs };
+  };
+  /**
    * An OpenCode 1.x event on its way to oh-my-openagent.
    * @param {{ type: string, properties?: Record<string, any> }} event
    */
@@ -140,6 +157,7 @@ export function createFallbackGuard({ interrupt, show, log, leadMs = LEAD_MS }) 
   };
   return {
     prompt,
+    retry,
     event,
     fallback,
     /**

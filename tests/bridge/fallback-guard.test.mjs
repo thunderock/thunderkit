@@ -237,3 +237,58 @@ test("a disposed guard ends its waits: no session is stopped once the bridge shu
   assert.deepEqual(run.interrupted, []);
   assert.deepEqual(run.shown, []);
 });
+
+/**
+ * A model refuses and OpenCode decides on its retry, due `delay` on as the provider asked (`retry-after-ms`), after the
+ * guard's `retry` hook. @param {ReturnType<typeof guarded>} run @param {string} model @param {number} delay
+ * @returns {number} how long from now the retry is due
+ */
+const refuseAt = (run, model, delay) => {
+  run.guard.event(step(model));
+  const decided = { sessionID: SESSION, attempt: 1, decision: { retry: true, delay } };
+  run.guard.retry(decided);
+  const due = /** @type {number} */ (decided.decision.delay);
+  run.guard.event(retry(due));
+  return due;
+};
+
+test("a refusal during a walk whose provider asks a retry at once still waits for oh-my-openagent's next prompt", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const run = guarded();
+  run.guard.prompt(SESSION);
+  assert.equal(refuseAt(run, "scripted/m1", 0), 0, "the head's refusal keeps OpenCode's retry: oh-my-openagent may not fall back");
+  for (const model of ["backup/b1", "scripted/m2"]) {
+    await fallBack(run, model);
+    assert.equal(refuseAt(run, model, 0), 2_000, `OpenCode's retry of ${model} is put off`);
+    // oh-my-openagent stops the session before it prompts the next model.
+    t.mock.timers.tick(50);
+    await settle();
+    assert.deepEqual(run.interrupted, [], `the walk goes on after ${model} refuses`);
+  }
+  await fallBack(run, "backup/b2");
+  const due = refuseAt(run, "backup/b2", 50);
+  t.mock.timers.tick(due - 100);
+  await settle();
+  assert.deepEqual(run.sent, ["backup/b1", "scripted/m2", "backup/b2"]);
+  assert.deepEqual(run.interrupted, [SESSION], "the spent walk ends before OpenCode's retry asks backup/b2 again");
+  assert.deepEqual(run.shown, ["oh-my-openagent's runtime fallback is spent: tried scripted/m1, backup/b1, scripted/m2, backup/b2; none answered"]);
+});
+
+test("OpenCode's retry stays its own outside a walk, and when it is due late enough or not made", () => {
+  const run = guarded();
+  run.guard.prompt(SESSION);
+  /** @param {{ retry: boolean, delay?: number }} decision */
+  const decide = (decision) => {
+    const decided = { sessionID: SESSION, decision };
+    run.guard.retry(decided);
+    return decided.decision;
+  };
+  assert.deepEqual(decide({ retry: true, delay: 0 }), { retry: true, delay: 0 }, "no turn");
+  run.guard.event(step("scripted/m1"));
+  run.guard.event(retry(2_000));
+  assert.deepEqual(decide({ retry: true, delay: 10 }), { retry: true, delay: 10 }, "a refusal without a walk");
+  run.guard.fallback(SESSION, "backup/b1");
+  assert.deepEqual(decide({ retry: true, delay: 5_000 }), { retry: true, delay: 5_000 });
+  assert.deepEqual(decide({ retry: false }), { retry: false });
+  assert.deepEqual(decide({ retry: true }), { retry: true, delay: 2_000 }, "a retry without a delay during a walk");
+});

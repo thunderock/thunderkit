@@ -123,8 +123,9 @@ export default {
         await holdPrompts(ctx, hold);
       }
       // oh-my-openagent's fallback prompt continues its session's walk down the chain; any other prompt starts a new
-      // turn.
+      // turn. OpenCode's retry of a refusal during a walk leaves oh-my-openagent time to prompt the next model.
       await ctx.session.hook("prompt", (/** @type {{ sessionID: string }} */ prompt) => guard.prompt(prompt.sessionID));
+      await ctx.session.hook("retry", (/** @type {{ sessionID: string, decision: { retry: boolean, delay?: number } }} */ retry) => guard.retry(retry));
       // A prompt's system prompt joins its session's requests before oh-my-openagent's request hooks see them.
       await registerPromptSystems(ctx, sessions);
       await registerSessionHooks(ctx, agents.settings, omo.hooks, say);
