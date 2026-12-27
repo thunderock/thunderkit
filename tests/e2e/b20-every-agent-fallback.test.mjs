@@ -145,6 +145,8 @@ before(async () => {
   run.scratch = mkdtempSync(join(process.env.THUNDERKIT_E2E_TMPDIR ?? tmpdir(), "b20-every-agent-fallback-"));
   run.provider = await startScriptedProvider({ port: base, reply });
   const packed = JSON.parse(execFileSync("npm", ["pack", "--json", "--ignore-scripts", "--pack-destination", run.scratch], { cwd: repo, encoding: "utf8" }));
+  // npm can exit 0 with an error object instead of the packed tarball.
+  assert.ok(Array.isArray(packed) && typeof packed[0]?.filename === "string", `npm pack gave no tarball: ${JSON.stringify(packed).slice(0, 400)}`);
   run.registry = await startRegistry({ port: base + 1, packages: [{ manifest, tarball: join(run.scratch, packed[0].filename) }] });
   const origin = run.provider.url.replace(/\/v1$/, "");
   /** @type {Record<string, unknown>} */
