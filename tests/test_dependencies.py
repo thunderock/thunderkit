@@ -28,7 +28,7 @@ ROOT: Final = Path(__file__).resolve().parents[1]
 MANIFEST: Final = ROOT / "skills/references/dependencies.json"
 SKILLS: Final = "packages/shared-skills/skills"
 OMO_REQUIRES: Final = ROOT / "tools/omo_requires.py"
-# Tool requirements of the skills oh-my-opencode 5.1.164 ships, derived by tools/omo_requires.py from the pinned
+# Tool requirements of the skills the pinned oh-my-opencode release ships, derived by tools/omo_requires.py from the pinned
 # package: tool:skill loads the skill, the others are the OMO tools its SKILL.md or its references/ files name.
 OMO_TOOL_REQUIREMENTS: Final = {
     "ulw-research": frozenset({"tool:skill", "tool:background_output", "tool:call_omo_agent", "tool:task"}),

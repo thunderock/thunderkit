@@ -20,9 +20,9 @@ export const SCRIPTED_MODELS = { m1: { name: "m1", variants: [{ id: "high", body
  */
 /**
  * A reply: text, one call of a tool with its input, a stall, or an error response (the HTTP status and the message an
- * OpenAI-compatible endpoint sends); `delayMs` holds the answer back that long. `usage` sets the token counts the
- * reply reports (by default 3 prompt and 2 completion tokens).
- * @typedef {{ text?: string, tool?: string, input?: unknown, stall?: boolean, error?: { status: number, message: string }, delayMs?: number, usage?: { prompt_tokens: number, completion_tokens: number } }} Reply
+ * OpenAI-compatible endpoint sends, with any response headers it adds, such as `retry-after-ms`); `delayMs` holds the
+ * answer back that long. `usage` sets the token counts the reply reports (by default 3 prompt and 2 completion tokens).
+ * @typedef {{ text?: string, tool?: string, input?: unknown, stall?: boolean, error?: { status: number, message: string, headers?: Record<string, string> }, delayMs?: number, usage?: { prompt_tokens: number, completion_tokens: number } }} Reply
  */
 
 /** @param {any} body */
@@ -104,7 +104,7 @@ export async function startScriptedProvider({ port, replies, reply = replies ? s
       if (typeof answer.delayMs === "number" && answer.delayMs > 0) await new Promise((resolve) => setTimeout(resolve, answer.delayMs));
       if (answer.error !== undefined) {
         const payload = JSON.stringify({ error: { message: answer.error.message, type: "invalid_request_error", code: null } });
-        res.writeHead(answer.error.status, { "content-type": "application/json", "content-length": Buffer.byteLength(payload) });
+        res.writeHead(answer.error.status, { ...answer.error.headers, "content-type": "application/json", "content-length": Buffer.byteLength(payload) });
         res.end(payload);
         return;
       }

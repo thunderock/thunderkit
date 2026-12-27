@@ -3,12 +3,14 @@
 // OpenCode 1.x surfaces. `mapping.json` gives each surface a state (`STATES`), a reason for each one it does not carry
 // fully and the known differences from OpenCode 1.x. A surface the release has and the mapping does not name is
 // unmapped: the server log and the status tool report it, it is never dropped silently. The status tool
-// (`thunderkit_status`) answers that with warnings (oh-my-openagent listed as a plugin beside Thunderkit, unmapped
-// surfaces) and what the bridge logged that a user needs to know (MCP servers, the loopback responder, prompts not
-// sent, replaced tools and commands, skills); asked for its `tools` section, it lists every tool OpenCode serves with
-// digests of its definition. OpenCode cuts a tool result at about 25 KB, so each answer stays well within that. It also
-// says whether oh-my-openagent's npm `latest` is the release Thunderkit pins (`follow`), read from npm when the tool
-// runs and never waited for beyond a few seconds.
+// (`thunderkit_status`) answers that with warnings (oh-my-openagent listed as a plugin beside Thunderkit, or
+// oh-my-opencode-slim listed without the `orchestrator` option so that both orchestrators load, each of which the
+// server log also shows once, when OpenCode has loaded its plugins; unmapped surfaces) and what the bridge logged that
+// a user needs to know (MCP servers, the loopback responder, prompts not sent, replaced tools and commands, skills);
+// asked for its `tools` section, it lists every tool OpenCode serves with digests of its definition. OpenCode cuts a
+// tool result at about 25 KB, so each answer stays well within that. It also says whether oh-my-openagent's npm
+// `latest` is the release Thunderkit pins (`follow`), read from npm when the tool runs and never waited for beyond a
+// few seconds.
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -101,6 +103,16 @@ export function listedOmo(plugins) {
     .map((plugin) => ({ id: plugin.id ?? null, source: plugin.source?.target ?? plugin.source?.path ?? plugin.source?.type ?? null, version: plugin.source?.version ?? null, state: plugin.state?.status ?? null }));
 }
 
+/**
+ * Entries of OpenCode's plugin list that load oh-my-opencode-slim.
+ * @param {readonly PluginInfo[]} plugins
+ */
+export function listedSlim(plugins) {
+  return plugins
+    .filter((plugin) => plugin.id === "oh-my-opencode-slim" || /^oh-my-opencode-slim(?:@|$)/.test(plugin.source?.target ?? ""))
+    .map((plugin) => ({ id: plugin.id ?? null, source: plugin.source?.target ?? plugin.source?.path ?? plugin.source?.type ?? null, version: plugin.source?.version ?? null, state: plugin.state?.status ?? null }));
+}
+
 /** JSON with every object's keys in order, so equal values give equal text. @param {unknown} value */
 export function canonicalJson(value) {
   return JSON.stringify(value, (_key, item) => (item !== null && typeof item === "object" && !Array.isArray(item) ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : item));
@@ -123,6 +135,12 @@ export async function toolDigests(ctx) {
 
 /** How many distinct lines the status keeps for each of its log keys. */
 const KEPT = 20;
+
+/**
+ * The warning for oh-my-opencode-slim listed as a plugin while Thunderkit runs oh-my-openagent (no `orchestrator`
+ * option, or "omo"): both orchestrators then load side by side.
+ */
+const SLIM_WARNING = `oh-my-opencode-slim is also listed as an OpenCode plugin, beside the oh-my-openagent Thunderkit runs: to run Slim instead, give Thunderkit's entry the option {"orchestrator": "slim"}; otherwise remove oh-my-opencode-slim`;
 
 /** oh-my-openagent's npm package, whose `latest` dist-tag Thunderkit follows. */
 const OMO_PACKAGE = "oh-my-openagent";
@@ -215,8 +233,9 @@ const items = (list) => list.split(", ").filter((item) => item !== "" && item !=
  * The status of the bridge in one OpenCode location. `log` writes a message to the server log and keeps the lines the
  * status reports; `loaded` takes the oh-my-openagent release once it has loaded and logs the surfaces it has that the
  * mapping does not name, and a release other than the one the mapping describes; `plugins` reads OpenCode's plugin list
- * and logs, once, an `oh-my-openagent` entry beside Thunderkit; `report` answers the status tool, reading npm's `latest`
- * for oh-my-openagent then (`fetch`), for at most `boundMs`.
+ * and logs, once each, an `oh-my-openagent` entry beside Thunderkit and an `oh-my-opencode-slim` entry (the setup calls
+ * it once OpenCode has loaded the plugins: without the `orchestrator` option both orchestrators then load); `report`
+ * answers the status tool, reading npm's `latest` for oh-my-openagent then (`fetch`), for at most `boundMs`.
  * @param {(message: string) => void} write the server log
  * @param {{ mapping?: Mapping, env?: Record<string, string | undefined>, fetch?: typeof globalThis.fetch, boundMs?: number }} [options]
  */
@@ -225,6 +244,7 @@ export function createStatus(write, { mapping = readMapping(), env = process.env
   /** @type {{ version: string, kinds: string[], tools: string[] } | undefined} */
   let release;
   let warned = false;
+  let slimWarned = false;
 
   /** @param {string} message */
   const log = (message) => {
@@ -265,16 +285,30 @@ export function createStatus(write, { mapping = readMapping(), env = process.env
     return { latest: "latest" in npm ? npm.latest : null, registry, line: followLine(npm, running, mapping.omo) };
   };
 
-  /** @param {StatusContext} ctx */
-  const plugins = async (ctx) => {
-    if (ctx.plugin === undefined) return [];
-    const listed = listedOmo((await ctx.plugin.list()).data ?? []);
-    if (listed.length > 0 && !warned) {
+  /**
+   * The oh-my-openagent and oh-my-opencode-slim entries of OpenCode's plugin list, both from one read of it, so a
+   * read that fails reports neither. Logs, once each, an `oh-my-openagent` entry beside Thunderkit and an
+   * `oh-my-opencode-slim` entry, which without the `orchestrator` option means both orchestrators load.
+   * @param {StatusContext} ctx
+   */
+  const listedPlugins = async (ctx) => {
+    if (ctx.plugin === undefined) return { omo: [], slim: [] };
+    const all = (await ctx.plugin.list()).data ?? [];
+    const omo = listedOmo(all);
+    if (omo.length > 0 && !warned) {
       warned = true;
-      log(pluginWarning(listed));
+      log(pluginWarning(omo));
     }
-    return listed;
+    const slim = listedSlim(all);
+    if (slim.length > 0 && !slimWarned) {
+      slimWarned = true;
+      log(SLIM_WARNING);
+    }
+    return { omo, slim };
   };
+
+  /** @param {StatusContext} ctx */
+  const plugins = async (ctx) => (await listedPlugins(ctx)).omo;
 
   /**
    * The bridge's status, as the status tool reports it.
@@ -287,11 +321,12 @@ export function createStatus(write, { mapping = readMapping(), env = process.env
     const found = surfaces();
     /** @type {string[]} */
     const warnings = [];
-    const listed = await plugins(ctx).catch((/** @type {unknown} */ error) => {
+    const { omo: listed, slim } = await listedPlugins(ctx).catch((/** @type {unknown} */ error) => {
       warnings.push(`OpenCode's plugin list could not be read: ${error instanceof Error ? error.message : String(error)}`);
-      return [];
+      return { omo: [], slim: [] };
     });
     if (listed.length > 0) warnings.push(pluginWarning(listed));
+    if (slim.length > 0) warnings.push(SLIM_WARNING);
     if (release !== undefined && release.version !== mapping.omo) warnings.push(`oh-my-openagent ${release.version} runs, but the bridge's mapping describes ${mapping.omo}`);
     if (found.unmapped.length > 0) warnings.push(`${found.unmapped.length} oh-my-openagent surfaces are unmapped, so the bridge does not carry them: ${found.unmapped.join(", ")}`);
     if (found.invalid.length > 0) warnings.push(`the bridge's mapping breaks its own rules: ${found.invalid.join("; ")}`);

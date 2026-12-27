@@ -48,7 +48,7 @@ function thunderkitSkills() {
 }
 
 /**
- * Add the package's skills to OpenCode's skill list.
+ * Add the package's skills to OpenCode's skill list; returns their ids.
  * @param {{ skill: { transform: (edit: (editor: { add: (skill: ReturnType<typeof readSkill>) => void }) => void) => Promise<unknown> } }} ctx
  * @param {(message: string) => void} log
  */
@@ -58,4 +58,5 @@ export async function registerSkills(ctx, log) {
     for (const skill of skills) editor.add(skill);
   });
   log(`registered ${skills.length} Thunderkit skills: ${skills.map((skill) => skill.id).join(", ")}`);
+  return skills.map((skill) => skill.id);
 }

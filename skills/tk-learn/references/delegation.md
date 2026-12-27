@@ -127,8 +127,8 @@ The two planning/execution handoffs declare `native_roles` at target level:
 
 | Target | Native role slot → selected class |
 |---|---|
-| OMO `ulw-plan` | root → planner; explore, librarian, metis → executors; momus, oracle → reviewers |
-| OMO `ulw-execute` | root, worker, explore, librarian → executors; gate-reviewer → reviewers |
+| OMO `ulw-plan` | root → planner; explore, metis → executors; momus, oracle → reviewers |
+| OMO `ulw-execute` | root, worker, explore → executors; gate-reviewer → reviewers |
 
 For each of these targets, its `model-binding:*` class set must equal the values of
 `native_roles`. The roles themselves are required, not inferred from whatever requirements

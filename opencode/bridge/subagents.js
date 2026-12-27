@@ -10,7 +10,7 @@
 // system prompt to the session's requests, sends file parts as attachments, admits a no-reply prompt without starting
 // a turn, and answers a synchronous prompt once the session's run has ended and the transcript holds its end, or as
 // soon as the abort signal that came with it fires.
-import { v1Tool, v2Actions } from "./names.js";
+import { v1Tool, v1Variant, v2Actions } from "./names.js";
 
 /** @typedef {{ action: string, resource: string, effect: string }} Rule */
 /** @typedef {{ permission: string, pattern?: string, action: string }} V1Rule */
@@ -186,7 +186,7 @@ export function createSessionControl(ctx, transcript, log, { catchUpMs = TRANSCR
     const agent = typeof session.agent === "string" ? session.agent : /** @type {any[]} */ (dataOf(await ctx.agent.list()) ?? [])[0]?.id;
     const last = transcript.messages(sessionID).findLast((message) => message.info.role === "assistant");
     const model = last !== undefined ? { providerID: String(last.info.providerID), modelID: String(last.info.modelID) } : session.model === undefined ? undefined : { providerID: session.model.providerID, modelID: session.model.id };
-    return { agent: typeof agent === "string" ? agent : undefined, model, variant: session.model?.variant };
+    return { agent: typeof agent === "string" ? agent : undefined, model, variant: v1Variant(session.model?.variant) };
   };
 
   /**

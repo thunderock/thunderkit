@@ -9,6 +9,12 @@ ROOT: Final = Path(__file__).resolve().parents[1]
 WORKFLOWS: Final = ROOT / ".github" / "workflows"
 
 
+def bridge_opencode_releases(text: str) -> list[str]:
+    """The OpenCode releases the bridge-e2e workflow's matrix runs, in its order."""
+    rows = re.findall(r'^        opencode: \[((?:"[\d.]+"(?:, )?)+)\]$', text, re.MULTILINE)
+    return re.findall(r'"([\d.]+)"', rows[0]) if len(rows) == 1 else []
+
+
 class WorkflowTests(unittest.TestCase):
     def test_only_the_release_workflow_requests_oidc(self) -> None:
         holders = sorted(path.name for path in WORKFLOWS.glob("*.yml")
@@ -41,7 +47,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("opencode: ${{ fromJSON(needs.prepare.outputs.e2e) }}", text)
         bridge = (WORKFLOWS / "bridge-e2e.yml").read_text(encoding="utf-8")
         self.assertEqual(re.findall(r'^  OPENCODE_PINNED: "([\d.]+)"$', text, re.MULTILINE),
-                         re.findall(r"@opencode/cli-linux-x64@([\d.]+)$", bridge, re.MULTILINE))
+                         bridge_opencode_releases(bridge)[:1])
         self.assertTrue(all(re.search(r"uses: [\w./-]+@[0-9a-f]{40}$", line) for line in text.splitlines() if "uses:" in line))
         tool = (ROOT / "tools" / "omo_follow.mjs").read_text(encoding="utf-8")
         self.assertIsNone(re.search(r"""["']publish["']""", tool))
@@ -61,7 +67,11 @@ class WorkflowTests(unittest.TestCase):
         text = (WORKFLOWS / "bridge-e2e.yml").read_text(encoding="utf-8")
         self.assertIn("push:", text)
         self.assertEqual(re.findall(r"^\s*run: (make \w+)$", text, re.MULTILINE), ["make e2e"])
-        self.assertIn("@opencode/cli-linux-x64@2.6.6", text)
+        # The release the OMO follow job pins, then OpenCode's npm latest, each installed by its exact version.
+        self.assertEqual(bridge_opencode_releases(text), ["2.6.6", "2.6.7"])
+        self.assertIn('"@opencode/cli-linux-x64@$OPENCODE_VERSION"', text)
+        self.assertIn("OPENCODE_VERSION: ${{ matrix.opencode }}", text)
+        self.assertIn("fail-fast: false", text)
         self.assertEqual(re.findall(r"^\s*(contents|id-token|pull-requests|packages): *(\w+)", text, re.MULTILINE),
                          [("contents", "read")])
         for forbidden in ("npm publish", "git push", "git tag", "gh release", "gh pr", "secrets."):

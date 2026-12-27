@@ -65,7 +65,7 @@ The local manifest's `tk-plan` / `plan` entry is authoritative. Its one target r
 
 | Native identity | Loaded provenance | Native role slots → selected classes |
 |---|---|---|
-| `omo:ulw-plan`: the `oh-my-openagent` release Thunderkit pins, on OpenCode 2 | Identity package `node_modules/oh-my-opencode` under the peer root, whose `package.json` names `oh-my-opencode` at the locked version; entry `packages/shared-skills/skills/ulw-plan/SKILL.md` plus every other file of that skill directory the registry lists | `root` → planner; `explore`, `librarian`, `metis` → executors; `momus`, `oracle` → reviewers |
+| `omo:ulw-plan`: the `oh-my-openagent` release Thunderkit pins, on OpenCode 2 | Identity package `node_modules/oh-my-opencode` under the peer root, whose `package.json` names `oh-my-opencode` at the locked version; entry `packages/shared-skills/skills/ulw-plan/SKILL.md` plus every other file of that skill directory the registry lists | `root` → planner; `explore`, `metis` → executors; `momus`, `oracle` → reviewers |
 
 The address is a registry identity, not an invented slash command. Invoke `ulw-plan` through the
 host's `skill` tool, which Thunderkit's bridge serves from OMO. Compare package, version and

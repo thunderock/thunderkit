@@ -1,6 +1,6 @@
 {
   "model": "scripted/m1",
-  "agents": ["OpenCode-Builder", "atlas", "build", "explore", "hephaestus", "librarian", "metis", "momus", "multimodal-looker", "oracle", "plan", "prometheus", "sisyphus", "sisyphus-junior"],
+  "agents": ["OpenCode-Builder", "atlas", "build", "explore", "hephaestus", "metis", "momus", "multimodal-looker", "oracle", "plan", "prometheus", "sisyphus", "sisyphus-junior"],
   "categories": ["artistry", "deep", "quick", "ultrabrain", "unspecified-high", "unspecified-low", "visual-engineering", "writing"],
   "user": { "[opencode]": { "default_mode": { "ultrawork": true } } },
   "files": { "notes.md": "# Notes\n\nShip the parser.\n" },

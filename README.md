@@ -67,6 +67,10 @@ bridge Thunderkit owns: OMO's agents, tools, skills, commands, hooks and MCP ser
 OpenCode 2 as they did on OpenCode 1.x, with the differences
 [Dependencies](DEPENDENCIES.md#known-differences-from-opencode-1x) lists.
 
+When an agent's whole fallback chain refuses a prompt, Thunderkit ends the turn with an error naming
+the models it tried, instead of leaving OpenCode to retry the last model again and again. Each model
+of the chain is asked once, in order. An agent without fallback models keeps OpenCode's own retry.
+
 Thunderkit owns model choice, lifecycle routing, portable project context, cross-family review,
 and completion gates. A stage skill hands an operation to an OMO skill (tk-plan to OMO's
 `ulw-plan`, for one) only when [`dependencies.json`](skills/references/dependencies.json) declares
@@ -173,13 +177,42 @@ use only for your own internal business purposes or for non-commercial or person
 [Dependencies](DEPENDENCIES.md#license) before installing.
 
 The plugin entry loads all 22 skills and oh-my-openagent, Thunderkit's single runtime dependency,
-pinned to the release Thunderkit tested. List only `thunderkit` in OpenCode's `plugins`; OMO comes
-with it. OpenCode updates a `thunderkit@latest` entry on startup and every 24 hours, and Thunderkit
-follows OMO's npm `latest` with tested patch releases
+pinned to the release Thunderkit tested. OMO comes with it: do not list `oh-my-openagent` or
+`oh-my-opencode` beside `thunderkit` in OpenCode's `plugins` (Slim, a plugin of your own, is listed
+with the option below). OpenCode updates a `thunderkit@latest` entry on startup and every 24 hours,
+and Thunderkit follows OMO's npm `latest` with tested patch releases
 ([updates](DEPENDENCIES.md#staying-on-oh-my-openagents-latest)).
 
-**Requirements:** OpenCode 2 (CI tests 2.6.6). The skills' local resolver, model and recovery
+**Requirements:** OpenCode 2 (CI tests 2.6.6 and 2.6.7). The skills' local resolver, model and recovery
 helpers need Python **≥3.11**; `npx thunderkit` needs Node **≥18**.
+
+### Two choices of orchestrator
+
+The plugin's `orchestrator` option picks what orchestrates beside the 22 skills:
+
+- **oh-my-openagent (the default):** the entry above, with no option (or `"orchestrator": "omo"`). OMO's agents, tools, commands, hooks, MCP servers and skills run through Thunderkit's bridge, and OMO's default agent, Sisyphus, replaces your default agent.
+- **Slim:** [oh-my-opencode-slim](https://github.com/alvinunreal/oh-my-opencode-slim), a plugin you install yourself (it is not a Thunderkit dependency). Thunderkit then registers only its 22 skills and `thunderkit_status`, and never loads oh-my-openagent: none of OMO's agents, tools, hooks, commands, MCP servers or skills reach OpenCode, and Slim's own default agent stays the default.
+
+For Slim, list both plugins in OpenCode's configuration (`~/.config/opencode/opencode.json`, or the
+project's `opencode.json`), Thunderkit's entry with its option:
+
+```json
+{
+  "plugins": [
+    "oh-my-opencode-slim@latest",
+    { "package": "thunderkit@latest", "options": { "orchestrator": "slim" } }
+  ]
+}
+```
+
+What the Slim choice leaves out: the skills' handoffs to OMO (tk-plan to OMO's `ulw-plan`, and every
+other target [`dependencies.json`](skills/references/dependencies.json) declares). With OMO not
+loaded there is no OMO release to lock and none of its tools, so each skill runs its
+Thunderkit-owned procedure, with the named fallback it reports. OMO stays installed as Thunderkit's
+dependency, unused. An `orchestrator` value other than `"omo"` or `"slim"` stops the plugin from
+loading, and OpenCode logs why. With oh-my-opencode-slim listed and no option, both orchestrators
+load side by side; OpenCode's log (once) and `thunderkit_status` warn about it, so give Thunderkit's
+entry the option or remove Slim.
 
 ```sh
 # the skills the plugin registers, without installing anything
@@ -192,10 +225,11 @@ npx thunderkit deps --json
 node bin/thunderkit.js deps --json
 ```
 
-Then start OpenCode. OMO's default agent (Sisyphus) replaces your default agent; choose another
-agent per session when you want one. Invoke `tk-router` through the skill tool (e.g. `tk-router:
-refactor the auth layer`), choose the model classes, and run `tk-test` before model-bearing dispatch.
-Ask the agent to run `thunderkit_status` to see the OMO release in use and what the bridge carries.
+Then start OpenCode. With the default choice, OMO's default agent (Sisyphus) replaces your default
+agent; choose another agent per session when you want one. Invoke `tk-router` through the skill tool
+(e.g. `tk-router: refactor the auth layer`), choose the model classes, and run `tk-test` before
+model-bearing dispatch. Ask the agent to run `thunderkit_status` to see the OMO release in use and
+what the bridge carries, or, with Slim, that OMO is not loaded and whether OpenCode lists Slim.
 
 OMO sends its own telemetry by default; start OpenCode with `OMO_DISABLE_TELEMETRY=1` to turn it off
 ([telemetry](DEPENDENCIES.md#telemetry)).

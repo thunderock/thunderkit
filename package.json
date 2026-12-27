@@ -37,7 +37,7 @@
     "node": ">=18"
   },
   "dependencies": {
-    "oh-my-openagent": "5.1.164"
+    "oh-my-openagent": "5.1.195"
   },
   "scripts": {
     "test": "make run_tests"

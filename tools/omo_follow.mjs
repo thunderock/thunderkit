@@ -5,7 +5,9 @@
 //            a `latest` other than the pin is the candidate: it is pinned in this checkout (package.json, the bridge's
 //            mapping with the gitHead the registry gives the release, the scan fixture) and reported on: the
 //            conformance check, the files added to or removed from the wrapped oh-my-openagent skills, the tool
-//            requirements that changed. The pinned files and the report go to `--out` for the jobs after it.
+//            requirements that changed, and the roles the registry gives those skills that the release no longer
+//            names (any such role fails the candidate, as a failed check does). The pinned files and the report go to
+//            `--out` for the jobs after it.
 //   apply    writes a prepared pin into this checkout, refusing files that change anything but the pin.
 //   gate     runs one suite and records its exit status, its failing tests and its last lines.
 //   finish   lands a candidate whose every check passed (the pin-bump commit pushed to master, then the Release
@@ -46,7 +48,7 @@ export const e2eSuite = (version) => `e2e-opencode-${version}`;
 
 /** @typedef {{ name: string, command: string, status: number | null, failing: string[], tail: string, note?: string }} Gate */
 /** @typedef {{ pinned: string, latest: string, test: string[] }} Hosts */
-/** @typedef {{ package: string, pin: string, latest: string, candidate: string, direction: string, opencode: Hosts, bumped: boolean, error?: string, gitHead?: string, conformance?: ReturnType<typeof check>, skillFiles?: Record<string, { added: string[], removed: string[] }>, toolRequirements?: Record<string, { missing: string[], extra: string[] }> }} Report */
+/** @typedef {{ package: string, pin: string, latest: string, candidate: string, direction: string, opencode: Hosts, bumped: boolean, error?: string, gitHead?: string, conformance?: ReturnType<typeof check>, skillFiles?: Record<string, { added: string[], removed: string[] }>, toolRequirements?: Record<string, { missing: string[], extra: string[] }>, roles?: Record<string, string[]> }} Report */
 
 /** @param {{ registry?: string }} options */
 const registryArgs = ({ registry }) => (registry === undefined ? [] : ["--registry", registry]);
@@ -85,8 +87,9 @@ export function resolve({ opencode, registry }) {
 }
 
 /**
- * The files the release's runtime package adds to or removes from each wrapped skill, and the tool requirements that
- * changed, against the registry (`tools/omo_files.py --check`, `tools/omo_requires.py --check`).
+ * The files the release's runtime package adds to or removes from each wrapped skill, the tool requirements that
+ * changed, and the roles the registry gives each wrapped skill that no file of the skill names any longer, against the
+ * registry (`tools/omo_files.py --check`, `tools/omo_requires.py --check`, `tools/omo_roles.py --check`).
  * @param {string} version @param {{ registry?: string }} options
  */
 function skillChanges(version, options) {
@@ -100,7 +103,7 @@ function skillChanges(version, options) {
       if (result.status !== 0 && result.status !== 1) throw new Error(`${tool} failed: ${result.stderr.trim()}`);
       return JSON.parse(result.stdout);
     };
-    return { files: run("omo_files.py"), tools: run("omo_requires.py") };
+    return { files: run("omo_files.py"), tools: run("omo_requires.py"), roles: run("omo_roles.py") };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -123,7 +126,7 @@ function bump(version, options) {
   const { named: _named, ...fixture } = surfaces;
   writeFileSync(join(ROOT, FIXTURE), json(fixture));
   const skills = skillChanges(version, options);
-  return { gitHead, conformance: check(mapping, surfaces, { gitHead }), skillFiles: skills.files, toolRequirements: skills.tools };
+  return { gitHead, conformance: check(mapping, surfaces, { gitHead }), skillFiles: skills.files, toolRequirements: skills.tools, roles: skills.roles };
 }
 
 /**
@@ -305,12 +308,14 @@ function changeLines(report) {
     ...change.missing.map((tool) => `${target}: now needs ${tool}`),
     ...change.extra.map((tool) => `${target}: no longer needs ${tool}`),
   ]);
+  const unnamed = Object.entries(report.roles ?? {}).flatMap(([target, roles]) => roles.map((role) => `${target}: ${role}`));
   return [
     ...(added.length + removed.length === 0 ? ["Files of the wrapped oh-my-openagent skills: unchanged."] : [
       ...listed("Skill files added (the registry does not list them yet):", added),
       ...listed("Skill files removed (the registry still lists them):", removed),
     ]),
     ...(requirements.length === 0 ? ["Tool requirements of the wrapped skills: unchanged."] : listed("Tool requirements changed (the registry does not say so yet):", requirements)),
+    ...(unnamed.length === 0 ? ["Roles the registry gives the wrapped skills: each one still named."] : listed("Roles the registry gives a wrapped skill that the release no longer names:", unnamed)),
   ];
 }
 
@@ -377,7 +382,10 @@ export async function finish({ from, results, jobs = {}, dryRun = false, registr
   if (report.candidate !== "") {
     const offline = report.bumped ? gateOf(OFFLINE, "offline") : null;
     const e2e = report.bumped ? gateOf(e2eSuite(pinnedHost), "e2e") : null;
-    const passed = report.bumped && report.conformance?.ok === true && offline?.status === 0 && e2e?.status === 0;
+    // Every role the registry gives a wrapped skill is still named in the release: a role it dropped fails the
+    // candidate, so the registry and the skills that hand work to it are updated before the pin moves.
+    const rolesNamed = report.roles !== undefined && Object.keys(report.roles).length === 0;
+    const passed = report.bumped && report.conformance?.ok === true && rolesNamed && offline?.status === 0 && e2e?.status === 0;
     const moved = report.direction === "older" ? `moved back from ${report.pin} to ${report.candidate}` : `moved from ${report.pin} to ${report.candidate}`;
     if (passed) {
       apply({ from });
@@ -420,6 +428,7 @@ export async function finish({ from, results, jobs = {}, dryRun = false, registr
           ...(offline ? gateLines(offline, "offline suite") : []),
           ...(e2e ? gateLines(e2e, `bridge end-to-end tests on OpenCode ${pinnedHost}`) : []),
           `- conformance check: ${report.conformance?.ok ? "passed" : "failed"}`,
+          `- roles check: ${rolesNamed ? "passed" : "failed"}`,
         ]
         : [`- pinning ${report.candidate} failed: ${report.error ?? "unknown error"}`];
       const diff = report.conformance === undefined ? [] : [

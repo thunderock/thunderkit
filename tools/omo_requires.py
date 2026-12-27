@@ -27,7 +27,7 @@ PEER: Final = "omo"
 ENTRYPOINT: Final = "/<skill_name>/SKILL.md"
 REFERENCES: Final = "references"
 LOADER: Final = "skill"
-# The tools oh-my-openagent 5.1.164 returns at runtime (tests/bridge/fixtures/omo-latest.surfaces.json),
+# The tools the pinned oh-my-openagent release returns at runtime (tests/bridge/fixtures/omo-latest.surfaces.json),
 # plus todoread and todowrite.
 OMO_TOOLS: Final = frozenset({
     "background_cancel", "background_output", "call_omo_agent", "glob", "grep", "look_at", "session_info",

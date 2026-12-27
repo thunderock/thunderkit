@@ -6,9 +6,10 @@
 //   then shows no "Provider Cache Missing" toast; no "Skill load error" toast names a skill:// path although OpenCode
 //   lists such skills, and the only ones name user skill folders the sandbox lacks, each no more often than on
 //   OpenCode 1.x (the scenario's reference);
-// - second start: oh-my-openagent's own reader reads both files while it loads, and explore and librarian, whose
-//   fallback chains the providers cover in part, get the models oh-my-openagent gives them on OpenCode 1.x once its
-//   cache exists (the scenario's reference); connecting another provider rewrites the files with it and its models.
+// - second start: oh-my-openagent's own reader reads both files while it loads, and explore, whose fallback chain the
+//   providers cover in part, gets the model oh-my-openagent gives it on OpenCode 1.x once its cache exists, while the
+//   agents OpenCode 1.x does not list stay absent (the scenario's reference); connecting another provider rewrites the
+//   files with it and its models.
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -251,13 +252,14 @@ test("at the next start oh-my-openagent's own reader reads both files while it l
   assert.doesNotMatch(run.second.omoLog, /\[connected-providers-cache\] (Cache|Provider-models cache) file not found|Error reading/);
 });
 
-test("explore and librarian, whose fallback chains the providers cover in part, get the models oh-my-openagent gives them on OpenCode 1.x", (t) => {
+test("explore, whose fallback chain the providers cover in part, gets the model oh-my-openagent gives it on OpenCode 1.x, and the agents OpenCode 1.x does not list are absent", (t) => {
   const agents = new Map(run.second.agents.map((/** @type {any} */ agent) => [agent.id, agent]));
   t.diagnostic(`agent models: ${JSON.stringify(Object.fromEntries(run.second.agents.map((/** @type {any} */ agent) => [agent.id, agent.model])))}`);
   for (const [id, model] of Object.entries(scenario.reference.models)) {
     assert.ok(agents.has(id), `OpenCode lists ${id}`);
     assert.deepEqual(agents.get(id).model, model, `${id} runs ${JSON.stringify(model)}`);
   }
+  for (const id of scenario.reference.absent) assert.ok(!agents.has(id), `${id} is absent, as on OpenCode 1.x`);
 });
 
 test("connecting another provider rewrites the files with it and its models", () => {

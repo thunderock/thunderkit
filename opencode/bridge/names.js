@@ -4,6 +4,14 @@
 // direction.
 
 /**
+ * A model reference's variant as OpenCode 1.x named it: OpenCode 2 names a model run without a variant `default`,
+ * where OpenCode 1.x named none, so `default` is no variant.
+ * @param {unknown} variant
+ * @returns {string | undefined}
+ */
+export const v1Variant = (variant) => (typeof variant === "string" && variant !== "default" ? variant : undefined);
+
+/**
  * OpenCode 2's native tools whose OpenCode 1.x name or input fields differ, by OpenCode 2 name: `v1` is the 1.x tool
  * and permission name, `fields` maps 1.x input fields to OpenCode 2's. oh-my-openagent's own `task` tool keeps the
  * 1.x name `task` (`kept`), so 1.x rules and requests for `task` also mean that tool; while it is registered it

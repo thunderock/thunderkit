@@ -1,0 +1,16 @@
+{
+  "agents": ["oracle", "explore"],
+  "native": "build",
+  "prompt": "Change the notes.",
+  "files": {
+    "notes.txt": "Original notes\n"
+  },
+  "edit": { "tool": "edit", "input": { "path": "notes.txt", "oldString": "Original notes", "newString": "Edited notes" } },
+  "done": { "text": "Done." },
+  "config": {
+    "permissions": [{ "action": "*", "resource": "*", "effect": "ask" }],
+    "agents": {
+      "oracle": { "permissions": [{ "action": "webfetch", "resource": "*", "effect": "deny" }] }
+    }
+  }
+}
