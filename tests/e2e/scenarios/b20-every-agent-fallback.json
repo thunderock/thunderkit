@@ -1,0 +1,35 @@
+{
+  "providers": {
+    "scripted": { "path": "/v1", "models": ["m1", "m2"] },
+    "backup": { "path": "/backup/v1", "models": ["b1", "b2"] }
+  },
+  "variants": [
+    { "id": "high", "body": { "scripted_variant": "high" } }
+  ],
+  "chain": { "model": "scripted/m1", "fallback_models": ["backup/b1", "scripted/m2", "backup/b2"] },
+  "runtime_fallback": { "enabled": true, "max_fallback_attempts": 3, "cooldown_seconds": 60, "timeout_seconds": 30 },
+  "head": "scripted/m1",
+  "walked": ["scripted/m1", "backup/b1", "scripted/m2", "backup/b2"],
+  "refused": ["scripted/m1", "backup/b1", "scripted/m2"],
+  "refusal": { "status": 429, "message": "Rate limit exceeded: too many requests, retry later" },
+  "answer": "Answered.",
+  "configAgents": {
+    "config-runner": { "model": "scripted/m1", "mode": "subagent", "description": "An agent from the configuration's agents entries.", "system": "You run tasks from the configuration." }
+  },
+  "fileAgents": {
+    "file-executor": { "description": "A file-defined subagent that executes plans.", "mode": "subagent", "model": "scripted/m1" },
+    "file-nomodel": { "description": "A file-defined subagent without a model line.", "mode": "subagent" },
+    "file-primary": { "description": "A file-defined primary agent.", "mode": "primary", "model": "scripted/m1" }
+  },
+  "kinds": [
+    { "kind": "OpenCode built-in", "agent": "general" },
+    { "kind": "OpenCode built-in", "agent": "build" },
+    { "kind": "OpenCode built-in", "agent": "plan" },
+    { "kind": "configuration agents entry", "agent": "config-runner" },
+    { "kind": "agent file, subagent", "agent": "file-executor" },
+    { "kind": "agent file, subagent without a model line", "agent": "file-nomodel" },
+    { "kind": "agent file, primary", "agent": "file-primary" }
+  ],
+  "parent": "sisyphus",
+  "children": ["file-executor", "config-runner"]
+}
