@@ -1,8 +1,8 @@
 // @ts-check
-// oh-my-openagent's runtime fallback on OpenCode 2 when a refusal tells OpenCode to retry at once. OpenCode 2 takes
-// its retry delay from a provider's `retry-after-ms` (or `retry-after`) response header, so a refusal carrying
-// `retry-after-ms: 0` or `50` schedules OpenCode's own retry of the refused model within milliseconds, before
-// oh-my-openagent has stopped the session and prompted the next model. With b16's providers and chain
+// oh-my-openagent's runtime fallback on OpenCode 2 when a refusal tells OpenCode to retry at once. OpenCode 2 can take
+// its retry delay from a provider's `retry-after-ms` (or `retry-after`) response header, and another plugin's `retry`
+// hook can ask for a retry at once; on the scripted provider's path OpenCode keeps its own ~2 s backoff, so this case
+// shows the walk is unchanged by such headers, and the guard's unit tests show the floor. With b16's providers and chain
 // (m1 -> b1 -> m2 -> b2, `runtime_fallback` on, three attempts), for each of those headers:
 // - a prompt whose model and first two fallbacks are refused is answered by the third fallback, and the providers see
 //   one request per model, in the chain's order: the walk goes on to the end;
