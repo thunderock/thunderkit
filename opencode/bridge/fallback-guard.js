@@ -59,6 +59,8 @@ export function createFallbackGuard({ interrupt, show, log, leadMs = LEAD_MS, fl
   const agents = new Map();
   /** @type {Set<string>} sessions whose next prompt is oh-my-openagent's fallback prompt */
   const expected = new Set();
+  /** @type {Set<string>} sessions running a compaction */
+  const compacting = new Set();
   /** @param {Turn | undefined} turn */
   const disarm = (turn) => {
     if (turn?.timer === undefined) return;
@@ -168,7 +170,17 @@ export function createFallbackGuard({ interrupt, show, log, leadMs = LEAD_MS, fl
     }
     const sessionID = properties.sessionID ?? properties.info?.id;
     if (typeof sessionID !== "string") return;
+    // A compaction's own request runs on the session's model; a refusal of it keeps OpenCode's own retry.
+    if (event.type === "session.compaction.started") {
+      compacting.add(sessionID);
+      return;
+    }
+    if (event.type === "session.compacted" || event.type === "session.compaction.failed") {
+      compacting.delete(sessionID);
+      return;
+    }
     if (event.type === "session.idle") {
+      compacting.delete(sessionID);
       const turn = turns.get(sessionID);
       disarm(turn);
       if (turn?.answered === true) turns.delete(sessionID);
@@ -180,9 +192,11 @@ export function createFallbackGuard({ interrupt, show, log, leadMs = LEAD_MS, fl
       models.delete(sessionID);
       agents.delete(sessionID);
       expected.delete(sessionID);
+      compacting.delete(sessionID);
       return;
     }
     if (event.type !== "session.status" || properties.status?.type !== "retry") return;
+    if (compacting.has(sessionID)) return;
     let turn = turns.get(sessionID);
     if (turn === undefined) {
       turn = { refused: [], walking: false };
@@ -248,6 +262,7 @@ export function createFallbackGuard({ interrupt, show, log, leadMs = LEAD_MS, fl
       models.clear();
       agents.clear();
       expected.clear();
+      compacting.clear();
     },
   };
 }

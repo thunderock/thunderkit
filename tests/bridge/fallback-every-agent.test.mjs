@@ -245,6 +245,28 @@ test("an agent without a bridge chain keeps OpenCode's own retry: nothing is wal
   assert.deepEqual(run.interrupted, []);
 });
 
+test("a refusal during a compaction keeps OpenCode's own retry: nothing is walked or stopped, and the walk goes on after it", async () => {
+  const run = walking();
+  run.guard.event(step("scripted/m1"));
+  run.guard.event(retry);
+  await settle();
+  assert.deepEqual(run.walked, ["file-executor:backup/b1"]);
+  run.guard.event({ type: "session.compaction.started", properties: { sessionID: SESSION } });
+  run.guard.event(step("backup/b1"));
+  run.guard.event(retry);
+  run.guard.event(retry);
+  await settle();
+  assert.deepEqual(run.walked, ["file-executor:backup/b1"]);
+  assert.deepEqual(run.interrupted, []);
+  assert.deepEqual(run.shown, []);
+  run.guard.event({ type: "session.compacted", properties: { sessionID: SESSION } });
+  run.guard.event(step("backup/b1"));
+  run.guard.event(retry);
+  await settle();
+  assert.deepEqual(run.walked, ["file-executor:backup/b1", "file-executor:scripted/m2"]);
+  assert.deepEqual(run.interrupted, []);
+});
+
 test("a walk step stops the run, then prompts the session again on the model with the turn's last user message and agent", async () => {
   /** @type {string[]} */ const calls = [];
   const ctx = { session: { interrupt: async (/** @type {any} */ input) => { calls.push(`interrupt ${input.sessionID}`); } } };
