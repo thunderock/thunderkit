@@ -108,8 +108,9 @@ Exit 0 with `decision: owned` means the routing was computed and the selections 
 does **not** mean any model answered, any native workflow ran, or any stage succeeded. Exit 2
 with `invalid_config` means the selections cannot be used as is: an unknown model key, an empty
 required class, a mixed legacy shape, a config outside `--project-root`, a missing config on a
-model-bearing operation when the environment does not supply all three classes, or a
-`THUNDERKIT_*` value that fails validation. Report the error text and route to `tk-memory` to
+model-bearing operation (only the project's own `.thunderkit/config.json` may be missing, and
+only while the environment supplies all three classes), or a `THUNDERKIT_*` value that fails
+validation. Report the error text and route to `tk-memory` to
 fix it; an error that names a `THUNDERKIT_*` variable is fixed in that variable, not in the
 file. Do not guess a substitute.
 
