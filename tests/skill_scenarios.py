@@ -27,6 +27,7 @@ sys.dont_write_bytecode = True
 from scenario_fixtures import (ROOT, REFERENCES, ConfigError, JsonObject, JsonValue, Prepared,
                                CaseInputs as CaseInputs, FixtureLibrary as FixtureLibrary,
                                items, load_json, object_value, text_value)
+from resolution_fixtures import scrubbed_environment
 from tools.skill_frontmatter import FrontmatterError, is_legacy_nested_metadata, parse_skill_file, validate_thunderkit
 sys.dont_write_bytecode = _BYTECODE_POLICY
 FIXTURES: Final = ROOT / "tests/fixtures"
@@ -134,7 +135,10 @@ def _resolver() -> Callable[[Prepared], tuple[JsonObject, int]]:
 
     def run(prepared: Prepared) -> tuple[JsonObject, int]:
         output = io.StringIO()
-        with patch.object(module.capability_gates, "read_mountinfo", return_value=prepared.mountinfo), redirect_stdout(output), redirect_stderr(io.StringIO()):
+        # Fixture configs choose every class, so the caller's class variables must not override them.
+        with (patch.dict(os.environ, scrubbed_environment(), clear=True),
+              patch.object(module.capability_gates, "read_mountinfo", return_value=prepared.mountinfo),
+              redirect_stdout(output), redirect_stderr(io.StringIO())):
             status = entry([*prepared.argv, "--json"])
         value: JsonValue = json.loads(output.getvalue())
         return object_value(value, "resolver result"), status

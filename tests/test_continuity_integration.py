@@ -92,7 +92,7 @@ class ContinuityIntegrationTests(PayloadFixture):
             value = json.loads(result.stdout)
             self.assertEqual((value["skill"], value["operation"], value["decision"], value["reason_code"]),
                              ("tk-restore", "load", "owned", "owned_policy"))
-            self.assertEqual(value["bindings"], {"requested": {}, "effective": {}, "observed": None})
+            self.assertEqual(value["bindings"], {"requested": {}, "effective": {}, "observed": None, "sources": {}})
             self.assertIsNone(value["target"])
             self.assertEqual(value["evidence_paths"], [])
         with self.subTest(contract="no-native-peer"):

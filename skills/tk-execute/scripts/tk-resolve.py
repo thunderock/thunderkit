@@ -138,7 +138,7 @@ def resolve(argv: Sequence[str]) -> JsonObject:
         parser.parse_args(argv, namespace=args)
     except model_config.ConfigError as exc:
         argument_error = exc
-    bindings: JsonObject = {"requested": {}, "effective": {}, "observed": None}
+    bindings: JsonObject = {"requested": {}, "effective": {}, "observed": None, "sources": {}}
     evidence_paths: list[JsonValue] = []
     record: JsonObject = {"schema_version": 1, "skill": args.skill, "operation": args.operation,
                           "decision": "blocked", "reason_code": "invalid_config", "detail": "",
@@ -156,6 +156,7 @@ def resolve(argv: Sequence[str]) -> JsonObject:
             raise model_config.ConfigError("--project-root cannot be resolved") from None
         if not project.is_dir():
             raise model_config.ConfigError("--project-root must be an existing directory")
+        own_config = project / ".thunderkit" / "config.json"
 
         def consume(value: str | None, field: str) -> JsonObject:
             if value is None:
@@ -163,14 +164,32 @@ def resolve(argv: Sequence[str]) -> JsonObject:
             try:
                 path = Path(path_text(value, field)).resolve(strict=True)
                 relative = path.relative_to(project).as_posix()
-                if not path.is_file():
-                    raise model_config.ConfigError(f"--{field} must be a regular file")
             except (OSError, RuntimeError, ValueError):
                 raise model_config.ConfigError(f"--{field} must be inside --project-root; evidence paths are repository-relative") from None
+            if not path.is_file():
+                raise model_config.ConfigError(f"--{field} must be a regular file")
             with path.open("rb") as stream:
                 stream.read(1)
                 evidence_paths.append(relative)
             return model_config.load_json(str(path))
+
+        def absent(path: Path) -> bool:
+            """Whether nothing at all is at the path; an unreadable entry is not absent."""
+            try:
+                os.lstat(path)
+            except FileNotFoundError:
+                return True
+            except OSError:
+                return False
+            return False
+
+        def config_absent(value: str) -> bool:
+            """Whether --config names the project's own .thunderkit/config.json while nothing is there."""
+            try:
+                path = Path(path_text(value, "config"))
+                return absent(own_config) and absent(path) and path.resolve() == own_config.resolve()
+            except (OSError, RuntimeError, ValueError):
+                return False
 
         manifest = model_config.load_json(_resource("dependencies.json", args.manifest))
         if type(manifest.get("schema_version")) is not int or manifest.get("schema_version") != 2:
@@ -185,14 +204,30 @@ def resolve(argv: Sequence[str]) -> JsonObject:
             raise model_config.ConfigError(f"Unknown operation {operation!r} for {args.skill}")
         if (args.skill, operation) in MODEL_FREE:
             return finish("owned", "owned_policy", "Model-free Thunderkit-owned operation; no model configuration read")
+        # tk-memory save validates the candidate file it is about to write, so only that file may choose classes.
+        environ = None if (args.skill, operation) == ("tk-memory", "save") else os.environ
+        required = f"--config is required for model-bearing operation {args.skill} {operation}"
+        absence: str | None = None
         if args.config is None:
-            raise model_config.ConfigError(f"--config is required for model-bearing operation {args.skill} {operation}")
-        raw_config = consume(args.config, "config")
+            # Without --config the variables may choose every class only while the project has no config of its own.
+            if environ is None or not absent(own_config):
+                raise model_config.ConfigError(required)
+            absence = f"{required} unless {', '.join(model_config.CLASS_VARIABLES.values())} are all set"
+        elif environ is not None and config_absent(args.config):
+            absence = f"{args.config} does not exist"
+        raw_config = consume(args.config, "config") if absence is None else None
         catalog = model_config.load_json(_resource("models.json", args.catalog))
-        cfg, _warnings = model_config.normalize_config(raw_config, catalog)
+        sources = model_config.class_sources(environ)
+        try:
+            cfg, _warnings = model_config.normalize_config(raw_config, catalog, environ)
+        except model_config.ConfigError as exc:
+            if absence is None or "config" not in sources.values():
+                raise
+            raise model_config.ConfigError(f"{absence}; {exc.detail}") from None
         selected: JsonObject = {key: [item for item in value] if isinstance(value, list) else value
                                 for key, value in model_config.selected_models(cfg, catalog).items()}
         bindings["requested"] = expect_object(cfg.get("classes"), "classes")
+        bindings["sources"] = dict(sources)
         if cfg.get("delegation") == "off":
             return finish("owned", "disabled", "Native delegation is disabled")
         ecosystems = expect_object(manifest.get("ecosystems"), "manifest.ecosystems")

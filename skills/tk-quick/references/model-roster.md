@@ -99,6 +99,46 @@ Do not expand `~` or environment variables. `src/config.json`, `src/my file.py`,
 are relative paths; `src/../outside`, `C:relative`, and `src\config.json` are invalid.
 Invalid input must produce an actionable error before any subprocess starts.
 
+**Environment overrides.** Three variables replace a class for the process whose environment
+sets them, without changing the file:
+
+| Variable | Replaces | Value | Example |
+|---|---|---|---|
+| `THUNDERKIT_PLANNER` | planner | One catalog key | `sol` |
+| `THUNDERKIT_EXECUTORS` | executors | Comma-separated catalog keys, order kept | `opus5,fable51` |
+| `THUNDERKIT_REVIEWERS` | reviewers | `all` or comma-separated catalog keys | `sol,opus5` |
+
+Whitespace around the value and around each item is ignored; an unset or empty variable selects
+nothing. Precedence is per class: a set variable replaces that class, and every class whose
+variable is unset comes from `.thunderkit/config.json`. With all three set, the project's own
+`.thunderkit/config.json` may be absent, and while it is absent the resolver's `--config` may be
+omitted. Operational fields never come from the environment; they come from the file or the
+in-memory defaults above.
+
+In a session, the variables come from the environment of the OpenCode server that loads
+Thunderkit. By default a plain `opencode` attaches to OpenCode's background service, starting it
+when none runs, and the service keeps the environment it started with: a variable set on a later
+`opencode` command does not reach it, while one in the environment of the command that starts it
+holds for every session attached to it. Defaults therefore belong in the environment the service
+starts with (`opencode service set env THUNDERKIT_PLANNER sol` stores one, applied at the service's
+next start).
+A session gets its own classes only from a server it starts itself, such as
+`THUNDERKIT_PLANNER=sol opencode --standalone` or `opencode serve`; for a server started that
+way, an empty value clears an inherited default.
+
+A legacy `models` configuration is converted first and must still be complete and valid, even
+for a class a variable replaces; the variables then apply per class. In a `classes`
+configuration, a class the environment replaces is not read, and every class must come from the
+file or the environment. A variable that fails validation produces an error naming it: an
+unknown key, a retired key (the error names its replacement), an empty list item, a duplicate,
+a comma in `THUNDERKIT_PLANNER`, or `all` mixed with keys.
+
+Nothing writes an environment class to `config.json`. `tk-memory save` validates its candidate
+file alone and ignores the variables, so keeping an environment choice means saving its explicit
+values with the user's normal approval. The resolver records where each class came from in
+`bindings.sources` (`{"planner": "environment"|"config", ...}`, or `{}` when no classes were
+read); `tk-test` reports the same mapping as `class_sources`.
+
 ## Work type → routing
 
 | Work type | Class | Preferred within class | Why |

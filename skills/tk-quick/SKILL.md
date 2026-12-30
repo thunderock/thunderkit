@@ -17,7 +17,8 @@ family before each commit. There is no plan document and there are no parallel l
 
 ## Model choice
 
-- Default author: the `classes.planner` model from `.thunderkit/config.json`.
+- Default author: the planner in the resolver's selection (`THUNDERKIT_PLANNER` when set,
+  otherwise `classes.planner` from `.thunderkit/config.json`).
 - Override: `model=<key>`, where `<key>` must be a key in `references/models.json`. An unknown
   key is rejected; never guess a nearby model.
 - Reviewer: one model from `classes.reviewers` whose family in `references/models.json` differs

@@ -31,7 +31,7 @@ python3 "$TK_TEST_ROOT/scripts/tk-test.py" --json --help
 
 | Option | Contract |
 |---|---|
-| `--config PATH` | Defaults to `.thunderkit/config.json`, relative to the project cwd. Missing selections never choose a fleet. |
+| `--config PATH` | Defaults to `.thunderkit/config.json`, relative to the project cwd. `THUNDERKIT_PLANNER`, `THUNDERKIT_EXECUTORS` and `THUNDERKIT_REVIEWERS` replace the matching classes; with all three set, a missing `.thunderkit/config.json` is read as no file (any other missing path stays an error). Missing selections never choose a fleet. |
 | `--timeout SECONDS` | Positive, finite number; default **120 per model**, not per fleet. Fractions are accepted. The run and the session export of one model share its deadline. |
 | `--json` | One JSON object on stdout; diagnostics stay on stderr. |
 | `-h`, `--help` | Usage only, exit 0 with valid arguments and loadable support modules. No config read or model launch; **not readiness**. |
@@ -117,11 +117,12 @@ sessions; do not describe model probes as side-effect-free.
 
 `tk-test` owns its sole/default operation `preflight`; [dependencies.json](references/dependencies.json)
 declares no native targets. The local [scripts/tk-resolve.py](scripts/tk-resolve.py) requires an
-explicit config argument for this model-bearing operation. With valid choices it reports
-`owned` / `owned_policy`, or `owned` / `disabled` for `delegation: off`, with null target and
-preserved requested bindings. Missing config or a wrong operation gives `blocked` /
-`invalid_config`, exit 2. No capability snapshot is required for the owned route. Resolver exit 0
-means a route was computed, **not** that preflight ran or the fleet passed.
+explicit config argument for this model-bearing operation unless the environment supplies all
+three classes. With valid choices it reports `owned` / `owned_policy`, or `owned` / `disabled`
+for `delegation: off`, with null target and preserved requested bindings. Missing config or a
+wrong operation gives `blocked` / `invalid_config`, exit 2. No capability snapshot is required
+for the owned route. Resolver exit 0 means a route was computed, **not** that preflight ran or
+the fleet passed.
 
 Keep peer states separate: **present** means found, **loaded** means the host loaded the
 source-qualified skill, **compatible** means required host/version/source/capability gates pass,
@@ -136,9 +137,9 @@ waiving its model probes or evidence gates. Never replace it with a peer's self-
 
 ## Fallback
 
-- No config: stop and return the missing-choice problem to `tk-router`, which owns config-free
-  bootstrap and user selection. If it is unavailable, report that prerequisite as missing;
-  do not invent a default fleet.
+- No config, and the `THUNDERKIT_*` variables do not supply all three classes: stop and return
+  the missing-choice problem to `tk-router`, which owns config-free bootstrap and user selection.
+  If it is unavailable, report that prerequisite as missing; do not invent a default fleet.
 - Missing Python/POSIX support, script or local assets: report **not run** when the CLI cannot
   start. If it starts and reports `invalid_assets`, retain that failure. Never reconstruct a
   passing report or borrow another installation's helpers/catalog.
@@ -166,6 +167,8 @@ The script's normal report has exactly these fields:
 - `classes`: normalized requested classes, preserving order and literal `"all"`.
   `resolved_classes` copies planner/executors unchanged and includes **only verified reviewers**;
   its planner/executor entries do not themselves certify success.
+- `class_sources`: where each class came from,
+  `{"planner": "environment"|"config", "executors": ..., "reviewers": ...}`.
 - `reviewer_candidates`, `reviewers_mode: explicit|all`, `required_failures`,
   `unavailable_candidates`, sorted `reviewer_families`, `reviewer_family_count`,
   `review_families_min`, boolean `family_gate`, and `warnings`.

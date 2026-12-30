@@ -193,7 +193,8 @@ footer{margin-top:3rem;padding-top:1rem;border-top:1px solid var(--brd);color:va
     &quot;Reject repeated model keys within each class array, duplicate ecosystems and escaping/nonportable frozen paths. Frozen paths are literal repository-relative POSIX paths; do not expand home directories or environment variables.&quot;,
     &quot;A model key that models.json.retired lists is invalid; the error names the catalog key that replaces it.&quot;,
     &quot;reviewers: all draws candidates from every catalog model, not merely the planner and executors. Preflight forms the reachable reviewer set from successful responses and reports unavailable optional candidates. Explicit model selections must succeed without substitution; the distinct-family minimum is an independent gate.&quot;,
-    &quot;defaults.review_families_min matches models.json.families_min_default. Both Anthropic models still count as one family.&quot;
+    &quot;defaults.review_families_min matches models.json.families_min_default. Both Anthropic models still count as one family.&quot;,
+    &quot;THUNDERKIT_PLANNER, THUNDERKIT_EXECUTORS and THUNDERKIT_REVIEWERS replace the matching class for the process whose environment sets them; an unset or empty variable leaves that class to the file. They never set operational fields and are never written to the file. A config may omit classes when the environment supplies all three.&quot;
   ]
 }
 </code></pre>

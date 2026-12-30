@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from copy import deepcopy
 import importlib
 import os
@@ -52,8 +52,9 @@ class ModelConfigCase(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.sandbox = Path(temporary.name)
 
-    def normalize(self, raw: JsonObject) -> tuple[JsonObject, list[str]]:
+    def normalize(self, raw: JsonObject | None, *environ: Mapping[str, str] | None) -> tuple[JsonObject, list[str]]:
         before, catalog_before = deepcopy(raw), deepcopy(self.catalog)
+        environ_before = [None if item is None else dict(item) for item in environ]
         files, environment = set(self.sandbox.rglob("*")), dict(os.environ)
         try:
             with patch("builtins.open", side_effect=AssertionError("unexpected file access")), \
@@ -61,11 +62,12 @@ class ModelConfigCase(unittest.TestCase):
                     patch("subprocess.Popen", side_effect=AssertionError("unexpected process")), \
                     patch("os.system", side_effect=AssertionError("unexpected process")), \
                     patch("socket.socket", side_effect=AssertionError("unexpected network")):
-                result: tuple[JsonObject, list[str]] = self.api.normalize_config(raw, self.catalog)
+                result: tuple[JsonObject, list[str]] = self.api.normalize_config(raw, self.catalog, *environ)
                 return result
         finally:
             self.assertEqual(raw, before)
             self.assertEqual(self.catalog, catalog_before)
+            self.assertEqual([None if item is None else dict(item) for item in environ], environ_before)
             self.assertEqual(set(self.sandbox.rglob("*")), files)
             self.assertEqual(dict(os.environ), environment)
 

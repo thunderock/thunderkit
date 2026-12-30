@@ -125,6 +125,45 @@ A supplied `decided_at` is preserved; readers never invent one. See the
 A backend never replaces a selected model or lowers the family minimum. Unsupported host/model
 mappings are reported explicitly; changing a choice requires the user, not an automatic fallback.
 
+### Choosing classes from the environment
+
+Three environment variables choose classes without changing `.thunderkit/config.json`:
+
+| Variable | Value | Example |
+|---|---|---|
+| `THUNDERKIT_PLANNER` | one catalog key from [`models.json`](skills/references/models.json) | `sol` |
+| `THUNDERKIT_EXECUTORS` | comma-separated catalog keys, in the order given | `opus5,fable51` |
+| `THUNDERKIT_REVIEWERS` | `all`, or comma-separated catalog keys | `sol,opus5` |
+
+Whitespace around the value and around each key is ignored. An unset or empty variable chooses
+nothing, and a value that is not a valid choice fails with an error that names the variable.
+
+Precedence is per class: a set variable replaces that class from `.thunderkit/config.json`, and
+each class whose variable is unset comes from the file. With all three set, the project's own
+`.thunderkit/config.json` may be absent. The operational fields (`review_families_min`,
+`max_layers`, `frozen_paths`, `ecosystems`, `delegation`) never come from the environment: they
+still come from `config.json` or their defaults.
+
+Thunderkit reads the variables from the environment of the OpenCode server that loads it. By
+default a plain `opencode` attaches to OpenCode's background service, starting it when none is
+running, and the service keeps the environment it started with. A variable in the environment of
+the command that starts the service, such as one exported in your shell profile, therefore holds
+for every session that attaches to that service; one set on a later `opencode` command never
+reaches it. Defaults belong in the environment the service starts with:
+`opencode service set env THUNDERKIT_PLANNER sol` stores one in the service's configuration, and
+the service applies it when it next starts (`opencode service restart`).
+
+A session gets classes of its own only from a server it starts itself:
+`THUNDERKIT_PLANNER=sol opencode --standalone` runs that session on a private server, and
+`THUNDERKIT_PLANNER=sol opencode serve` starts a foreground server that clients reach with
+`--server`. Each uses the environment of its own command, so for a server started that way an
+empty value (`THUNDERKIT_PLANNER= opencode --standalone`) clears a default inherited from your
+shell.
+
+Nothing writes an environment class to `config.json`; keeping a choice is still a `tk-memory`
+save of its explicit values. The resolver reports where each class came from in
+`bindings.sources` (`environment` or `config`), and `tk-test` reports the same as `class_sources`.
+
 ## The skills (22)
 
 | Stage | Skill | What it owns |

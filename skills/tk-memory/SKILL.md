@@ -144,6 +144,10 @@ Canonical write example (illustrative choices, not defaults):
   operational keys/version do not trigger a rewrite. Explicit empty ecosystems stays empty.
   oh-my-openagent (`omo`) is the only ecosystem: any other entry is dropped from the preview
   with one warning, and only an approved save removes it from the file.
+- Classes the environment supplies (`THUNDERKIT_PLANNER`, `THUNDERKIT_EXECUTORS`,
+  `THUNDERKIT_REVIEWERS`; the resolver's `bindings.sources` says `environment`) are session
+  choices, not saved selections. Never write them into `config.json` unless the user explicitly
+  asks to keep them; then save their explicit values through the normal approved save below.
 - `decided_at` is optional. Preserve a supplied string; when absent, leave it absent.
   Never fabricate a historical date, a placeholder, or a timestamp during normalization.
   Record an actual new choice date only when known and included in the approved change.
@@ -197,8 +201,9 @@ does not authorize overwriting the old file; declined approval leaves all files 
    Runtime availability, effective bindings, source fingerprints, host paths and credentials
    never enter `config.json`. Reject proposals containing them; do not silently strip keys.
 2. Obtain normal approval for the specific config/north-star/log changes, including any
-   migration. Validate the approved contained candidate through the save resolver. Refuse
-   writes outside the actual project boundary, symlink escapes and frozen destinations.
+   migration. Validate the approved contained candidate through the save resolver, which
+   checks the candidate file alone and ignores the `THUNDERKIT_*` variables. Refuse writes
+   outside the actual project boundary, symlink escapes and frozen destinations.
 3. Recheck the files against the preview before writing. Concurrent changes require a new
    preview and approval, not an overwrite. Write only the approved owned files; canonical
    configuration uses `schema_version: 2`. Append the dated decision (what, why, rejected),

@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from copy import deepcopy
+from dataclasses import dataclass
 import hashlib
 import json
 import os
 from pathlib import Path
+import subprocess
+import sys
+import tempfile
 from typing import Final, TypeAlias
+import unittest
 
 JsonValue: TypeAlias = str | int | float | bool | None | list["JsonValue"] | dict[str, "JsonValue"]
 JsonObject: TypeAlias = dict[str, JsonValue]
@@ -19,6 +24,8 @@ SCRATCH: Final = Path(os.environ.get("THUNDERKIT_TEST_TMPDIR", str(
     ROOT.parent.parent / ".omo/evidence/thunderkit-skill-deps-review")))
 KEYS: Final = {"schema_version", "skill", "operation", "decision", "reason_code", "detail",
                "target", "bindings", "runtime_home", "evidence_paths"}
+BINDING_KEYS: Final = {"requested", "effective", "observed", "sources"}
+CLASS_VARIABLES: Final = ("THUNDERKIT_PLANNER", "THUNDERKIT_EXECUTORS", "THUNDERKIT_REVIEWERS")
 CONFIGLESS_ROWS: Final = (("tk-ask", "validate"), ("tk-memory", "view"),
                          ("tk-router", "bootstrap"), ("tk-handoff", "save"),
                          ("tk-restore", "load"), ("tk-restore", "preview"), ("tk-restore", "export"))
@@ -49,6 +56,20 @@ FIXTURE_GIT_HEAD: Final = "0123456789abcdef0123456789abcdef01234567"
 BRIDGE_TOOLS: Final = ("background_cancel", "background_output", "call_omo_agent", "glob", "grep", "look_at",
                        "session_info", "session_list", "session_read", "session_search", "skill", "skill_mcp", "task",
                        "todoread", "todowrite")
+
+
+def scrubbed_environment(chosen: Mapping[str, str] | None = None) -> dict[str, str]:
+    """This process's environment without the class variables, plus the ones a test chooses explicitly."""
+    inherited = {key: value for key, value in os.environ.items() if key not in CLASS_VARIABLES}
+    return {**inherited, **(chosen or {})}
+
+
+def make_unreadable(case: unittest.TestCase, directory: Path) -> None:
+    """Deny all access to a scratch directory for one test, restoring it before the test's cleanup removes it."""
+    if os.geteuid() == 0:
+        case.skipTest("permission bits do not bind root")
+    case.addCleanup(directory.chmod, 0o700)
+    directory.chmod(0)
 
 
 def mapping(value: JsonValue) -> JsonObject:
@@ -216,3 +237,39 @@ class Fixture:
                   "--manifest", str(self.root / "dependencies.json"), "--lock", str(self.root / "lock.json"),
                   "--project-root", str(self.root)]
         return result + (["--operation", operation] if operation is not None else [])
+
+
+@dataclass(frozen=True, slots=True)
+class Launch:
+    """How a test starts the resolver: which copy, which class variables it sets, and from which directory."""
+
+    script: Path = SCRIPT
+    variables: Mapping[str, str] | None = None
+    cwd: Path | None = None
+
+
+class ResolverCliCase(unittest.TestCase):
+    """A scratch project root holding a Fixture, with the resolver run against it as a fresh process."""
+
+    def setUp(self) -> None:
+        SCRATCH.mkdir(parents=True, exist_ok=True)
+        temporary = tempfile.TemporaryDirectory(dir=SCRATCH)
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.fixture = Fixture(self.root)
+
+    def cli(self, args: list[str], exit_code: int = 0, launch: Launch = Launch()) -> JsonObject:
+        process = subprocess.run([sys.executable, "-B", str(launch.script), *args, "--json"], cwd=launch.cwd or self.root,
+                                 env=scrubbed_environment(launch.variables), capture_output=True, text=True,
+                                 check=False, timeout=15)
+        self.assertEqual(process.returncode, exit_code, process.stderr)
+        result: JsonValue = json.loads(process.stdout)
+        record = mapping(result)
+        self.assertEqual(set(record), KEYS)
+        self.assertEqual(set(mapping(record["bindings"])), BINDING_KEYS)
+        self.assertIsNone(mapping(record["bindings"])["observed"])
+        if exit_code == 2:
+            self.assertEqual(record["reason_code"], "invalid_config")
+        if record["decision"] != "delegate":
+            self.assertEqual(mapping(record["bindings"])["effective"], {})
+        return record

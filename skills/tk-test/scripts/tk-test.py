@@ -39,7 +39,8 @@ try:
             raise ImportError(_name)
     import model_config
     import preflight_protocols
-    from model_config import ConfigError, JsonObject, JsonValue, distinct_families, load_json, normalize_config, selected_models
+    from model_config import (ConfigError, JsonObject, JsonValue, class_sources, distinct_families, load_json,
+                              normalize_config, selected_models)
     from preflight_protocols import (Harness, Outcome, ProtocolError, Status, Wire, command, decode, export_command,
                                      identify, integer, mapping, text)
     if any(Path(module.__file__ or "").absolute().parent != Path(__file__).absolute().parent
@@ -51,10 +52,11 @@ except (ImportError, OSError, SyntaxError, UnicodeError):
     raise
 
 OUTPUT_LIMIT: Final = 1_048_576
+DEFAULT_CONFIG: Final = Path(".thunderkit", "config.json")
 
 
 class _Arguments(argparse.Namespace):
-    config: str = ".thunderkit/config.json"
+    config: str = str(DEFAULT_CONFIG)
     timeout: float = 120.0
     json: bool = False
     help: bool = False
@@ -84,6 +86,21 @@ def catalog_wires(catalog: JsonObject) -> dict[str, tuple[Wire, ...]]:
             wires.append(wire)
         result[key] = tuple(wires)
     return result
+
+
+def load_config(path: Path) -> JsonObject | None:
+    """Read the config file; only a missing .thunderkit/config.json leaves the model classes to the environment."""
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        if path.parts[-2:] == DEFAULT_CONFIG.parts:
+            return None
+        raise ConfigError(f"{path} does not exist") from None
+    except OSError as exc:
+        raise ConfigError(f"{path}: cannot read ({type(exc).__name__})") from None
+    if not os.path.isfile(path):
+        raise ConfigError(f"{path} must be a regular file")
+    return load_json(str(path))
 
 
 def run_child(argv: list[str], timeout: float) -> str | tuple[Status, str]:
@@ -177,7 +194,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     arguments = list(sys.argv[1:] if argv is None else argv)
     json_mode = "--json" in arguments
     parser = _Parser(add_help=False, allow_abbrev=False)
-    parser.add_argument("--config", default=".thunderkit/config.json")
+    parser.add_argument("--config", default=str(DEFAULT_CONFIG))
     parser.add_argument("--timeout", type=float, default=120.0)
     parser.add_argument("--json", action="store_true")
     parser.add_argument("-h", "--help", action="store_true")
@@ -201,9 +218,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (ConfigError, ProtocolError, ValueError, RecursionError):
         return failure("invalid_assets", json_mode)
     try:
-        if not Path(args.config).is_file():
-            return failure("invalid_config", json_mode)
-        cfg, warnings = normalize_config(load_json(args.config), catalog)
+        cfg, warnings = normalize_config(load_config(Path(args.config)), catalog, os.environ)
         selection = selected_models(cfg, catalog)
     except ConfigError as exc:
         return failure("invalid_config", json_mode, exc.detail)
@@ -218,6 +233,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         wire = next((item for item in choices if shutil.which(item.harness.value)), choices[0])
         outcomes[key] = probe(wire, args.timeout)
     report = aggregate(cfg, catalog, outcomes)
+    report["class_sources"] = dict(class_sources(os.environ))
     report["warnings"] = list(warnings)
     for key, outcome in outcomes.items():
         if outcome.status != "reachable":
@@ -228,6 +244,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(json.dumps(report))
     else:
         print(f"classes: {json.dumps(report['classes'])}")
+        print(f"class sources: {json.dumps(report['class_sources'])}")
         for key, raw_row in mapping(report["models"]).items():
             row = mapping(raw_row)
             print(f"{key}: {row['harness']} {row['status']} ({row['reason_code']})")

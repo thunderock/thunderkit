@@ -42,6 +42,8 @@ const REPLIES = [
 const TURNS = ["Check Thunderkit's status, but do not record the project's lock: I have not agreed.", "I agree: record the project's oh-my-openagent lock."];
 /** The model classes the project's configuration selects, as Thunderkit's resolver tests select them. */
 const CLASSES = /** @type {Record<string, string | string[]>} */ ({ planner: "opus5", executors: ["fable51"], reviewers: ["fable51", "opus5"] });
+/** The variables that would choose model classes ahead of that configuration; the resolver runs without them. */
+const CLASS_VARIABLES = ["THUNDERKIT_PLANNER", "THUNDERKIT_EXECUTORS", "THUNDERKIT_REVIEWERS"];
 const PLAN = registry.skills["tk-plan"].targets.find((/** @type {any} */ target) => target.ecosystem === "omo");
 const OMO_TARGETS = Object.values(registry.skills).flatMap((/** @type {any} */ skill) => skill.targets ?? []).filter((/** @type {any} */ target) => target.ecosystem === "omo");
 
@@ -77,7 +79,8 @@ function resolvePlan(lock) {
   const project = run.sandbox.work;
   const args = [join(run.skillRoot, "scripts", "tk-resolve.py"), "--skill", "tk-plan", "--operation", "plan", "--project-root", project,
     "--config", join(project, ".thunderkit", "config.json"), "--capabilities", run.snapshotPath, ...(lock ? ["--lock", run.lockPath] : []), "--json"];
-  const result = spawnSync("python3", ["-B", ...args], { encoding: "utf8" });
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !CLASS_VARIABLES.includes(name)));
+  const result = spawnSync("python3", ["-B", ...args], { encoding: "utf8", env });
   assert.ok(result.stdout, `the resolver answered: ${result.stderr}`);
   return { exit: result.status, record: JSON.parse(result.stdout) };
 }

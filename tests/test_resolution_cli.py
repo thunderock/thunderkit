@@ -1,43 +1,19 @@
 from __future__ import annotations
 
 from copy import deepcopy
-import json
 import hashlib
 from pathlib import Path
 import shutil
 import subprocess
 import sys
-import tempfile
 import unittest
 
-from resolution_fixtures import (BAD_PATHS, CONFIGLESS_ROWS, KEYS, REFERENCES, SCRATCH,
-                                 SCRIPT, SHAPE_ROWS, Fixture, JsonObject, JsonValue,
-                                 mapping, sequence, text)
+from resolution_fixtures import (BAD_PATHS, CONFIGLESS_ROWS, REFERENCES, SHAPE_ROWS, Fixture, JsonObject, JsonValue,
+                                 Launch, ResolverCliCase, mapping, scrubbed_environment, sequence, text)
 import scenario_fixtures
 
 
-class ResolutionCliTests(unittest.TestCase):
-    def setUp(self) -> None:
-        SCRATCH.mkdir(parents=True, exist_ok=True)
-        temporary = tempfile.TemporaryDirectory(dir=SCRATCH)
-        self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
-        self.fixture = Fixture(self.root)
-
-    def cli(self, args: list[str], exit_code: int = 0, script: Path = SCRIPT) -> JsonObject:
-        process = subprocess.run([sys.executable, "-B", str(script), *args, "--json"], cwd=self.root,
-                                 capture_output=True, text=True, check=False, timeout=15)
-        self.assertEqual(process.returncode, exit_code, process.stderr)
-        result: JsonValue = json.loads(process.stdout)
-        record = mapping(result)
-        self.assertEqual(set(record), KEYS)
-        self.assertIsNone(mapping(record["bindings"])["observed"])
-        if exit_code == 2:
-            self.assertEqual(record["reason_code"], "invalid_config")
-        if record["decision"] != "delegate":
-            self.assertEqual(mapping(record["bindings"])["effective"], {})
-        return record
-
+class ResolutionCliTests(ResolverCliCase):
     def test_cli_preserves_inputs_when_computing_one_decision(self) -> None:
         args = self.fixture.arguments()
         paths = [path for path in self.root.rglob("*") if path.is_file()]
@@ -319,7 +295,7 @@ class ResolutionCliTests(unittest.TestCase):
         shutil.copyfile(self.root / "dependencies.json", references / "dependencies.json")
         manifest = args.index("--manifest")
         args = args[:manifest] + args[manifest + 2:]
-        result = self.cli(args, script=scripts / "tk-resolve.py")
+        result = self.cli(args, launch=Launch(script=scripts / "tk-resolve.py"))
         self.assertEqual(result["decision"], "delegate")
         self.assertFalse((scripts / "__pycache__").exists())
 
@@ -332,8 +308,9 @@ class ResolutionCliTests(unittest.TestCase):
         shutil.copyfile(REFERENCES / "models.json", self.root / "models.json")
         args = self.fixture.arguments()
         without_manifest = args[:args.index("--manifest")] + args[args.index("--project-root"):]
-        self.cli(without_manifest, 2, scripts / "tk-resolve.py")
-        result = self.cli(args + ["--catalog", str(self.root / "models.json")], script=scripts / "tk-resolve.py")
+        relocated = Launch(script=scripts / "tk-resolve.py")
+        self.cli(without_manifest, 2, relocated)
+        result = self.cli(args + ["--catalog", str(self.root / "models.json")], launch=relocated)
         self.assertEqual(result["decision"], "delegate")
 
     def test_import_when_bytecode_writing_was_enabled(self) -> None:
@@ -343,8 +320,8 @@ class ResolutionCliTests(unittest.TestCase):
             self.assertTrue((REFERENCES / name).is_file(), name)
             shutil.copyfile(REFERENCES / name, scripts / name)
         code = "import runpy,sys\nsys.dont_write_bytecode=False\nrunpy.run_path(sys.argv[1])\nprint(sys.dont_write_bytecode)"
-        process = subprocess.run([sys.executable, "-I", "-c", code, str(scripts / "tk-resolve.py")],
-                                 cwd=self.root, capture_output=True, text=True, timeout=15, check=False)
+        process = subprocess.run([sys.executable, "-I", "-c", code, str(scripts / "tk-resolve.py")], cwd=self.root,
+                                 env=scrubbed_environment(), capture_output=True, text=True, timeout=15, check=False)
         self.assertEqual((process.returncode, process.stdout, process.stderr), (0, "False\n", ""))
         self.assertFalse((scripts / "__pycache__").exists())
 
