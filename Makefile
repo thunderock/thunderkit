@@ -17,6 +17,7 @@ TMPDIR ?= $(CURDIR)/.omo-tmp
 THUNDERKIT_TEST_TMPDIR ?= $(TMPDIR)
 PYTHONPYCACHEPREFIX ?= $(TMPDIR)/pycache
 export TMPDIR THUNDERKIT_TEST_TMPDIR PYTHONPYCACHEPREFIX
+unexport THUNDERKIT_PLANNER THUNDERKIT_EXECUTORS THUNDERKIT_REVIEWERS
 export PYTHONPATH := $(CURDIR)/tests:$(CURDIR)
 
 .PHONY: setup setup-dev run_tests e2e lint site site-verify clean private-temp check-runtime
