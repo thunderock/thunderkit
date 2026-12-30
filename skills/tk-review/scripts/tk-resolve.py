@@ -174,7 +174,7 @@ def resolve(argv: Sequence[str]) -> JsonObject:
             return model_config.load_json(str(path))
 
         def absent(path: Path) -> bool:
-            """Whether nothing at all is at the project's own config path; an unreadable entry is not absent."""
+            """Whether nothing at all is at the path; an unreadable entry is not absent."""
             try:
                 os.lstat(path)
             except FileNotFoundError:
@@ -187,7 +187,7 @@ def resolve(argv: Sequence[str]) -> JsonObject:
             """Whether --config names the project's own .thunderkit/config.json while nothing is there."""
             try:
                 path = Path(path_text(value, "config"))
-                return path.resolve() == own_config.resolve() and absent(path)
+                return absent(own_config) and absent(path) and path.resolve() == own_config.resolve()
             except (OSError, RuntimeError, ValueError):
                 return False
 
