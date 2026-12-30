@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+import os
 from pathlib import Path
 from typing import Final
 import unittest
@@ -124,6 +125,25 @@ class ProjectFileTests(ResolverCliCase):
             with self.subTest(variables=launch.variables):
                 result = self.cli(self.route(str(self.root / ".thunderkit/config.json")), 2, launch)
                 self.assertEqual((named(result["detail"]), result["evidence_paths"]), (set(), []))
+
+    def test_unreadable_project_config_file_is_reported_whether_named_or_omitted(self) -> None:
+        config = self.project_config() / "config.json"
+        if os.geteuid() == 0:
+            self.skipTest("permission bits do not bind root")
+        self.addCleanup(config.chmod, 0o600)
+        config.chmod(0)
+        omitted = ["--skill", "tk-router", "--operation", "route", "--project-root", str(self.root)]
+        for args in (self.route(str(config)), omitted):
+            with self.subTest(args=args):
+                result = self.cli(args, 2, CHOSEN)
+                self.assertEqual((result["decision"], result["evidence_paths"]), ("blocked", []))
+
+    def test_absent_project_config_behind_a_linked_directory_leaves_the_classes_to_the_variables(self) -> None:
+        (self.root / "settings").mkdir()
+        (self.root / ".thunderkit").symlink_to(self.root / "settings", target_is_directory=True)
+        result = self.cli(self.route(str(self.root / ".thunderkit/config.json")), launch=CHOSEN)
+        bindings = mapping(result["bindings"])
+        self.assertEqual((result["decision"], bindings["sources"], result["evidence_paths"]), ("owned", FROM_ENVIRONMENT, []))
 
     def test_missing_config_keeps_its_error_unless_it_is_the_absent_project_default(self) -> None:
         args = self.fixture.arguments()
