@@ -116,16 +116,6 @@ def validate_candidate(candidate: JsonObject, pin: JsonObject) -> None:
             raise model_config.ConfigError("native_roles must cover exactly the required model classes")
 
 
-def _absent_inside(value: str, project: Path) -> bool:
-    """Whether --config names nothing yet inside the project root, leaving the classes to the environment."""
-    try:
-        path = Path(path_text(value, "config"))
-        return not os.path.lexists(path) and path.resolve().is_relative_to(project)
-    except (OSError, RuntimeError, ValueError):
-        # Let consume() report the unusable path.
-        return False
-
-
 def _resource(name: str, override: str | None) -> str:
     if override is not None:
         return override
@@ -166,6 +156,7 @@ def resolve(argv: Sequence[str]) -> JsonObject:
             raise model_config.ConfigError("--project-root cannot be resolved") from None
         if not project.is_dir():
             raise model_config.ConfigError("--project-root must be an existing directory")
+        own_config = project / ".thunderkit" / "config.json"
 
         def consume(value: str | None, field: str) -> JsonObject:
             if value is None:
@@ -173,14 +164,32 @@ def resolve(argv: Sequence[str]) -> JsonObject:
             try:
                 path = Path(path_text(value, field)).resolve(strict=True)
                 relative = path.relative_to(project).as_posix()
-                if not path.is_file():
-                    raise model_config.ConfigError(f"--{field} must be a regular file")
             except (OSError, RuntimeError, ValueError):
                 raise model_config.ConfigError(f"--{field} must be inside --project-root; evidence paths are repository-relative") from None
+            if not path.is_file():
+                raise model_config.ConfigError(f"--{field} must be a regular file")
             with path.open("rb") as stream:
                 stream.read(1)
                 evidence_paths.append(relative)
             return model_config.load_json(str(path))
+
+        def absent(path: Path) -> bool:
+            """Whether nothing at all is at the project's own config path; an unreadable entry is not absent."""
+            try:
+                os.lstat(path)
+            except FileNotFoundError:
+                return True
+            except OSError:
+                return False
+            return False
+
+        def config_absent(value: str) -> bool:
+            """Whether --config names the project's own .thunderkit/config.json while nothing is there."""
+            try:
+                path = Path(path_text(value, "config"))
+                return path.resolve() == own_config and absent(path)
+            except (OSError, RuntimeError, ValueError):
+                return False
 
         manifest = model_config.load_json(_resource("dependencies.json", args.manifest))
         if type(manifest.get("schema_version")) is not int or manifest.get("schema_version") != 2:
@@ -200,10 +209,11 @@ def resolve(argv: Sequence[str]) -> JsonObject:
         required = f"--config is required for model-bearing operation {args.skill} {operation}"
         absence: str | None = None
         if args.config is None:
-            if environ is None:
+            # Without --config the variables may choose every class only while the project has no config of its own.
+            if environ is None or not absent(own_config):
                 raise model_config.ConfigError(required)
             absence = f"{required} unless {', '.join(model_config.CLASS_VARIABLES.values())} are all set"
-        elif environ is not None and _absent_inside(args.config, project):
+        elif environ is not None and config_absent(args.config):
             absence = f"{args.config} does not exist"
         raw_config = consume(args.config, "config") if absence is None else None
         catalog = model_config.load_json(_resource("models.json", args.catalog))
