@@ -70,7 +70,8 @@ try:
             raise ImportError(_name)
     import model_config
     import preflight_protocols
-    from model_config import ConfigError, JsonObject, JsonValue, distinct_families, load_json, normalize_config, selected_models
+    from model_config import (ConfigError, JsonObject, JsonValue, class_sources, distinct_families, load_json,
+                              normalize_config, selected_models)
     from preflight_protocols import (Harness, Outcome, ProtocolError, Status, Wire, command, decode, export_command,
                                      identify, integer, mapping, text)
     if any(Path(module.__file__ or &quot;&quot;).absolute().parent != Path(__file__).absolute().parent
@@ -231,10 +232,15 @@ def main(argv: Sequence[str] | None = None) -&gt; int:
         wires = catalog_wires(catalog)
     except (ConfigError, ProtocolError, ValueError, RecursionError):
         return failure(&quot;invalid_assets&quot;, json_mode)
+    config = Path(args.config)
     try:
-        if not Path(args.config).is_file():
+        if config.is_file():
+            raw: JsonObject | None = load_json(args.config)
+        elif os.path.lexists(config):
             return failure(&quot;invalid_config&quot;, json_mode)
-        cfg, warnings = normalize_config(load_json(args.config), catalog)
+        else:
+            raw = None
+        cfg, warnings = normalize_config(raw, catalog, os.environ)
         selection = selected_models(cfg, catalog)
     except ConfigError as exc:
         return failure(&quot;invalid_config&quot;, json_mode, exc.detail)
@@ -249,6 +255,7 @@ def main(argv: Sequence[str] | None = None) -&gt; int:
         wire = next((item for item in choices if shutil.which(item.harness.value)), choices[0])
         outcomes[key] = probe(wire, args.timeout)
     report = aggregate(cfg, catalog, outcomes)
+    report[&quot;class_sources&quot;] = dict(class_sources(os.environ))
     report[&quot;warnings&quot;] = list(warnings)
     for key, outcome in outcomes.items():
         if outcome.status != &quot;reachable&quot;:
@@ -259,6 +266,7 @@ def main(argv: Sequence[str] | None = None) -&gt; int:
         print(json.dumps(report))
     else:
         print(f&quot;classes: {json.dumps(report[&#x27;classes&#x27;])}&quot;)
+        print(f&quot;class sources: {json.dumps(report[&#x27;class_sources&#x27;])}&quot;)
         for key, raw_row in mapping(report[&quot;models&quot;]).items():
             row = mapping(raw_row)
             print(f&quot;{key}: {row[&#x27;harness&#x27;]} {row[&#x27;status&#x27;]} ({row[&#x27;reason_code&#x27;]})&quot;)

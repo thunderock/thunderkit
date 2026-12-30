@@ -73,6 +73,8 @@ footer{margin-top:3rem;padding-top:1rem;border-top:1px solid var(--brd);color:va
 <p>  <code>reviewers</code> is a nonempty unique ordered array or the literal <code>&quot;all&quot;</code>. Preserve the   selections and their order. Provider IDs, host paths and source paths are not model keys.</p>
 <ul><li>Missing classes are undecided and block saving; ask for explicit choices. Missing</li></ul>
 <p>  operational keys receive only in-memory defaults: <code>review_families_min: 2</code>,   <code>max_layers: 3</code>, <code>frozen_paths: []</code>, <code>ecosystems: [&quot;omo&quot;]</code>, <code>delegation: &quot;auto&quot;</code>.   An existing <code>classes</code> file without <code>schema_version</code> is supported as version 2; missing   operational keys/version do not trigger a rewrite. Explicit empty ecosystems stays empty.   oh-my-openagent (<code>omo</code>) is the only ecosystem: any other entry is dropped from the preview   with one warning, and only an approved save removes it from the file.</p>
+<ul><li>Classes the environment supplies (<code>THUNDERKIT_PLANNER</code>, <code>THUNDERKIT_EXECUTORS</code>,</li></ul>
+<p>  <code>THUNDERKIT_REVIEWERS</code>; the resolver&#x27;s <code>bindings.sources</code> says <code>environment</code>) are session   choices, not saved selections. Never write them into <code>config.json</code> unless the user explicitly   asks to keep them; then save their explicit values through the normal approved save below.</p>
 <ul><li><code>decided_at</code> is optional. Preserve a supplied string; when absent, leave it absent.</li></ul>
 <p>  Never fabricate a historical date, a placeholder, or a timestamp during normalization.   Record an actual new choice date only when known and included in the approved change.</p>
 <ul><li><code>reviewers: &quot;all&quot;</code> retains all reachable catalog candidates, not just planner/executors.</li></ul>
@@ -97,7 +99,7 @@ footer{margin-top:3rem;padding-top:1rem;border-top:1px solid var(--brd);color:va
 <ol><li>Read existing owned files and retain their byte identity. Normalize the saved config</li></ol>
 <p>   and the proposed candidate, show the exact delta, and preserve all unmodified choices.    Runtime availability, effective bindings, source fingerprints, host paths and credentials    never enter <code>config.json</code>. Reject proposals containing them; do not silently strip keys.</p>
 <ol><li>Obtain normal approval for the specific config/north-star/log changes, including any</li></ol>
-<p>   migration. Validate the approved contained candidate through the save resolver. Refuse    writes outside the actual project boundary, symlink escapes and frozen destinations.</p>
+<p>   migration. Validate the approved contained candidate through the save resolver, which    checks the candidate file alone and ignores the <code>THUNDERKIT_*</code> variables. Refuse writes    outside the actual project boundary, symlink escapes and frozen destinations.</p>
 <ol><li>Recheck the files against the preview before writing. Concurrent changes require a new</li></ol>
 <p>   preview and approval, not an overwrite. Write only the approved owned files; canonical    configuration uses <code>schema_version: 2</code>. Append the dated decision (what, why, rejected),    recording an old selection as the rejected alternative when a choice changes.</p>
 <ol><li>Read back the result and normalize any saved config again. Report which writes actually</li></ol>

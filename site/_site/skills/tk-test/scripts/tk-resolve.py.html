@@ -147,6 +147,16 @@ def validate_candidate(candidate: JsonObject, pin: JsonObject) -&gt; None:
             raise model_config.ConfigError(&quot;native_roles must cover exactly the required model classes&quot;)
 
 
+def _absent_inside(value: str, project: Path) -&gt; bool:
+    &quot;&quot;&quot;Whether --config names nothing yet inside the project root, leaving the classes to the environment.&quot;&quot;&quot;
+    try:
+        path = Path(path_text(value, &quot;config&quot;))
+        return not os.path.lexists(path) and path.resolve().is_relative_to(project)
+    except (OSError, RuntimeError, ValueError):
+        # Let consume() report the unusable path.
+        return False
+
+
 def _resource(name: str, override: str | None) -&gt; str:
     if override is not None:
         return override
@@ -169,7 +179,7 @@ def resolve(argv: Sequence[str]) -&gt; JsonObject:
         parser.parse_args(argv, namespace=args)
     except model_config.ConfigError as exc:
         argument_error = exc
-    bindings: JsonObject = {&quot;requested&quot;: {}, &quot;effective&quot;: {}, &quot;observed&quot;: None}
+    bindings: JsonObject = {&quot;requested&quot;: {}, &quot;effective&quot;: {}, &quot;observed&quot;: None, &quot;sources&quot;: {}}
     evidence_paths: list[JsonValue] = []
     record: JsonObject = {&quot;schema_version&quot;: 1, &quot;skill&quot;: args.skill, &quot;operation&quot;: args.operation,
                           &quot;decision&quot;: &quot;blocked&quot;, &quot;reason_code&quot;: &quot;invalid_config&quot;, &quot;detail&quot;: &quot;&quot;,
@@ -216,14 +226,29 @@ def resolve(argv: Sequence[str]) -&gt; JsonObject:
             raise model_config.ConfigError(f&quot;Unknown operation {operation!r} for {args.skill}&quot;)
         if (args.skill, operation) in MODEL_FREE:
             return finish(&quot;owned&quot;, &quot;owned_policy&quot;, &quot;Model-free Thunderkit-owned operation; no model configuration read&quot;)
+        # tk-memory save validates the candidate file it is about to write, so only that file may choose classes.
+        environ = None if (args.skill, operation) == (&quot;tk-memory&quot;, &quot;save&quot;) else os.environ
+        required = f&quot;--config is required for model-bearing operation {args.skill} {operation}&quot;
+        absence: str | None = None
         if args.config is None:
-            raise model_config.ConfigError(f&quot;--config is required for model-bearing operation {args.skill} {operation}&quot;)
-        raw_config = consume(args.config, &quot;config&quot;)
+            if environ is None:
+                raise model_config.ConfigError(required)
+            absence = f&quot;{required} unless {&#x27;, &#x27;.join(model_config.CLASS_VARIABLES.values())} are all set&quot;
+        elif environ is not None and _absent_inside(args.config, project):
+            absence = f&quot;{args.config} does not exist&quot;
+        raw_config = consume(args.config, &quot;config&quot;) if absence is None else None
         catalog = model_config.load_json(_resource(&quot;models.json&quot;, args.catalog))
-        cfg, _warnings = model_config.normalize_config(raw_config, catalog)
+        sources = model_config.class_sources(environ)
+        try:
+            cfg, _warnings = model_config.normalize_config(raw_config, catalog, environ)
+        except model_config.ConfigError as exc:
+            if absence is None or &quot;config&quot; not in sources.values():
+                raise
+            raise model_config.ConfigError(f&quot;{absence}; {exc.detail}&quot;) from None
         selected: JsonObject = {key: [item for item in value] if isinstance(value, list) else value
                                 for key, value in model_config.selected_models(cfg, catalog).items()}
         bindings[&quot;requested&quot;] = expect_object(cfg.get(&quot;classes&quot;), &quot;classes&quot;)
+        bindings[&quot;sources&quot;] = dict(sources)
         if cfg.get(&quot;delegation&quot;) == &quot;off&quot;:
             return finish(&quot;owned&quot;, &quot;disabled&quot;, &quot;Native delegation is disabled&quot;)
         ecosystems = expect_object(manifest.get(&quot;ecosystems&quot;), &quot;manifest.ecosystems&quot;)
