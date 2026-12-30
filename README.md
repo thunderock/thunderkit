@@ -125,6 +125,35 @@ A supplied `decided_at` is preserved; readers never invent one. See the
 A backend never replaces a selected model or lowers the family minimum. Unsupported host/model
 mappings are reported explicitly; changing a choice requires the user, not an automatic fallback.
 
+### Choosing classes from the environment
+
+Three environment variables choose classes without changing `.thunderkit/config.json`:
+
+| Variable | Value | Example |
+|---|---|---|
+| `THUNDERKIT_PLANNER` | one catalog key from [`models.json`](skills/references/models.json) | `sol` |
+| `THUNDERKIT_EXECUTORS` | comma-separated catalog keys, in the order given | `opus5,fable51` |
+| `THUNDERKIT_REVIEWERS` | `all`, or comma-separated catalog keys | `sol,opus5` |
+
+Whitespace around the value and around each key is ignored. An unset or empty variable chooses
+nothing, and a value that is not a valid choice fails with an error that names the variable.
+
+Precedence is per class: a set variable replaces that class from `.thunderkit/config.json`, and
+each class whose variable is unset comes from the file. With all three set, the file is optional.
+The operational fields (`review_families_min`, `max_layers`, `frozen_paths`, `ecosystems`,
+`delegation`) never come from the environment: they still come from `config.json` or their
+defaults.
+
+A variable holds for the process that carries it. Exported in your shell profile, it is the
+default for every session. Set on the command that starts a session's OpenCode server, as in
+`THUNDERKIT_PLANNER=sol opencode`, it holds for that session only, and an empty value
+(`THUNDERKIT_PLANNER= opencode`) clears an exported default for that session. A session attached
+to an OpenCode server that is already running uses that server's environment.
+
+Nothing writes an environment class to `config.json`; keeping a choice is still a `tk-memory`
+save of its explicit values. The resolver reports where each class came from in
+`bindings.sources` (`environment` or `config`), and `tk-test` reports the same as `class_sources`.
+
 ## The skills (22)
 
 | Stage | Skill | What it owns |

@@ -99,6 +99,36 @@ Do not expand `~` or environment variables. `src/config.json`, `src/my file.py`,
 are relative paths; `src/../outside`, `C:relative`, and `src\config.json` are invalid.
 Invalid input must produce an actionable error before any subprocess starts.
 
+**Environment overrides.** Three variables replace a class for the process whose environment
+sets them, without changing the file:
+
+| Variable | Replaces | Value | Example |
+|---|---|---|---|
+| `THUNDERKIT_PLANNER` | planner | One catalog key | `sol` |
+| `THUNDERKIT_EXECUTORS` | executors | Comma-separated catalog keys, order kept | `opus5,fable51` |
+| `THUNDERKIT_REVIEWERS` | reviewers | `all` or comma-separated catalog keys | `sol,opus5` |
+
+Whitespace around the value and around each item is ignored; an unset or empty variable selects
+nothing. Precedence is per class: a set variable replaces that class, and every class whose
+variable is unset comes from `.thunderkit/config.json`. With all three set the file is optional:
+the resolver's `--config` may be omitted or name a missing file inside the project root, and
+`tk-test`'s default path may be absent. Operational fields never come from the environment; they
+come from the file or the in-memory defaults above. Exported in a shell profile, a variable is
+the default for every session; set when a session's OpenCode server starts, it holds for that
+session only, and an empty value clears an exported default there. A session attached to an
+already-running server uses that server's environment.
+
+Legacy `models` configurations are converted first, and the environment then applies per class.
+The effective selection is what is validated. A variable that fails validation produces an error
+naming it: an unknown key, a retired key (the error names its replacement), an empty list item,
+a duplicate, a comma in `THUNDERKIT_PLANNER`, or `all` mixed with keys.
+
+Nothing writes an environment class to `config.json`. `tk-memory save` validates its candidate
+file alone and ignores the variables, so keeping an environment choice means saving its explicit
+values with the user's normal approval. The resolver records where each class came from in
+`bindings.sources` (`{"planner": "environment"|"config", ...}`, or `{}` when no classes were
+read); `tk-test` reports the same mapping as `class_sources`.
+
 ## Work type → routing
 
 | Work type | Class | Preferred within class | Why |

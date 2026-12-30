@@ -69,7 +69,10 @@ require a config:
    planner `[enum: <catalog keys>]`, executors `[multi: <catalog keys>]`, reviewers
    `[multi: <catalog keys> | all]`. Do not proceed until the user picks; offering to pick for them
    is not picking. The executor order is the user's too: when more than one executor is picked,
-   confirm the order with one more question rather than reading it from the picks.
+   confirm the order with one more question rather than reading it from the picks. Skip the
+   question for a class the environment already supplies (`THUNDERKIT_PLANNER`,
+   `THUNDERKIT_EXECUTORS`, `THUNDERKIT_REVIEWERS`; see Route below) and report that class as
+   `environment THUNDERKIT_<CLASS>` instead.
 3. Hand the answers to `tk-memory` to write the canonical `schema_version: 2` file described in
    `references/config.schema.json`. The three classes are required user selections with no
    defaults. Operational keys (`review_families_min`, `max_layers`, `frozen_paths`,
@@ -95,19 +98,30 @@ python3 "$SKILL_ROOT/scripts/tk-resolve.py" --skill tk-router --operation route 
 
 Exit 0 with `decision: owned` means the routing was computed and the selections are valid. It
 does **not** mean any model answered, any native workflow ran, or any stage succeeded. Exit 2
-with `invalid_config` means the file cannot be used as is: an unknown model key, an empty
-required class, a mixed legacy shape, a config outside `--project-root`, or a missing config on
-a model-bearing operation. Report the error text and route to `tk-memory` to fix it; do not
-guess a substitute.
+with `invalid_config` means the selections cannot be used as is: an unknown model key, an empty
+required class, a mixed legacy shape, a config outside `--project-root`, a missing config on a
+model-bearing operation when the environment does not supply all three classes, or a
+`THUNDERKIT_*` value that fails validation. Report the error text and route to `tk-memory` to
+fix it; an error that names a `THUNDERKIT_*` variable is fixed in that variable, not in the
+file. Do not guess a substitute.
+
+Classes may also come from the environment: `THUNDERKIT_PLANNER`, `THUNDERKIT_EXECUTORS` and
+`THUNDERKIT_REVIEWERS` (syntax in `references/model-roster.md`) each replace the matching class
+from the file for the process that carries them, and the resolver's `bindings.sources` says
+which class came from `environment` and which from `config`. Report an environment class as
+`environment THUNDERKIT_<CLASS>` (for example `environment THUNDERKIT_PLANNER`), not as the
+project's saved choice. With all three set the file is optional, and the command above works
+unchanged when `.thunderkit/config.json` is absent.
 
 A recognized complete legacy `models.plan/critical_path/review` file normalizes as a
 **preview**: `plan` becomes the planner, `critical_path` becomes a one-element executor array,
 review choices are kept. Say that it is a preview and that saving it goes through `tk-memory`
 with the user's normal approval.
 
-The user can override any class for one run in one line. Report the override alongside the
-saved values, and route the change through `tk-memory` (which appends the `DECISIONS.md` entry)
-if they want it kept.
+The user can override any class for one run: set its variable on that run's resolver and
+preflight commands (`THUNDERKIT_REVIEWERS=sol,opus5 python3 ...`), or have the user start the
+session with it. Report it as `override this run` alongside the saved values, and route the
+change through `tk-memory` (which appends the `DECISIONS.md` entry) only if they want it kept.
 
 ## Selected models versus the workflow backend
 
@@ -257,7 +271,9 @@ When something the router needs is missing, degrade and name it; never fake a st
 - **Backend unusable** (resolver `fallback` or `blocked`) → keep the selected classes, report
   the reason code, and let the stage skill use its documented owned procedure where one is
   allowed. A `blocked` decision starts nothing.
-- **Invalid config** → route to `tk-memory` with the resolver's error. No silent substitution.
+- **Invalid config** → route to `tk-memory` with the resolver's error; an error that names a
+  `THUNDERKIT_*` variable goes back to the user to correct or unset that variable. No silent
+  substitution.
 
 Every fallback is named in the status block before the next stage runs. The user is asked only
 where a decision is theirs to make: changing a model choice, or saving a config or preview. A
@@ -279,7 +295,8 @@ Each router turn ends with a short status block. Its fields, in order:
 1. **Stage** — the stage number and skill about to run, or `blocked` / `unavailable` with the
    reason.
 2. **Selected models** — planner key, executor keys in order, reviewer keys or `all`; each
-   annotated `per project config`, `override this run`, or `restored from handoff`.
+   annotated `per project config`, `environment THUNDERKIT_*`, `override this run`, or
+   `restored from handoff`.
 3. **Backend** — the resolver decision and reason code for the next stage (`owned` /
    `delegate` / `fallback` / `blocked`), plus the target `omo:<selector>` when one exists.
 4. **Readiness** — `verified` (with the `tk-test` outcome), `unverified` (no probe yet), or
@@ -290,4 +307,5 @@ Each router turn ends with a short status block. Its fields, in order:
 
 Resolver JSON, when shown, is passed through unchanged (`schema_version`, `skill`, `operation`,
 `decision`, `reason_code`, `detail`, `target`, `bindings`, `runtime_home`, `evidence_paths`);
+`bindings.sources` records where each class came from (`environment` or `config`), and
 `bindings.observed` stays null until a real run reports identity.

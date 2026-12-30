@@ -16,10 +16,11 @@ what it explicitly does not, and what would make a reviewer reject it. Vague spe
 lanes. The output is a requirements document. It is not a plan, not a task graph, and not
 permission to change code.
 
-Model class: **planner**, read from `classes.planner` in the project's `.thunderkit/config.json`
-through `references/models.json`. This skill never picks or substitutes a model; `tk-router` owns
-that choice. Answers use `tk-ask` discipline: one closed question per turn, answered by yes/no,
-one word, a number, a path, or `unknown`.
+Model class: **planner**, the resolver's selection (`THUNDERKIT_PLANNER` when set, otherwise
+`classes.planner` in the project's `.thunderkit/config.json`), resolved through
+`references/models.json`. This skill never picks or substitutes a model; `tk-router` owns that
+choice. Answers use `tk-ask` discipline: one closed question per turn, answered by yes/no, one
+word, a number, a path, or `unknown`.
 
 Paths use two roots. **Project root** is the repository being specified; it holds
 `.thunderkit/config.json`, `.thunderkit/SPEC.md` and `.thunderkit/runs/`. **Skill root** is this
