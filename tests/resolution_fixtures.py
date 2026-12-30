@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from copy import deepcopy
 import hashlib
 import json
@@ -19,6 +19,8 @@ SCRATCH: Final = Path(os.environ.get("THUNDERKIT_TEST_TMPDIR", str(
     ROOT.parent.parent / ".omo/evidence/thunderkit-skill-deps-review")))
 KEYS: Final = {"schema_version", "skill", "operation", "decision", "reason_code", "detail",
                "target", "bindings", "runtime_home", "evidence_paths"}
+BINDING_KEYS: Final = {"requested", "effective", "observed", "sources"}
+CLASS_VARIABLES: Final = ("THUNDERKIT_PLANNER", "THUNDERKIT_EXECUTORS", "THUNDERKIT_REVIEWERS")
 CONFIGLESS_ROWS: Final = (("tk-ask", "validate"), ("tk-memory", "view"),
                          ("tk-router", "bootstrap"), ("tk-handoff", "save"),
                          ("tk-restore", "load"), ("tk-restore", "preview"), ("tk-restore", "export"))
@@ -49,6 +51,12 @@ FIXTURE_GIT_HEAD: Final = "0123456789abcdef0123456789abcdef01234567"
 BRIDGE_TOOLS: Final = ("background_cancel", "background_output", "call_omo_agent", "glob", "grep", "look_at",
                        "session_info", "session_list", "session_read", "session_search", "skill", "skill_mcp", "task",
                        "todoread", "todowrite")
+
+
+def scrubbed_environment(chosen: Mapping[str, str] | None = None) -> dict[str, str]:
+    """This process's environment without the class variables, plus the ones a test chooses explicitly."""
+    inherited = {key: value for key, value in os.environ.items() if key not in CLASS_VARIABLES}
+    return {**inherited, **(chosen or {})}
 
 
 def mapping(value: JsonValue) -> JsonObject:

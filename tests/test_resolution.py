@@ -2,15 +2,16 @@ from __future__ import annotations
 
 from copy import deepcopy
 import importlib.util
+import os
 from pathlib import Path
 import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from resolution_fixtures import (BRIDGE_TOOLS, EXPECTED_HOST_IDENTITIES, FIXTURE_GIT_HEAD, HOME_ROWS, KEYS, PROVENANCE_ROWS,
-                                 ROLE_ROWS, SCRATCH, SCRIPT, Fixture, JsonObject, JsonValue,
-                                 home_variant, make_home, mapping, read_json, sequence,
+from resolution_fixtures import (BINDING_KEYS, BRIDGE_TOOLS, EXPECTED_HOST_IDENTITIES, FIXTURE_GIT_HEAD, HOME_ROWS, KEYS,
+                                 PROVENANCE_ROWS, ROLE_ROWS, SCRATCH, SCRIPT, Fixture, JsonObject, JsonValue,
+                                 home_variant, make_home, mapping, read_json, scrubbed_environment, sequence,
                                  slot_bindings, text, write_json)
 
 # Skills whose OMO target calls OMO tools besides the skill loader, with the operation that reaches the target.
@@ -26,6 +27,7 @@ class ResolutionTests(unittest.TestCase):
         sys.modules[spec.name] = self.api
         spec.loader.exec_module(self.api)
         SCRATCH.mkdir(parents=True, exist_ok=True)
+        self.enterContext(patch.dict(os.environ, scrubbed_environment(), clear=True))
 
     def fixture(self, host: str = "opencode", skill: str = "tk-plan") -> Fixture:
         temporary = tempfile.TemporaryDirectory(dir=SCRATCH)
@@ -45,6 +47,7 @@ class ResolutionTests(unittest.TestCase):
     def expect(self, result: JsonObject, outcome: tuple[str, str]) -> None:
         self.assertEqual(set(result), KEYS)
         self.assertEqual((result["decision"], result["reason_code"]), outcome, result["detail"])
+        self.assertEqual(set(mapping(result["bindings"])), BINDING_KEYS)
         self.assertIsNone(mapping(result["bindings"])["observed"])
         if result["decision"] != "delegate":
             self.assertEqual(mapping(result["bindings"])["effective"], {})
@@ -59,6 +62,8 @@ class ResolutionTests(unittest.TestCase):
                 self.expect(result, ("delegate", "compatible"))
                 self.assertEqual(mapping(result["target"])["selector"], f.target["selector"])
                 self.assertEqual(mapping(result["bindings"])["requested"], f.config["classes"])
+                self.assertEqual(mapping(result["bindings"])["sources"],
+                                 {"planner": "config", "executors": "config", "reviewers": "config"})
                 effective = mapping(mapping(result["bindings"])["effective"])
                 self.assertEqual(set(effective), set(f.slots))
                 for slot, cls in f.slots.items():

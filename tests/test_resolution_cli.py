@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from copy import deepcopy
 import json
 import hashlib
@@ -8,12 +9,29 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from typing import Final
 import unittest
 
-from resolution_fixtures import (BAD_PATHS, CONFIGLESS_ROWS, KEYS, REFERENCES, SCRATCH,
+from resolution_fixtures import (BAD_PATHS, BINDING_KEYS, CLASS_VARIABLES, CONFIGLESS_ROWS, KEYS, REFERENCES, SCRATCH,
                                  SCRIPT, SHAPE_ROWS, Fixture, JsonObject, JsonValue,
-                                 mapping, sequence, text)
+                                 mapping, scrubbed_environment, sequence, text)
 import scenario_fixtures
+
+# The fixture's own classes, spelled with the whitespace the variables may carry.
+EVERY_CLASS: Final = {"THUNDERKIT_PLANNER": " opus5 ", "THUNDERKIT_EXECUTORS": "fable51",
+                      "THUNDERKIT_REVIEWERS": "fable51, opus5"}
+FROM_ENVIRONMENT: Final = {"planner": "environment", "executors": "environment", "reviewers": "environment"}
+FROM_CONFIG: Final = {"planner": "config", "executors": "config", "reviewers": "config"}
+
+
+def named(detail: JsonValue) -> set[str]:
+    return {variable for variable in CLASS_VARIABLES if variable in text(detail)}
+
+
+def with_config(args: list[str], path: str | None) -> list[str]:
+    """The arguments with --config naming another path, or without --config when path is None."""
+    index = args.index("--config")
+    return [*args[:index], *([] if path is None else ["--config", path]), *args[index + 2:]]
 
 
 class ResolutionCliTests(unittest.TestCase):
@@ -24,13 +42,16 @@ class ResolutionCliTests(unittest.TestCase):
         self.root = Path(temporary.name)
         self.fixture = Fixture(self.root)
 
-    def cli(self, args: list[str], exit_code: int = 0, script: Path = SCRIPT) -> JsonObject:
+    def cli(self, args: list[str], exit_code: int = 0, script: Path = SCRIPT,
+            environment: Mapping[str, str] | None = None) -> JsonObject:
         process = subprocess.run([sys.executable, "-B", str(script), *args, "--json"], cwd=self.root,
-                                 capture_output=True, text=True, check=False, timeout=15)
+                                 env=scrubbed_environment(environment), capture_output=True, text=True,
+                                 check=False, timeout=15)
         self.assertEqual(process.returncode, exit_code, process.stderr)
         result: JsonValue = json.loads(process.stdout)
         record = mapping(result)
         self.assertEqual(set(record), KEYS)
+        self.assertEqual(set(mapping(record["bindings"])), BINDING_KEYS)
         self.assertIsNone(mapping(record["bindings"])["observed"])
         if exit_code == 2:
             self.assertEqual(record["reason_code"], "invalid_config")
@@ -343,10 +364,99 @@ class ResolutionCliTests(unittest.TestCase):
             self.assertTrue((REFERENCES / name).is_file(), name)
             shutil.copyfile(REFERENCES / name, scripts / name)
         code = "import runpy,sys\nsys.dont_write_bytecode=False\nrunpy.run_path(sys.argv[1])\nprint(sys.dont_write_bytecode)"
-        process = subprocess.run([sys.executable, "-I", "-c", code, str(scripts / "tk-resolve.py")],
-                                 cwd=self.root, capture_output=True, text=True, timeout=15, check=False)
+        process = subprocess.run([sys.executable, "-I", "-c", code, str(scripts / "tk-resolve.py")], cwd=self.root,
+                                 env=scrubbed_environment(), capture_output=True, text=True, timeout=15, check=False)
         self.assertEqual((process.returncode, process.stdout, process.stderr), (0, "False\n", ""))
         self.assertFalse((scripts / "__pycache__").exists())
+
+    def test_variables_choose_every_class_when_config_is_omitted_or_absent(self) -> None:
+        args = self.fixture.arguments()
+        for path in (None, str(self.root / ".thunderkit/config.json"), "missing/config.json"):
+            with self.subTest(config=path):
+                result = self.cli(with_config(args, path), environment=EVERY_CLASS)
+                bindings = mapping(result["bindings"])
+                self.assertEqual((result["decision"], result["reason_code"]), ("delegate", "compatible"))
+                self.assertEqual((bindings["requested"], bindings["sources"]), (self.fixture.config["classes"], FROM_ENVIRONMENT))
+                self.assertEqual(result["evidence_paths"], ["capabilities.json", "lock.json"])
+
+    def test_variables_replace_the_classes_of_an_existing_config(self) -> None:
+        chosen = deepcopy(self.fixture.config["classes"])
+        self.fixture.config["classes"] = {"planner": "sol", "executors": ["sol"], "reviewers": ["sol"]}
+        result = self.cli(self.fixture.arguments(), environment=EVERY_CLASS)
+        bindings = mapping(result["bindings"])
+        self.assertEqual((result["decision"], bindings["requested"], bindings["sources"]), ("delegate", chosen, FROM_ENVIRONMENT))
+        self.assertEqual(result["evidence_paths"], ["config.json", "capabilities.json", "lock.json"])
+
+    def test_sources_are_mixed_when_variables_choose_some_classes(self) -> None:
+        self.fixture.arguments()
+        route = ["--skill", "tk-router", "--operation", "route", "--config", "config.json", "--project-root", str(self.root)]
+        result = self.cli(route, environment={"THUNDERKIT_REVIEWERS": " all "})
+        bindings = mapping(result["bindings"])
+        self.assertEqual((result["decision"], result["evidence_paths"]), ("owned", ["config.json"]))
+        self.assertEqual(bindings["requested"], {"planner": "opus5", "executors": ["fable51"], "reviewers": "all"})
+        self.assertEqual(bindings["sources"], {**FROM_CONFIG, "reviewers": "environment"})
+
+    def test_partial_variables_without_a_config_file_name_each_missing_variable(self) -> None:
+        args = self.fixture.arguments()
+        absent = str(self.root / ".thunderkit/config.json")
+        for path, context in ((None, "--config"), (absent, absent)):
+            with self.subTest(config=path):
+                result = self.cli(with_config(args, path), 2, environment={"THUNDERKIT_PLANNER": "opus5"})
+                situation, _, reason = text(result["detail"]).partition("; ")
+                self.assertIn(context, situation)
+                self.assertEqual(named(reason), {"THUNDERKIT_EXECUTORS", "THUNDERKIT_REVIEWERS"})
+                self.assertEqual((result["evidence_paths"], mapping(result["bindings"])["sources"]), ([], {}))
+
+    def test_invalid_variable_is_named_first_with_or_without_a_config(self) -> None:
+        args = self.fixture.arguments()
+        for variable, value in (("THUNDERKIT_PLANNER", "bogus"), ("THUNDERKIT_EXECUTORS", "fable51,,opus5"),
+                                ("THUNDERKIT_REVIEWERS", "all,sol")):
+            for path, evidence in ((str(self.root / "config.json"), ["config.json"]), (None, []),
+                                   (str(self.root / ".thunderkit/config.json"), [])):
+                with self.subTest(variable=variable, config=path):
+                    result = self.cli(with_config(args, path), 2, environment={**EVERY_CLASS, variable: value})
+                    self.assertTrue(text(result["detail"]).startswith(variable), result["detail"])
+                    self.assertEqual((result["evidence_paths"], mapping(result["bindings"])["sources"]), (evidence, {}))
+
+    def test_empty_variables_leave_the_config_classes(self) -> None:
+        result = self.cli(self.fixture.arguments(), environment={**dict.fromkeys(CLASS_VARIABLES, " \t"), "THUNDERKIT_PLANNER": ""})
+        bindings = mapping(result["bindings"])
+        self.assertEqual((result["decision"], bindings["requested"], bindings["sources"]),
+                         ("delegate", self.fixture.config["classes"], FROM_CONFIG))
+
+    def test_absent_config_outside_the_root_or_behind_a_dangling_link_keeps_its_error(self) -> None:
+        args = self.fixture.arguments()
+        dangling = self.root / "dangling.json"
+        dangling.symlink_to(self.root / "nowhere.json")
+        outside = f"{self.root.name}-absent.json"
+        for path in (str(self.root.parent / outside), f"../{outside}", str(dangling)):
+            with self.subTest(config=path):
+                result = self.cli(with_config(args, path), 2, environment=EVERY_CLASS)
+                self.assertIn("must be inside --project-root", text(result["detail"]))
+                self.assertEqual(result["evidence_paths"], [])
+
+    def test_memory_save_validates_its_candidate_without_the_variables(self) -> None:
+        save = ["--skill", "tk-memory", "--operation", "save", "--project-root", str(self.root)]
+        environment = {**EVERY_CLASS, "THUNDERKIT_PLANNER": "sol"}
+        self.fixture.arguments()
+        result = self.cli([*save, "--config", "config.json"], environment=environment)
+        bindings = mapping(result["bindings"])
+        self.assertEqual((result["decision"], bindings["requested"], bindings["sources"]),
+                         ("owned", self.fixture.config["classes"], FROM_CONFIG))
+        mapping(self.fixture.config["classes"])["planner"] = "bogus"
+        self.fixture.arguments()
+        invalid = self.cli([*save, "--config", "config.json"], 2, environment=environment)
+        self.assertTrue(text(invalid["detail"]).startswith("classes.planner"), invalid["detail"])
+        for config in ([], ["--config", ".thunderkit/config.json"]):
+            with self.subTest(config=config):
+                missing = self.cli([*save, *config], 2, environment=EVERY_CLASS)
+                self.assertEqual((named(missing["detail"]), missing["evidence_paths"]), (set(), []))
+
+    def test_model_free_routes_read_no_classes_when_variables_are_set(self) -> None:
+        for skill, operation in CONFIGLESS_ROWS:
+            with self.subTest(skill=skill):
+                result = self.cli(["--skill", skill, "--operation", operation], environment=EVERY_CLASS)
+                self.assertEqual(result["bindings"], {"requested": {}, "effective": {}, "observed": None, "sources": {}})
 
 
 if __name__ == "__main__":
