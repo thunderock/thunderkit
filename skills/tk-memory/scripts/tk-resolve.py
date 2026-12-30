@@ -116,6 +116,16 @@ def validate_candidate(candidate: JsonObject, pin: JsonObject) -> None:
             raise model_config.ConfigError("native_roles must cover exactly the required model classes")
 
 
+def _absent_inside(value: str, project: Path) -> bool:
+    """Whether --config names nothing yet inside the project root, leaving the classes to the environment."""
+    try:
+        path = Path(path_text(value, "config"))
+        return not os.path.lexists(path) and path.resolve().is_relative_to(project)
+    except (OSError, RuntimeError, ValueError):
+        # Let consume() report the unusable path.
+        return False
+
+
 def _resource(name: str, override: str | None) -> str:
     if override is not None:
         return override
@@ -138,7 +148,7 @@ def resolve(argv: Sequence[str]) -> JsonObject:
         parser.parse_args(argv, namespace=args)
     except model_config.ConfigError as exc:
         argument_error = exc
-    bindings: JsonObject = {"requested": {}, "effective": {}, "observed": None}
+    bindings: JsonObject = {"requested": {}, "effective": {}, "observed": None, "sources": {}}
     evidence_paths: list[JsonValue] = []
     record: JsonObject = {"schema_version": 1, "skill": args.skill, "operation": args.operation,
                           "decision": "blocked", "reason_code": "invalid_config", "detail": "",
@@ -185,14 +195,29 @@ def resolve(argv: Sequence[str]) -> JsonObject:
             raise model_config.ConfigError(f"Unknown operation {operation!r} for {args.skill}")
         if (args.skill, operation) in MODEL_FREE:
             return finish("owned", "owned_policy", "Model-free Thunderkit-owned operation; no model configuration read")
+        # tk-memory save validates the candidate file it is about to write, so only that file may choose classes.
+        environ = None if (args.skill, operation) == ("tk-memory", "save") else os.environ
+        required = f"--config is required for model-bearing operation {args.skill} {operation}"
+        absence: str | None = None
         if args.config is None:
-            raise model_config.ConfigError(f"--config is required for model-bearing operation {args.skill} {operation}")
-        raw_config = consume(args.config, "config")
+            if environ is None:
+                raise model_config.ConfigError(required)
+            absence = f"{required} unless {', '.join(model_config.CLASS_VARIABLES.values())} are all set"
+        elif environ is not None and _absent_inside(args.config, project):
+            absence = f"{args.config} does not exist"
+        raw_config = consume(args.config, "config") if absence is None else None
         catalog = model_config.load_json(_resource("models.json", args.catalog))
-        cfg, _warnings = model_config.normalize_config(raw_config, catalog)
+        sources = model_config.class_sources(environ)
+        try:
+            cfg, _warnings = model_config.normalize_config(raw_config, catalog, environ)
+        except model_config.ConfigError as exc:
+            if absence is None or "config" not in sources.values():
+                raise
+            raise model_config.ConfigError(f"{absence}; {exc.detail}") from None
         selected: JsonObject = {key: [item for item in value] if isinstance(value, list) else value
                                 for key, value in model_config.selected_models(cfg, catalog).items()}
         bindings["requested"] = expect_object(cfg.get("classes"), "classes")
+        bindings["sources"] = dict(sources)
         if cfg.get("delegation") == "off":
             return finish("owned", "disabled", "Native delegation is disabled")
         ecosystems = expect_object(manifest.get("ecosystems"), "manifest.ecosystems")

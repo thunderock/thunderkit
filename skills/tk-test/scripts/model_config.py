@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass
 import json
 from math import isfinite
 from pathlib import PureWindowsPath
-from typing import Literal, NoReturn, TypeAlias
+from typing import Final, Literal, NoReturn, TypeAlias
 
 JsonValue: TypeAlias = str | int | float | bool | None | list["JsonValue"] | dict[str, "JsonValue"]
 JsonObject: TypeAlias = dict[str, JsonValue]
+CLASS_VARIABLES: Final = {"planner": "THUNDERKIT_PLANNER", "executors": "THUNDERKIT_EXECUTORS",
+                          "reviewers": "THUNDERKIT_REVIEWERS"}
 
 
 class ConfigError(ValueError):
@@ -140,26 +142,79 @@ def _model_keys(value: JsonValue, models: dict[str, _Model], field: str,
     return tuple(_model_key(key, models, f"{field}[{index}]", retired) for index, key in enumerate(keys))
 
 
-def _classes(raw: JsonObject, catalog: JsonObject) -> _Classes:
+def _environment(environ: Mapping[str, str] | None) -> dict[str, str]:
+    """Trimmed values of the class variables that are set; an empty or blank variable chooses nothing."""
+    if environ is None:
+        return {}
+    values = {cls: environ.get(variable, "").strip() for cls, variable in CLASS_VARIABLES.items()}
+    return {cls: value for cls, value in values.items() if value}
+
+
+def class_sources(environ: Mapping[str, str] | None) -> dict[str, str]:
+    """Name where each effective class comes from: its environment variable or the project config."""
+    chosen = _environment(environ)
+    return {cls: "environment" if cls in chosen else "config" for cls in CLASS_VARIABLES}
+
+
+def _variable_keys(value: str, variable: str, models: dict[str, _Model],
+                   retired: dict[str, str]) -> list[JsonValue]:
+    keys: list[JsonValue] = [item.strip() for item in value.split(",")]
+    if "" in keys:
+        raise ConfigError(f"{variable} contains an empty entry; separate model keys with single commas")
+    return list(_model_keys(keys, models, variable, retired))
+
+
+def _chosen(environ: Mapping[str, str] | None, models: dict[str, _Model], retired: dict[str, str]) -> JsonObject:
+    """Parse each set class variable into its `classes` value, naming the variable in every error."""
+    values = _environment(environ)
+    chosen: JsonObject = {}
+    if "planner" in values:
+        if "," in values["planner"]:
+            raise ConfigError(f"{CLASS_VARIABLES['planner']} must name one model key, not a list")
+        chosen["planner"] = _model_key(values["planner"], models, CLASS_VARIABLES["planner"], retired)
+    if "executors" in values:
+        chosen["executors"] = _variable_keys(values["executors"], CLASS_VARIABLES["executors"], models, retired)
+    if "reviewers" in values:
+        reviewers = values["reviewers"]
+        chosen["reviewers"] = ("all" if reviewers == "all"
+                               else _variable_keys(reviewers, CLASS_VARIABLES["reviewers"], models, retired))
+    return chosen
+
+
+def _legacy(raw: JsonObject, models: dict[str, _Model], retired: dict[str, str]) -> JsonObject:
+    """Validate a complete legacy `models` selection and restate it as `classes` values."""
+    legacy = raw["models"]
+    if ("classes" in raw or not isinstance(legacy, dict)
+            or not {"plan", "critical_path", "review"}.issubset(legacy)):
+        raise ConfigError("mixed or incomplete legacy schema")
+    _known_keys(legacy, {"plan", "critical_path", "review"}, "models")
+    planner = _model_key(legacy["plan"], models, "models.plan", retired)
+    executor = _model_key(legacy["critical_path"], models, "models.critical_path", retired)
+    review = legacy["review"]
+    reviewers: JsonValue = "all" if review == "all" else list(_model_keys(review, models, "models.review", retired))
+    return {"planner": planner, "executors": [executor], "reviewers": reviewers}
+
+
+def _classes(raw: JsonObject, catalog: JsonObject, environ: Mapping[str, str] | None = None) -> _Classes:
     models = _models(catalog)
     retired = _retired(catalog, models)
+    chosen = _chosen(environ, models, retired)
     if "models" in raw:
-        legacy = raw["models"]
-        if ("classes" in raw or not isinstance(legacy, dict)
-                or not {"plan", "critical_path", "review"}.issubset(legacy)):
-            raise ConfigError("mixed or incomplete legacy schema")
-        _known_keys(legacy, {"plan", "critical_path", "review"}, "models")
-        planner = _model_key(legacy["plan"], models, "models.plan", retired)
-        executors: tuple[str, ...] = (_model_key(legacy["critical_path"], models, "models.critical_path", retired),)
-        review, review_field = legacy["review"], "models.review"
+        classes = {**_legacy(raw, models, retired), **chosen}
+    elif "classes" in raw or environ is None:
+        classes = {**_object(raw.get("classes"), "classes"), **chosen}
+    elif chosen.keys() == CLASS_VARIABLES.keys():
+        classes = chosen
     else:
-        classes = _object(raw.get("classes"), "classes")
-        _known_keys(classes, {"planner", "executors", "reviewers"}, "classes")
-        planner = _model_key(classes.get("planner"), models, "classes.planner", retired)
-        executors = _model_keys(classes.get("executors"), models, "classes.executors", retired)
-        review, review_field = classes.get("reviewers"), "classes.reviewers"
+        *others, last = [variable for cls, variable in CLASS_VARIABLES.items() if cls not in chosen]
+        names = f"{', '.join(others)} and {last}" if others else last
+        raise ConfigError(f"model classes not chosen: set {names} or choose them in .thunderkit/config.json")
+    _known_keys(classes, {"planner", "executors", "reviewers"}, "classes")
+    planner = _model_key(classes.get("planner"), models, "classes.planner", retired)
+    executors = _model_keys(classes.get("executors"), models, "classes.executors", retired)
+    review = classes.get("reviewers")
     reviewers: Literal["all"] | tuple[str, ...] = (
-        "all" if review == "all" else _model_keys(review, models, review_field, retired)
+        "all" if review == "all" else _model_keys(review, models, "classes.reviewers", retired)
     )
     return _Classes(planner, executors, reviewers)
 
@@ -201,12 +256,14 @@ def load_json(path: str) -> JsonObject:
     return _object(value, f"{path}: JSON document")
 
 
-def normalize_config(raw: JsonObject, catalog: JsonObject) -> tuple[JsonObject, list[str]]:
+def normalize_config(raw: JsonObject | None, catalog: JsonObject,
+                     environ: Mapping[str, str] | None = None) -> tuple[JsonObject, list[str]]:
     """Return a detached canonical preview; never persist or replace selections."""
-    source = _object(raw, "config")
+    # Without a project file, the environment alone must choose every class.
+    source: JsonObject = {} if raw is None and environ is not None else _object(raw, "config")
     _known_keys(source, {"schema_version", "classes", "models", "review_families_min", "max_layers",
                          "frozen_paths", "ecosystems", "delegation", "decided_at"}, "config")
-    classes = _classes(source, catalog)
+    classes = _classes(source, catalog, environ)
     legacy = "models" in source
     version = source.get("schema_version", 2)
     if type(version) is not int or version not in ((1, 2) if legacy else (2,)):
@@ -252,7 +309,7 @@ def normalize_config(raw: JsonObject, catalog: JsonObject) -> tuple[JsonObject, 
     warnings = []
     if legacy:
         warnings.append("legacy models schema converted (preview only; not saved)")
-    elif "schema_version" not in source:
+    elif raw is not None and "schema_version" not in source:
         warnings.append("schema_version absent; assuming 2")
     if normalized["ecosystems"] != ecosystems:
         warnings.append("ecosystems: entries other than 'omo' dropped; oh-my-openagent is the only ecosystem "
