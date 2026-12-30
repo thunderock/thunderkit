@@ -145,6 +145,17 @@ class ProjectFileTests(ResolverCliCase):
         bindings = mapping(result["bindings"])
         self.assertEqual((result["decision"], bindings["sources"], result["evidence_paths"]), ("owned", FROM_ENVIRONMENT, []))
 
+    def test_target_of_a_dangling_project_config_link_is_not_taken_for_the_absent_config(self) -> None:
+        link = self.root / ".thunderkit" / "config.json"
+        link.parent.mkdir()
+        elsewhere = self.root.parent / f"{self.root.name}-elsewhere" / "config.json"
+        for target in (self.root / "settings" / "config.json", elsewhere):
+            with self.subTest(target=target):
+                link.unlink(missing_ok=True)
+                link.symlink_to(target)
+                result = self.cli(self.route(str(target)), 2, CHOSEN)
+                self.assertEqual((result["decision"], result["evidence_paths"]), ("blocked", []))
+
     def test_missing_config_keeps_its_error_unless_it_is_the_absent_project_default(self) -> None:
         args = self.fixture.arguments()
         (self.root / ".thunderkit").mkdir()
