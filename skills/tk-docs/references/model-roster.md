@@ -111,9 +111,9 @@ sets them, without changing the file:
 Whitespace around the value and around each item is ignored; an unset or empty variable selects
 nothing. Precedence is per class: a set variable replaces that class, and every class whose
 variable is unset comes from `.thunderkit/config.json`. With all three set, the project's own
-`.thunderkit/config.json` may be absent, and the resolver's `--config` may be omitted.
-Operational fields never come from the environment; they come from the file or the in-memory
-defaults above.
+`.thunderkit/config.json` may be absent, and while it is absent the resolver's `--config` may be
+omitted. Operational fields never come from the environment; they come from the file or the
+in-memory defaults above.
 
 In a session, the variables come from the environment of the OpenCode server that loads
 Thunderkit. By default a plain `opencode` attaches to OpenCode's background service, starting it

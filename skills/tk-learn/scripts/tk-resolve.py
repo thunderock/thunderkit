@@ -187,7 +187,7 @@ def resolve(argv: Sequence[str]) -> JsonObject:
             """Whether --config names the project's own .thunderkit/config.json while nothing is there."""
             try:
                 path = Path(path_text(value, "config"))
-                return path.resolve() == own_config and absent(path)
+                return path.resolve() == own_config.resolve() and absent(path)
             except (OSError, RuntimeError, ValueError):
                 return False
 
