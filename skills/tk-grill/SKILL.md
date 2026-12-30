@@ -60,7 +60,9 @@ files or assumes another skill is installed next door.
 
 The two model rows read `classes.planner`, `classes.executors`, `classes.reviewers` and
 `review_families_min` from the project's `.thunderkit/config.json` through
-`references/models.json`. They confirm what is already selected; they never pick a model. A `no`
+`references/models.json`, with each class a `THUNDERKIT_*` variable sets taken from the
+resolver's selection instead (`bindings.sources` says which). They confirm what is already
+selected; they never pick a model. A `no`
 answer is a finding for `tk-router`, which owns model selection and asks for consent before it
 writes. `tk-grill` never rewrites the configuration and never lists provider or wire model names
 in a question; catalog keys are the vocabulary. If the configuration is missing or malformed,
@@ -114,7 +116,7 @@ asking the questions itself; `blocked` stops it. Specifically:
 | Resolver result | What happens |
 |---|---|
 | `owned` / `owned_policy` or `disabled` | No target is declared for this operation, or the project turned delegation off. Owned intake; nothing native is probed. |
-| `blocked` / `invalid_config` | `.thunderkit/config.json` is missing or malformed. **Stop.** No model-bearing question is asked. Report to `tk-router` that a valid model-class configuration is the prerequisite, and end the intake `incomplete`. |
+| `blocked` / `invalid_config` | `.thunderkit/config.json` is missing or malformed, or a `THUNDERKIT_*` variable holds an invalid value; that error names the variable, and the fix belongs in the variable, not the file. **Stop.** No model-bearing question is asked. Report to `tk-router` that a valid model-class configuration is the prerequisite, and end the intake `incomplete`. |
 
 ### Owned intake still needs a bound planner
 

@@ -31,7 +31,7 @@ python3 "$TK_TEST_ROOT/scripts/tk-test.py" --json --help
 
 | Option | Contract |
 |---|---|
-| `--config PATH` | Defaults to `.thunderkit/config.json`, relative to the project cwd. `THUNDERKIT_PLANNER`, `THUNDERKIT_EXECUTORS` and `THUNDERKIT_REVIEWERS` replace the matching classes; with all three set, the file may be absent. Missing selections never choose a fleet. |
+| `--config PATH` | Defaults to `.thunderkit/config.json`, relative to the project cwd. `THUNDERKIT_PLANNER`, `THUNDERKIT_EXECUTORS` and `THUNDERKIT_REVIEWERS` replace the matching classes; with all three set, a missing `.thunderkit/config.json` is read as no file (any other missing path stays an error). Missing selections never choose a fleet. |
 | `--timeout SECONDS` | Positive, finite number; default **120 per model**, not per fleet. Fractions are accepted. The run and the session export of one model share its deadline. |
 | `--json` | One JSON object on stdout; diagnostics stay on stderr. |
 | `-h`, `--help` | Usage only, exit 0 with valid arguments and loadable support modules. No config read or model launch; **not readiness**. |

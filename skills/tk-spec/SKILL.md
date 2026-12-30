@@ -99,7 +99,7 @@ and leave the row tagged `needs:<skill>`. Nothing is installed to close a row.
 | Resolver result | What happens |
 |---|---|
 | `owned` / `owned_policy` or `disabled` | No target is declared for this operation, or the project turned delegation off. Owned loop subject to the bound-planner prerequisite below. No native probe. |
-| `blocked` / `invalid_config` | `.thunderkit/config.json` is missing or malformed. **Stop.** No model-bearing question is asked. Report the prerequisite: a valid configuration with `classes.planner` selected, owned by `tk-router`. |
+| `blocked` / `invalid_config` | `.thunderkit/config.json` is missing or malformed, or a `THUNDERKIT_*` variable holds an invalid value; that error names the variable, and the fix belongs in the variable, not the file. **Stop.** No model-bearing question is asked. Report the prerequisite: a valid configuration with `classes.planner` selected, owned by `tk-router`. |
 
 Resolver validation proves the planner *choice* is valid, not that a running session is bound to
 it. Before any model-bearing work, require an OpenCode session that local delegation policy

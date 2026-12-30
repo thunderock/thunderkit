@@ -58,8 +58,15 @@ this skill or in your head; if a key is not in the catalog, it is not a choice.
 
 ### Bootstrap (no `.thunderkit/config.json`)
 
-Bootstrap is model-free and needs no project configuration. Do this before anything that would
-require a config:
+Bootstrap is model-free and needs no project configuration.
+
+When `THUNDERKIT_PLANNER`, `THUNDERKIT_EXECUTORS` and `THUNDERKIT_REVIEWERS` are all set (see
+Route below; its command then succeeds without the file, and `bindings.sources` names
+`environment` for every class), skip bootstrap entirely: report the three classes as
+`environment THUNDERKIT_<CLASS>`, ask no question and save nothing. The project needs no
+`config.json`.
+
+Otherwise, do this before anything that would require a config:
 
 1. Read the catalog and list the keys with their labels and families. Annotate each with its
    OpenCode provider and model and the auth it needs (the catalog's `opencode` mapping and `auth`
@@ -69,10 +76,11 @@ require a config:
    planner `[enum: <catalog keys>]`, executors `[multi: <catalog keys>]`, reviewers
    `[multi: <catalog keys> | all]`. Do not proceed until the user picks; offering to pick for them
    is not picking. The executor order is the user's too: when more than one executor is picked,
-   confirm the order with one more question rather than reading it from the picks. Skip the
-   question for a class the environment already supplies (`THUNDERKIT_PLANNER`,
-   `THUNDERKIT_EXECUTORS`, `THUNDERKIT_REVIEWERS`; see Route below) and report that class as
-   `environment THUNDERKIT_<CLASS>` instead.
+   confirm the order with one more question rather than reading it from the picks. Ask for every
+   class even when some of the variables are set: the saved file must choose all three, because
+   `tk-memory save` validates its candidate file alone and ignores the variables. Report each
+   class a variable sets as `environment THUNDERKIT_<CLASS>`, which overrides the saved choice at
+   run time.
 3. Hand the answers to `tk-memory` to write the canonical `schema_version: 2` file described in
    `references/config.schema.json`. The three classes are required user selections with no
    defaults. Operational keys (`review_families_min`, `max_layers`, `frozen_paths`,
@@ -119,9 +127,18 @@ review choices are kept. Say that it is a preview and that saving it goes throug
 with the user's normal approval.
 
 The user can override any class for one run: set its variable on that run's resolver and
-preflight commands (`THUNDERKIT_REVIEWERS=sol,opus5 python3 ...`), or have the user start the
-session with it. Report it as `override this run` alongside the saved values, and route the
-change through `tk-memory` (which appends the `DECISIONS.md` entry) only if they want it kept.
+preflight commands (`THUNDERKIT_REVIEWERS=sol,opus5 python3 ...`). Report it as
+`override this run` alongside the saved values, and route the change through `tk-memory` (which
+appends the `DECISIONS.md` entry) only if they want it kept.
+
+For a whole session, the variables come from the environment of the OpenCode server that loads
+Thunderkit, and a session has classes of its own only on a server it starts itself:
+`THUNDERKIT_PLANNER=sol opencode --standalone`, or `opencode serve`. A plain `opencode` attaches
+to the background service, which keeps the environment it started with: a variable set on that
+command does not reach a service that is already running, and one set on the command that starts
+the service holds for every session attached to it. So defaults belong in the environment the
+service starts with, and one session gets different classes with `--standalone`. For a server
+started that way, an empty value clears an inherited default.
 
 ## Selected models versus the workflow backend
 
