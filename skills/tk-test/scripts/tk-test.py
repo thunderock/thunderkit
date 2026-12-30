@@ -39,7 +39,8 @@ try:
             raise ImportError(_name)
     import model_config
     import preflight_protocols
-    from model_config import ConfigError, JsonObject, JsonValue, distinct_families, load_json, normalize_config, selected_models
+    from model_config import (ConfigError, JsonObject, JsonValue, class_sources, distinct_families, load_json,
+                              normalize_config, selected_models)
     from preflight_protocols import (Harness, Outcome, ProtocolError, Status, Wire, command, decode, export_command,
                                      identify, integer, mapping, text)
     if any(Path(module.__file__ or "").absolute().parent != Path(__file__).absolute().parent
@@ -200,10 +201,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         wires = catalog_wires(catalog)
     except (ConfigError, ProtocolError, ValueError, RecursionError):
         return failure("invalid_assets", json_mode)
+    config = Path(args.config)
     try:
-        if not Path(args.config).is_file():
+        if config.is_file():
+            raw: JsonObject | None = load_json(args.config)
+        elif os.path.lexists(config):
             return failure("invalid_config", json_mode)
-        cfg, warnings = normalize_config(load_json(args.config), catalog)
+        else:
+            raw = None
+        cfg, warnings = normalize_config(raw, catalog, os.environ)
         selection = selected_models(cfg, catalog)
     except ConfigError as exc:
         return failure("invalid_config", json_mode, exc.detail)
@@ -218,6 +224,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         wire = next((item for item in choices if shutil.which(item.harness.value)), choices[0])
         outcomes[key] = probe(wire, args.timeout)
     report = aggregate(cfg, catalog, outcomes)
+    report["class_sources"] = dict(class_sources(os.environ))
     report["warnings"] = list(warnings)
     for key, outcome in outcomes.items():
         if outcome.status != "reachable":
@@ -228,6 +235,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(json.dumps(report))
     else:
         print(f"classes: {json.dumps(report['classes'])}")
+        print(f"class sources: {json.dumps(report['class_sources'])}")
         for key, raw_row in mapping(report["models"]).items():
             row = mapping(raw_row)
             print(f"{key}: {row['harness']} {row['status']} ({row['reason_code']})")

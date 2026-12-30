@@ -13,6 +13,7 @@ from preflight_fixtures import (INVALID_CONFIGS, SENSITIVE, JsonObject, JsonValu
                                config, export, jsonl, mapping, opencode, sequence, write_json)
 
 OPUS5: Final = "amazon-bedrock/us.anthropic.claude-opus-5"
+FROM_CONFIG: Final = {"planner": "config", "executors": "config", "reviewers": "config"}
 
 
 class BaselineTests(PreflightFixture):
@@ -370,6 +371,66 @@ class PreflightTests(PreflightFixture):
         assert isinstance(warnings, list)
         self.assertEqual(len(warnings), 1)
         self.assertEqual(self.config.read_bytes(), before)
+
+
+class ClassVariableTests(PreflightFixture):
+    def test_absent_config_when_variables_choose_every_class_probes_their_models(self) -> None:
+        # Given no project config, with every class chosen by the environment.
+        self.config.unlink()
+        self.env.update(THUNDERKIT_PLANNER="sol", THUNDERKIT_EXECUTORS=" opus5 ", THUNDERKIT_REVIEWERS="opus5,sol")
+        self.fleet()
+        # When probing the fleet.
+        result = self.cli(["--json"])
+        # Then the environment's classes are probed and reported as its own.
+        report = mapping(json.loads(result.stdout))
+        self.assertEqual((result.returncode, report["status"]), (0, "passed"))
+        self.assertEqual(report["classes"], {"planner": "sol", "executors": ["opus5"], "reviewers": ["opus5", "sol"]})
+        self.assertEqual(report["class_sources"], dict.fromkeys(FROM_CONFIG, "environment"))
+        self.assertEqual(list(mapping(report["models"])), ["sol", "opus5"])
+
+    def test_absent_config_when_variables_are_partial_launches_nothing(self) -> None:
+        # Given no project config and only the planner chosen by the environment.
+        self.config.unlink()
+        self.env["THUNDERKIT_PLANNER"] = "sol"
+        self.fleet()
+        # When probing.
+        result = self.cli(["--json"])
+        # Then the missing variables are named and no model starts.
+        self.assertEqual((result.returncode, self.launches()), (2, []))
+        self.assertEqual(mapping(json.loads(result.stdout))["reason_code"], "invalid_config")
+        self.assertIn("THUNDERKIT_EXECUTORS", result.stderr)
+        self.assertIn("THUNDERKIT_REVIEWERS", result.stderr)
+
+    def test_config_without_variables_reports_config_sources(self) -> None:
+        # Given a project config and no class variables.
+        self.fleet()
+        # When probing.
+        result = self.cli(["--json"])
+        # Then the configured classes stand, attributed to the config.
+        report = mapping(json.loads(result.stdout))
+        self.assertEqual((report["classes"], report["class_sources"]), (config(["opus5"])["classes"], FROM_CONFIG))
+
+    def test_invalid_variable_value_launches_nothing(self) -> None:
+        # Given a reviewer variable that mixes all with a key.
+        self.env["THUNDERKIT_REVIEWERS"] = "all,sol"
+        self.fleet()
+        # When probing.
+        result = self.cli(["--json"])
+        # Then the variable is named and no model starts.
+        self.assertEqual((result.returncode, self.launches()), (2, []))
+        self.assertEqual(mapping(json.loads(result.stdout))["reason_code"], "invalid_config")
+        self.assertIn("THUNDERKIT_REVIEWERS[0]", result.stderr)
+
+    def test_text_report_names_the_source_of_each_class(self) -> None:
+        # Given a project config whose reviewers the environment replaces.
+        self.env["THUNDERKIT_REVIEWERS"] = "opus5, sol"
+        self.fleet()
+        # When printing the human report.
+        result = self.cli()
+        # Then the classes and their sources are both reported.
+        lines = {line.partition(": ")[0]: line.partition(": ")[2] for line in result.stdout.splitlines()}
+        self.assertEqual(json.loads(lines["classes"]), dict(mapping(config(["opus5"])["classes"]), reviewers=["opus5", "sol"]))
+        self.assertEqual(json.loads(lines["class sources"]), dict(FROM_CONFIG, reviewers="environment"))
 
 
 if __name__ == "__main__":
