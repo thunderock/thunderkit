@@ -83,10 +83,11 @@ except (ImportError, OSError, SyntaxError, UnicodeError):
     raise
 
 OUTPUT_LIMIT: Final = 1_048_576
+DEFAULT_CONFIG: Final = Path(&quot;.thunderkit&quot;, &quot;config.json&quot;)
 
 
 class _Arguments(argparse.Namespace):
-    config: str = &quot;.thunderkit/config.json&quot;
+    config: str = str(DEFAULT_CONFIG)
     timeout: float = 120.0
     json: bool = False
     help: bool = False
@@ -116,6 +117,21 @@ def catalog_wires(catalog: JsonObject) -&gt; dict[str, tuple[Wire, ...]]:
             wires.append(wire)
         result[key] = tuple(wires)
     return result
+
+
+def load_config(path: Path) -&gt; JsonObject | None:
+    &quot;&quot;&quot;Read the config file; only a missing .thunderkit/config.json leaves the model classes to the environment.&quot;&quot;&quot;
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        if path.parts[-2:] == DEFAULT_CONFIG.parts:
+            return None
+        raise ConfigError(f&quot;{path} does not exist&quot;) from None
+    except OSError as exc:
+        raise ConfigError(f&quot;{path}: cannot read ({type(exc).__name__})&quot;) from None
+    if not os.path.isfile(path):
+        raise ConfigError(f&quot;{path} must be a regular file&quot;)
+    return load_json(str(path))
 
 
 def run_child(argv: list[str], timeout: float) -&gt; str | tuple[Status, str]:
@@ -209,7 +225,7 @@ def main(argv: Sequence[str] | None = None) -&gt; int:
     arguments = list(sys.argv[1:] if argv is None else argv)
     json_mode = &quot;--json&quot; in arguments
     parser = _Parser(add_help=False, allow_abbrev=False)
-    parser.add_argument(&quot;--config&quot;, default=&quot;.thunderkit/config.json&quot;)
+    parser.add_argument(&quot;--config&quot;, default=str(DEFAULT_CONFIG))
     parser.add_argument(&quot;--timeout&quot;, type=float, default=120.0)
     parser.add_argument(&quot;--json&quot;, action=&quot;store_true&quot;)
     parser.add_argument(&quot;-h&quot;, &quot;--help&quot;, action=&quot;store_true&quot;)
@@ -232,15 +248,8 @@ def main(argv: Sequence[str] | None = None) -&gt; int:
         wires = catalog_wires(catalog)
     except (ConfigError, ProtocolError, ValueError, RecursionError):
         return failure(&quot;invalid_assets&quot;, json_mode)
-    config = Path(args.config)
     try:
-        if config.is_file():
-            raw: JsonObject | None = load_json(args.config)
-        elif os.path.lexists(config):
-            return failure(&quot;invalid_config&quot;, json_mode)
-        else:
-            raw = None
-        cfg, warnings = normalize_config(raw, catalog, os.environ)
+        cfg, warnings = normalize_config(load_config(Path(args.config)), catalog, os.environ)
         selection = selected_models(cfg, catalog)
     except ConfigError as exc:
         return failure(&quot;invalid_config&quot;, json_mode, exc.detail)

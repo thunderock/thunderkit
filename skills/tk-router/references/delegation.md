@@ -271,6 +271,10 @@ expansion with effective bindings rather than replacing the request silently.
 `effective` records the proven per-slot/member associations for the target's required
 classes; it does not turn unused class selections into verified native roles.
 `bindings.observed` is **null before execution**, never an empty map standing for evidence.
+`bindings.sources` records where each class came from: `environment` when its `THUNDERKIT_*`
+variable chose it, `config` when the project's configuration did (always `config` for
+`tk-memory save`, which ignores the variables). It is `{}` before the classes are read, as for a
+model-free operation.
 `runtime_home` is null when unused; otherwise record the resolved task-owned path.
 Populate `observed` only from runtime evidence after invocation; a mismatch or missing
 required evidence blocks acceptance, never becomes a fabricated successful result.
@@ -299,7 +303,8 @@ remain available for later stages. It is a record shape, not a report of local r
     "effective": {
       "planner": {"class": "planner", "catalog_key": "opus5", "provider": "amazon-bedrock", "model_id": "us.anthropic.claude-opus-5"}
     },
-    "observed": null
+    "observed": null,
+    "sources": {"planner": "config", "executors": "config", "reviewers": "environment"}
   },
   "runtime_home": null,
   "evidence_paths": [".thunderkit/runs/<run-id>/peer.json", ".thunderkit/runs/<run-id>/bindings.json"]

@@ -110,18 +110,28 @@ sets them, without changing the file:
 
 Whitespace around the value and around each item is ignored; an unset or empty variable selects
 nothing. Precedence is per class: a set variable replaces that class, and every class whose
-variable is unset comes from `.thunderkit/config.json`. With all three set the file is optional:
-the resolver's `--config` may be omitted or name a missing file inside the project root, and
-`tk-test`'s default path may be absent. Operational fields never come from the environment; they
-come from the file or the in-memory defaults above. Exported in a shell profile, a variable is
-the default for every session; set when a session's OpenCode server starts, it holds for that
-session only, and an empty value clears an exported default there. A session attached to an
-already-running server uses that server's environment.
+variable is unset comes from `.thunderkit/config.json`. With all three set, the project's own
+`.thunderkit/config.json` may be absent, and the resolver's `--config` may be omitted.
+Operational fields never come from the environment; they come from the file or the in-memory
+defaults above.
 
-Legacy `models` configurations are converted first, and the environment then applies per class.
-The effective selection is what is validated. A variable that fails validation produces an error
-naming it: an unknown key, a retired key (the error names its replacement), an empty list item,
-a duplicate, a comma in `THUNDERKIT_PLANNER`, or `all` mixed with keys.
+In a session, the variables come from the environment of the OpenCode server that loads
+Thunderkit. By default a plain `opencode` attaches to OpenCode's background service, starting it
+when none runs, and the service keeps the environment it started with: a variable set on a later
+`opencode` command does not reach it, while one in the environment of the command that starts it
+holds for every session attached to it. Defaults therefore belong in the environment the service
+starts with (`opencode service set env THUNDERKIT_PLANNER sol` stores one, applied at the service's
+next start).
+A session gets its own classes only from a server it starts itself, such as
+`THUNDERKIT_PLANNER=sol opencode --standalone` or `opencode serve`; for a server started that
+way, an empty value clears an inherited default.
+
+A legacy `models` configuration is converted first and must still be complete and valid, even
+for a class a variable replaces; the variables then apply per class. In a `classes`
+configuration, a class the environment replaces is not read, and every class must come from the
+file or the environment. A variable that fails validation produces an error naming it: an
+unknown key, a retired key (the error names its replacement), an empty list item, a duplicate,
+a comma in `THUNDERKIT_PLANNER`, or `all` mixed with keys.
 
 Nothing writes an environment class to `config.json`. `tk-memory save` validates its candidate
 file alone and ignores the variables, so keeping an environment choice means saving its explicit
