@@ -1,6 +1,6 @@
 {
   "package": "oh-my-openagent",
-  "version": "5.1.206",
+  "version": "5.1.207",
   "hooks": [
     "chat.headers",
     "chat.message",
